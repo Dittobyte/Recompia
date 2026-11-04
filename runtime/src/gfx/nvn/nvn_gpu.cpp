@@ -85,8 +85,17 @@ struct Gpu {
     std::vector<Slot*> batch;
     uint32_t batch_max = 1;
     // submit_batch = frame: the batch is not flushed when the render thread runs out of work; it goes with the present, in the present's
-    // own vkQueueSubmit2 (take_batch_for_present), or earlier when a thread waits for one of its serials (flush_wanted).
-    bool frame_batch = false;
+    // own vkQueueSubmit2 (take_batch_for_present), or earlier when a thread waits for one of its serials (flush_wanted). Changed on the
+    // render thread only (submit_batch = adaptive), read by threads that wait (want_flush).
+    std::atomic<bool> frame_batch{false};
+    // submit_batch = adaptive: frame batching while a vkQueueSubmit2 costs more than submit_batch_cheap_us (its moving average over the
+    // last flushes), a flush whenever the render thread idles while it costs less; frame mode tries idle flushes again every
+    // submit_batch_probe presents (the cost follows how much memory the device holds, which pool_lazy and pool_freeze change at run time).
+    // Render thread.
+    bool adaptive = false;
+    uint32_t cheap_us = 300, probe_every = 600;
+    double submit_ema_us = 0;
+    uint32_t ema_samples = 0, frame_presents = 0;
     std::atomic<uint64_t> flushed_pub{0};          // `flushed`, readable from any thread
     std::atomic<bool> flush_wanted{false};         // a thread waits for (or polls) a serial still in the batch
     uint64_t recording = 0;               // render thread: serial of the submission being recorded (0 outside)
@@ -235,6 +244,19 @@ VkDescriptorPool new_dpool() {
     return p;
 }
 
+// [nvn] submit_batch = adaptive, idle flushes: a flush's vkQueueSubmit2 took ns. Once the moving average (the newest weighs a quarter; 8
+// flushes at least) is over submit_batch_cheap_us: frame batching, until take_batch_for_present tries idle flushes again. Render thread.
+void adapt_note_submit(uint64_t ns) {
+    const double us = static_cast<double>(ns) / 1000.0;
+    g->submit_ema_us = g->ema_samples ? g->submit_ema_us * 0.75 + us * 0.25 : us;
+    if (++g->ema_samples < 8 || g->submit_ema_us <= g->cheap_us) return;
+    g->frame_batch.store(true);
+    g->frame_presents = 0;
+    g->ctr.batch_mode_switches.fetch_add(1);
+    NXLOG_I(kTag, "submit_batch adaptive: a submission costs %.0f us (over %u): frame batching, idle flushes tried again in %u presents",
+            g->submit_ema_us, g->cheap_us, g->probe_every);
+}
+
 // Hands the recorded submissions of the batch to the GPU in one vkQueueSubmit2, in recording order, signalling the timeline with the last
 // serial (the earlier ones of the batch complete with it). Every kernel submission costs a pass over all memory the device holds: on Linux
 // (Proton, RADV) the multi-gigabyte host-memory pool imports are user pages the kernel looks up again on each one, about 2 ms a
@@ -254,13 +276,17 @@ void flush_batch() {
     si.signalSemaphoreInfoCount = 1;
     si.pSignalSemaphoreInfos = &sig;
     VkResult r;
+    uint64_t submit_ns = 0;
     {
         nxrt::HitchTimer ht(nxrt::kHpRenderSubmit);
         const uint64_t tl = nxrt::hitch_ticks();
         std::lock_guard<std::mutex> lk(g->dev->queue_mutex());
         nxrt::hitch_phase_add(nxrt::kHpRenderLockWait, nxrt::hitch_ticks() - tl);
+        const auto t0 = std::chrono::steady_clock::now();
         r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE);
+        submit_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
     }
+    if (g->adaptive && !g->frame_batch.load(std::memory_order_relaxed)) adapt_note_submit(submit_ns);
     if (r != VK_SUCCESS) {
         NXLOG_E(kTag, "vkQueueSubmit2 failed (%d): the device is lost or out of memory", static_cast<int>(r));
         // keep the timeline moving so waiters do not hang: signal from the host
@@ -650,11 +676,21 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
 
 }  // namespace
 
+bool submit_batch_frame_now() { return g && g->frame_batch.load(); }
+
 void submit_recorded() {
     if (g) flush_batch();
 }
 
 bool take_batch_for_present(std::vector<VkCommandBuffer>* cmds, gfx::Renderer::SubmitPrefix* p) {
+    if (g && g->adaptive && g->frame_batch.load(std::memory_order_relaxed) && ++g->frame_presents >= g->probe_every) {
+        // [nvn] submit_batch = adaptive: idle flushes again from this present on, measured anew (adapt_note_submit)
+        g->frame_batch.store(false);
+        g->submit_ema_us = 0;
+        g->ema_samples = 0;
+        g->ctr.batch_mode_switches.fetch_add(1);
+        NXLOG_D(kTag, "submit_batch adaptive: idle flushes again (probe)");
+    }
     if (!g || !g->frame_batch || g->batch.empty()) {
         submit_recorded();
         return false;
@@ -962,16 +998,27 @@ bool bring_up(gfx::Device& dev, gfx::Renderer* rend, FrameLimiter* limiter, bool
     gp->rend = rend;
     gp->limiter = limiter;
     gp->keep_aspect = keep_aspect;
-    {   // [nvn] submit_batch: auto = frame under Wine (each kernel submission walks the imported pools again, flush_batch), 1 elsewhere.
-        // frame: one kernel submission per frame, the present's; N: flush every N submissions and whenever the render thread idles.
+    {   // [nvn] submit_batch: auto = under Wine adaptive with pool_lazy on (it imports a fraction of the pools, so a submission is often
+        // cheap), frame otherwise (each kernel submission walks the imported pools again, flush_batch); 1 elsewhere.
+        // frame: one kernel submission per frame, the present's; N: flush every N submissions and whenever the render thread idles;
+        // adaptive: 1 while a submission is cheap, frame while it is not (adapt_note_submit).
         std::string b = nxrt::config_get_str("nvn", "submit_batch", "auto");
         HMODULE nt = GetModuleHandleW(L"ntdll.dll");
         const bool wine = nt && GetProcAddress(nt, "wine_get_version");
         const std::string how = b == "auto" ? (wine ? "auto, Wine" : "auto, not Wine") : b;
-        if (b == "auto") b = wine ? "frame" : "1";
+        if (b == "auto") b = wine ? (pool_lazy_stats().on ? "adaptive" : "frame") : "1";
+        gp->adaptive = b == "adaptive";
         gp->frame_batch = b == "frame";
-        gp->batch_max = gp->frame_batch ? kSlots / 2 : static_cast<uint32_t>(std::clamp<int64_t>(std::atoll(b.c_str()), 1, kSlots / 2));
-        NXLOG_I(kTag, "submit_batch %s (%s)", gp->frame_batch ? "frame" : std::to_string(gp->batch_max).c_str(), how.c_str());
+        gp->cheap_us = static_cast<uint32_t>(std::clamp<int64_t>(nxrt::config_get_int("nvn", "submit_batch_cheap_us", 300), 0, 1000000));
+        gp->probe_every = static_cast<uint32_t>(std::clamp<int64_t>(nxrt::config_get_int("nvn", "submit_batch_probe", 600), 1, 1 << 30));
+        gp->batch_max = gp->frame_batch || gp->adaptive
+                            ? kSlots / 2
+                            : static_cast<uint32_t>(std::clamp<int64_t>(std::atoll(b.c_str()), 1, kSlots / 2));
+        NXLOG_I(kTag, "submit_batch %s (%s)", gp->adaptive ? "adaptive" : gp->frame_batch ? "frame" : std::to_string(gp->batch_max).c_str(),
+                how.c_str());
+        if (gp->adaptive)
+            NXLOG_I(kTag, "submit_batch adaptive: frame batching while a submission costs over %u us, idle flushes retried every %u presents",
+                    gp->cheap_us, gp->probe_every);
     }
     g = gp;
     if (!dev.features().timeline_semaphore) {
