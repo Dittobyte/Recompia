@@ -95,6 +95,7 @@ struct Gpu {
     bool frame_batch = false;
     std::atomic<uint64_t> flushed_pub{0};          // `flushed`, readable from any thread
     std::atomic<bool> flush_wanted{false};         // a thread waits for (or polls) a serial still in the batch
+    std::atomic<uint64_t> flush_at{0};             // [nvn] flush_on_fence: cut the batch once this serial is in it (0: none)
     uint64_t recording = 0;               // render thread: serial of the submission being recorded (0 outside)
     std::atomic<uint64_t> last_submitted{0};
     // Serials are handed out when a submission is queued (the game thread gets its serial at once and goes on while the render thread
@@ -202,6 +203,14 @@ void retire() {
     }
 }
 
+// [nvn] flush_on_fence: a fence's serial is recorded and still in the batch (render thread). flush_at only grows; a later flush (a poll,
+// the present) covers it, so it is due only while it is above `flushed`.
+std::atomic<uint64_t> g_fof_armed{0}, g_fof_flushes{0};   // fences that set a target, batch cuts made for one
+bool fence_flush_due() {
+    const uint64_t at = g->flush_at.load(std::memory_order_relaxed);
+    return at > g->flushed && !g->batch.empty() && g->batch.back()->serial >= at;
+}
+
 void render_loop() {
     g->tid = std::this_thread::get_id();
     log_set_thread_name("nvn-render");
@@ -211,15 +220,17 @@ void render_loop() {
         std::function<void()> job;
         {
             std::unique_lock<std::mutex> lk(g->qmu);
-            if (!g->batch.empty() && (g->flush_wanted.load() || (!g->frame_batch && !g->stop && g->queue.empty()))) {
+            const bool fence_due = fence_flush_due();
+            if (!g->batch.empty() && (fence_due || g->flush_wanted.load() || (!g->frame_batch && !g->stop && g->queue.empty()))) {
                 lk.unlock();
+                if (fence_due && !g->flush_wanted.load()) g_fof_flushes.fetch_add(1, std::memory_order_relaxed);
                 flush_batch();      // nothing more to record for now (or a thread waits for it): the GPU gets what there is
                 lk.lock();
             }
             if (!g->stop && g->queue.empty()) {
                 nxrt::HitchTimer ht(nxrt::kHpRenderIdle);      // the hitch line: the render thread waited for the game
                 ft::SplitScope sp_idle(ft::kSplIdle);
-                g->qcv.wait(lk, [] { return g->stop || !g->queue.empty() || (g->flush_wanted.load() && !g->batch.empty()); });
+                g->qcv.wait(lk, [] { return g->stop || !g->queue.empty() || (g->flush_wanted.load() && !g->batch.empty()) || fence_flush_due(); });
                 if (g->queue.empty() && !g->stop) continue;    // woken to flush
             }
             if (g->queue.empty()) {   // stop requested and drained
@@ -463,6 +474,13 @@ void census_report() {
         NXLOG_I("prof", "sync census poll_backoff, %.0f frames, per frame: back-offs %.2f (ended done %.2f), %.1f us/frame in them",
                 frames, static_cast<double>(v[0] - bl[0]) / f, static_cast<double>(v[2] - bl[2]) / f, static_cast<double>(v[1] - bl[1]) / 1e3 / f);
         for (int i = 0; i < 3; ++i) bl[i] = v[i];
+    }
+    if (flush_on_fence_mode()) {     // [nvn] flush_on_fence
+        static uint64_t fl[3] = {};
+        const uint64_t v[3] = {g_fof_armed.load(std::memory_order_relaxed), g_fof_flushes.load(std::memory_order_relaxed), g ? g->ctr.submits.load() : 0};
+        NXLOG_I("prof", "sync census flush_on_fence, %.0f frames, per frame: fence targets %.2f, batch cuts for them %.2f, submits (all) %.2f",
+                frames, static_cast<double>(v[0] - fl[0]) / f, static_cast<double>(v[1] - fl[1]) / f, static_cast<double>(v[2] - fl[2]) / f);
+        for (int i = 0; i < 3; ++i) fl[i] = v[i];
     }
     fb_last = fb;
     t_last = now;
@@ -1194,6 +1212,44 @@ bool poll_not_done(uint64_t serial) {
     g_bo_ns.fetch_add(t1 - t0, std::memory_order_relaxed);
     if (done) g_bo_done.fetch_add(1, std::memory_order_relaxed);
     return done;
+}
+
+// ---- [nvn] flush_on_fence ----------------------------------------------------------------------------------------------------------
+// Under submit_batch = frame a fence's submission waits in the batch until the present, or until a poll of that fence asks for the cut
+// (want_flush). The game polls some fences within the frame and paces itself on them, so that ask sits on the critical path: poll,
+// wake the render thread, cut, submit (~2 ms under Proton), GPU, answer. With the key the batch is cut as soon as the fenced submission is
+// recorded (render_loop, fence_flush_due), so the GPU starts that work before the first poll. `polled`: only fences whose sync an
+// nvnSyncWait found not done before (the sync objects are reused frame after frame); `always`: every queue / command buffer fence.
+// Each cut is one more kernel submission unless a poll would have asked for it anyway (counted). Answers are unchanged: a poll still reads
+// the timeline only. A cut never waits for anything, so nothing can hang; a target the present or a poll flushed first is simply covered.
+int flush_on_fence_mode() {
+    static const int m = [] {
+        const std::string v = nxrt::config_get_str("nvn", "flush_on_fence", "off");
+        int r = 0;
+        if (v == "polled" || v == "true" || v == "1" || v == "on") r = 1;
+        else if (v == "always") r = 2;
+        else if (v != "off" && v != "false" && v != "0") NXLOG_W(kTag, "[nvn] flush_on_fence = %s is not off, polled or always: off", v.c_str());
+        if (r && g && !g->frame_batch) {
+            NXLOG_I(kTag, "flush_on_fence %s: no effect (submit_batch is not frame)", r == 1 ? "polled" : "always");
+            r = 0;
+        } else if (r) {
+            NXLOG_I(kTag, "flush_on_fence %s: the frame batch is cut as soon as a %s fence's submission is recorded", r == 1 ? "polled" : "always",
+                    r == 1 ? "polled" : "queue / command buffer");
+        }
+        return r;
+    }();
+    return m;
+}
+
+void fence_armed(uint64_t serial) {
+    if (!g || !g->frame_batch || !serial || serial <= g->flushed_pub.load()) return;
+    uint64_t at = g->flush_at.load();
+    while (at < serial && !g->flush_at.compare_exchange_weak(at, serial)) {}
+    g_fof_armed.fetch_add(1, std::memory_order_relaxed);
+    if (!on_render_thread()) {     // the submission may already be in the batch while the render thread idles: wake it
+        std::lock_guard<std::mutex> lk(g->qmu);
+        g->qcv.notify_one();
+    }
 }
 
 namespace {

@@ -28,6 +28,8 @@ void census_acquire_fallback() {}
 bool poll_backoff_on() { return false; }
 bool poll_not_done(uint64_t) { return false; }
 void poll_was_done() {}
+int flush_on_fence_mode() { return 0; }
+void fence_armed(uint64_t) {}
 void present(Window*, int) {}
 void destroy_texture_gpu(TexGpu*) {}
 void destroy_pool_gpu(PoolGpu*) {}

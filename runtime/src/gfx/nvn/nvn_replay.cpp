@@ -4026,7 +4026,13 @@ void run_list(const CmdList& list, int depth) {
             case Op::Barrier: end_pass(); memory_barrier(F->cb); break;
             case Op::FenceSync: {
                 const auto& p = r.payload<P_Sync>();
-                if (p.sync) { p.sync->serial.store(F->serial); p.sync->kind.store(static_cast<uint8_t>(SyncKind::CmdFence)); p.sync->armed.store(true); }
+                if (p.sync) {
+                    p.sync->serial.store(F->serial);
+                    p.sync->kind.store(static_cast<uint8_t>(SyncKind::CmdFence));
+                    p.sync->armed.store(true);
+                    if (const int m = gpu::flush_on_fence_mode(); m == 2 || (m == 1 && p.sync->polled.load(std::memory_order_relaxed)))
+                        gpu::fence_armed(F->serial);   // [nvn] flush_on_fence: cut the batch after this submission is recorded
+                }
                 break;
             }
             case Op::WaitSync: break;

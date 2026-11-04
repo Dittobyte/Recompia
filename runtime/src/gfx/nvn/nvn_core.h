@@ -274,6 +274,7 @@ struct Sync : Obj {
     std::atomic<uint64_t> serial{0};        // the GPU timeline value that signals it (0: not armed)
     std::atomic<bool> armed{false};
     std::atomic<uint8_t> kind{0};           // gpu::SyncKind of the call that armed it last ([prof] sync_census)
+    mutable std::atomic<bool> polled{false};   // [nvn] flush_on_fence = polled: an nvnSyncWait found it not done (kept across re-arms)
 };
 
 struct Event : Obj {

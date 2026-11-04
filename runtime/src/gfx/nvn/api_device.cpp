@@ -342,6 +342,8 @@ void nvnQueueFenceSync(NVNqueue* queue, NVNsync* sync, NVNsyncCondition, int) {
     s->serial.store(be::gpu::last_serial());   // a serial of 0 reads as already signaled (see nvnSyncWait)
     s->kind.store(static_cast<uint8_t>(be::gpu::SyncKind::QueueFence));
     s->armed.store(true);
+    if (const int m = be::gpu::flush_on_fence_mode(); m == 2 || (m == 1 && s->polled.load(std::memory_order_relaxed)))
+        be::gpu::fence_armed(s->serial.load());   // [nvn] flush_on_fence: cut the frame batch once this submission is recorded
 }
 
 // One GPU queue, in order: a later command already waits for an earlier one, so there is nothing to do.
@@ -382,6 +384,7 @@ NVNsyncWaitResult nvnSyncWait(const NVNsync* sync, uint64_t timeout_ns) {
     const uint8_t k = s->kind.load();
     const be::gpu::SyncKind kind = k == 0 ? be::gpu::SyncKind::Unknown : static_cast<be::gpu::SyncKind>(k);
     const bool done = be::gpu::serial_done(serial, kind);   // a serial of 0 is done
+    if (!done && be::gpu::flush_on_fence_mode() == 1 && !s->polled.load(std::memory_order_relaxed)) s->polled.store(true, std::memory_order_relaxed);
     if (timeout_ns == 0 && be::gpu::poll_backoff_on()) {   // [nvn] poll_backoff: a run of not-done polls waits a little (bounded)
         if (done) {
             be::gpu::poll_was_done();

@@ -39,6 +39,12 @@ void census_acquire_fallback();
 bool poll_backoff_on();
 bool poll_not_done(uint64_t serial);
 void poll_was_done();
+// [nvn] flush_on_fence (off by default; submit_batch = frame only): 0 off, 1 polled (only fences whose sync an nvnSyncWait found not
+// done before), 2 always.
+int flush_on_fence_mode();
+// A queue or command buffer fence sync was armed to `serial` (any thread; the replay calls it on the render thread): with flush_on_fence
+// the frame batch is cut as soon as that submission is recorded, instead of when a poll asks for it.
+void fence_armed(uint64_t serial);
 
 // Window: texture `index` of the window is shown (after the submissions already made). The call returns when the frame has
 // been handed to the swapchain; it honours the shell's frame limiter.
