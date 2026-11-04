@@ -52,8 +52,25 @@ MODULES = [
     ('subsdk0', 'subsdk0', 0x7600000000, 2, 4),
     ('rtld', 'rtld', 0x7700000000, 3, 1),
 ]
+def host_cpu():
+    """x86_64_v3 (AVX2, FMA, BMI2) when this PC has AVX2, else the baseline. pkp.exe is built on the PC that runs it, so it can use
+    what that CPU has: the guest's fused multiply-adds (fmaf in the lifted code) become one instruction instead of a library call.
+    A CPU change makes the stamp stale (cxxflags), so a moved install is rebuilt. PKP_CPU overrides (x86_64, x86_64_v3, ...)."""
+    if os.environ.get('PKP_CPU'):
+        return os.environ['PKP_CPU']
+    try:
+        import ctypes
+        PF_AVX2_INSTRUCTIONS_AVAILABLE = 40
+        if ctypes.windll.kernel32.IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE):
+            return 'x86_64_v3'
+    except (AttributeError, OSError):
+        pass
+    return 'x86_64'
+
+
+CPU = host_cpu()
 # recomp/cmake/NxRecomp.cmake flags for the lifted code, in clang (not clang-cl) syntax
-CXXFLAGS = ['-target', 'x86_64-windows-gnu', '-mcpu=x86_64+cx16', '-std=c++20', '-O1', '-w', '-fno-exceptions', '-fno-rtti',
+CXXFLAGS = ['-target', 'x86_64-windows-gnu', '-mcpu=%s+cx16' % CPU, '-std=c++20', '-O1', '-w', '-fno-exceptions', '-fno-rtti',
             '-fno-strict-aliasing', '-ffp-contract=off', '-fno-threadsafe-statics']
 CREATE_NO_WINDOW = 0x08000000
 BELOW_NORMAL = 0x00004000
@@ -352,7 +369,7 @@ def link(runner, obj, game, env):
             raise Fail('Archiving %s failed (exit %d):\n%s' % (name, rc, tail))
         libs.append(a)
     tmp = os.path.join(obj, 'pkp.exe')
-    cmd = [ZIG, 'c++', '-target', 'x86_64-windows-gnu', '-mcpu=x86_64+cx16', '-O1', '-fno-exceptions', '-fno-rtti', '-I', SDK,
+    cmd = [ZIG, 'c++', '-target', 'x86_64-windows-gnu', '-mcpu=%s+cx16' % CPU, '-O1', '-fno-exceptions', '-fno-rtti', '-I', SDK,
            os.path.join(SDK, 'pkp_stub.cpp'), os.path.join(SDK, 'pkp.rc')] + libs + [os.path.join(SDK, 'pkp_rt.lib'),
            '-o', tmp, '-Wl,--stack,134217728', '-Wl,--subsystem,windows']
     rc, tail = runner.run(cmd, env=env, cwd=SDK)
