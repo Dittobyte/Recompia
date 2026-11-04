@@ -850,7 +850,15 @@ void feedback_prepare(const ProgLayout& pl) {
         tex_transition(c, *F, tex_sampled_layout(c));
         g_fb_use[r.tex] = c;
         counters().copies.fetch_add(1, std::memory_order_relaxed);
-        gstamp("feedback copy");
+        if (gpass_on()) {   // which feedback this is: size, format, levels, the level the pass writes and the levels the draw samples
+            uint32_t att_lv = 0;
+            for (uint32_t i = 0; i < S.ncolor && i < 8; ++i) if (shares_image(r.tex, S.color_tex[i].get())) { att_lv = S.color_level[i]; break; }
+            char fb[112];
+            std::snprintf(fb, sizeof fb, "feedback copy %ux%u %s lv%u w%u s%d+%d", r.tex->b.width, r.tex->b.height, r.tex->fmt ? r.tex->fmt->name : "?",
+                          tex_levels(r.tex), att_lv, r.has_view && r.view.has_levels ? r.view.min_level : 0,
+                          r.has_view && r.view.has_levels ? r.view.num_levels : static_cast<int>(tex_levels(r.tex)));
+            gpass_stamp(*F, fb, 0);
+        }
     }
     g_fb_seen = any;
 }
