@@ -1218,6 +1218,7 @@ struct Vol3dCopy {
     uint32_t layer = 0;
     uint64_t copied = UINT64_MAX;                          // serial of the submission of the last copy
     uint64_t last = 0;                                     // serial of the last submission that used it
+    const Texture* noted = nullptr;                        // the copy the memoized sets last saw for this texture (epoch_exact)
 };
 std::unordered_map<Texture*, Vol3dCopy> g_vol3d;           // 2D texture -> its 3D copy
 std::unordered_map<Texture*, Texture*> g_vol3d_use;        // 2D texture -> the copy the current draw samples
@@ -1264,7 +1265,9 @@ void vol3d_prepare(const ProgLayout& pl) {
         }
         if (!tex_gpu_scaled(c.get(), tex_scale(r.tex))) continue;
         const uint64_t serial = F ? F->serial : 0;
+        bool changed = false;
         if (e.copied != serial || r.tex->cpu_dirty.load()) {
+            changed = true;
             out_texture_read(r.tex);
             end_pass();
             tex_ensure_current(r.tex, *F);
@@ -1292,7 +1295,14 @@ void vol3d_prepare(const ProgLayout& pl) {
                         r.tex->fmt ? r.tex->fmt->name : "?", r.tex->b.width, r.tex->b.height, r.tex->b.target, d.shader->hash.c_str(), b.name.c_str());
         }
         g_vol3d_use[r.tex] = c.get();
-        rp_bump(ft::kCntEpVol3d);
+        // A memoized descriptor set (set_reuse) depends on what this binding resolves to: the 3D copy and its image/view. That changes only when
+        // the copy was made again (new content, transitions) or the copy object is a different one (recreated, or the texture first seen as a
+        // volume); a draw that finds the same copy, untouched, resolves exactly as the last one did, so it needs no bump. The old code bumped
+        // on every draw (40-50 per frame), which threw the memo away for every draw after it.
+        if (!epoch_exact_on() || changed || e.noted != c.get()) {
+            e.noted = c.get();
+            rp_bump(ft::kCntEpVol3d);
+        }
     }
 }
 
