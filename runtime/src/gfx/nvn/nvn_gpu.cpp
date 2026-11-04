@@ -397,7 +397,7 @@ struct Census {
 constexpr int kKinds = static_cast<int>(SyncKind::Count);
 Census g_census[kKinds];
 std::atomic<uint64_t> g_census_fallbacks{0};
-std::atomic<uint64_t> g_bo_polls{0}, g_bo_ns{0}, g_bo_done{0};   // [nvn] poll_backoff: back-offs, time in them, back-offs that ended done
+std::atomic<uint64_t> g_bo_polls{0}, g_bo_ns{0}, g_bo_done{0}, g_bo_early{0};   // [nvn] poll_backoff: back-offs, time in them, ended done, driver waits that came back early
 const char* const kKindName[kKinds] = {"none", "queue_fence", "cmd_fence", "acquire", "unknown", "lowlat", "compute_out", "render"};
 
 int census_period_s() {
@@ -469,11 +469,13 @@ void census_report() {
                 static_cast<double>(d[7]) / 1e6 / f, static_cast<double>(mx) / 1e6, extra);
     }
     if (poll_backoff_on()) {     // [nvn] poll_backoff
-        static uint64_t bl[3] = {};
-        const uint64_t v[3] = {g_bo_polls.load(std::memory_order_relaxed), g_bo_ns.load(std::memory_order_relaxed), g_bo_done.load(std::memory_order_relaxed)};
-        NXLOG_I("prof", "sync census poll_backoff, %.0f frames, per frame: back-offs %.2f (ended done %.2f), %.1f us/frame in them",
-                frames, static_cast<double>(v[0] - bl[0]) / f, static_cast<double>(v[2] - bl[2]) / f, static_cast<double>(v[1] - bl[1]) / 1e3 / f);
-        for (int i = 0; i < 3; ++i) bl[i] = v[i];
+        static uint64_t bl[4] = {};
+        const uint64_t v[4] = {g_bo_polls.load(std::memory_order_relaxed), g_bo_ns.load(std::memory_order_relaxed), g_bo_done.load(std::memory_order_relaxed),
+                               g_bo_early.load(std::memory_order_relaxed)};
+        NXLOG_I("prof", "sync census poll_backoff, %.0f frames, per frame: back-offs %.2f (ended done %.2f, driver wait came back early %.2f), %.1f us/frame in them",
+                frames, static_cast<double>(v[0] - bl[0]) / f, static_cast<double>(v[2] - bl[2]) / f, static_cast<double>(v[3] - bl[3]) / f,
+                static_cast<double>(v[1] - bl[1]) / 1e3 / f);
+        for (int i = 0; i < 4; ++i) bl[i] = v[i];
     }
     if (flush_on_fence_mode()) {     // [nvn] flush_on_fence
         static uint64_t fl[3] = {};
@@ -1200,7 +1202,18 @@ bool poll_not_done(uint64_t serial) {
     if (!st.not_done(t0)) return serial_done(serial);     // as before: nvnSyncWait's wait_serial(serial, 0) polls once more
     bool done = false;
     if (backoff_cfg().mode == Backoff::Wait) {
-        done = wait_serial(serial, backoff_cfg().wait_ns);
+        // Some drivers end a short timed wait early (seen on PC/Windows: a 100 us vkWaitSemaphores came back after ~3 us, as if the
+        // timeout were rounded down to whole ms). Wait again for the rest, yielding between, so the back-off still lasts its time.
+        const uint64_t end = t0 + backoff_cfg().wait_ns;
+        bool early = false;
+        for (uint64_t now = t0; !done && now < end; now = census_now_ns()) {
+            if (early) std::this_thread::yield();
+            done = wait_serial(serial, end - now);
+            if (!done && !early && census_now_ns() + backoff_cfg().wait_ns / 2 < end) {
+                early = true;
+                g_bo_early.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
     } else {
         std::this_thread::yield();
         done = serial_done(serial);
