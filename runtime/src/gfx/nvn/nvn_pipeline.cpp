@@ -3,6 +3,7 @@
 // VkPipelineCache persists between runs ([nvn] pipeline_cache, default "pipeline_cache.bin").
 #include "nvn_pipeline.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -404,6 +405,25 @@ const ProgLayout* prog_layout(const ShaderInfo* const stages[6]) {
             } else {
                 pl.bindings[f->second].stages |= stage_bit(s->stage);   // shared binding (the support buffer)
             }
+        }
+    }
+    // by (set, binding), as ProgLayout promises: the dynamic offsets of a set are given in binding order (build_set walks this list)
+    std::sort(pl.bindings.begin(), pl.bindings.end(), [](const BindingDesc& a, const BindingDesc& b) {
+        return a.set != b.set ? a.set < b.set : a.binding < b.binding;
+    });
+    // [nvn] dynamic_ubo: the game's uniform blocks and the support buffer become UNIFORM_BUFFER_DYNAMIC (the offset is given at bind time,
+    // build_set), so a draw that only moved its per-object block to another offset of the same buffer reuses the set of the draw before
+    // instead of allocating and writing a new one. At most maxDescriptorSetUniformBuffersDynamic per layout (8 on older AMD Windows
+    // drivers), in binding order; the rest stay plain uniform buffers. Arrays of blocks stay plain (one offset each would be needed).
+    if (dynamic_ubo_on()) {
+        uint32_t left = std::min<uint32_t>(device().properties().limits.maxDescriptorSetUniformBuffersDynamic, 32);   // 32: kMaxDynamic of build_set
+        for (BindingDesc& d : pl.bindings) {
+            if (!left) break;
+            if (d.type != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) continue;
+            const DescriptorBinding& b = d.shader->refl.bindings[d.index];
+            if (b.count > 1 || (b.nvn.source != NvnSource::UniformBlock && b.nvn.source != NvnSource::SupportBuffer)) continue;
+            d.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+            --left;
         }
     }
     std::vector<VkDescriptorSetLayoutBinding> lbs[4];

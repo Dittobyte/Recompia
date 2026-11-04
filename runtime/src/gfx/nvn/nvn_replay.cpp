@@ -143,6 +143,40 @@ std::unordered_map<uint64_t, UploadAlloc> g_support_scaled;   // this submission
 MaskClear g_mask;
 bool g_mask_ready = false, g_mask_ok = false;
 
+// Replay phase profile (frame trace only, [prof] trace): time and count per phase of the draw / dispatch setup, summed over a
+// submission and written as one event per phase at its end (t0 = submission start, duration = the sum, arg = the count), so the
+// per-thread zone totals of ftrace_report.py split the "replay" zone without one event per draw (thousands a frame overflow the
+// event array). Off: one relaxed load per site.
+enum RpPhase { kRpDraw, kRpSets, kRpSetBuild, kRpSetWrite, kRpSetBind, kRpPrep, kRpPass, kRpPipe, kRpDyn, kRpVb, kRpDispatch, kRpSet0, kRpSet1, kRpSet2, kRpSet3, kRpMiss0, kRpMiss1, kRpMiss2, kRpMiss3, kRpBuf, kRpTex, kRpTexel, kRpSame0, kRpSame1, kRpSame2, kRpSame3, kRpCount };
+constexpr const char* kRpNames[kRpCount] = {"rp.draw", "rp.sets", "rp.set.build", "rp.set.write", "rp.set.bind", "rp.prep", "rp.pass",
+                                            "rp.pipe", "rp.dyn", "rp.vb", "rp.dispatch", "rp.set0", "rp.set1", "rp.set2", "rp.set3",
+                                            "rp.miss0", "rp.miss1", "rp.miss2", "rp.miss3", "rp.buf", "rp.tex", "rp.texel", "rp.same0", "rp.same1", "rp.same2", "rp.same3"};
+uint64_t g_rp_ns[kRpCount] = {};
+uint32_t g_rp_n[kRpCount] = {};
+uint64_t g_rp_t0 = 0;
+struct RpScope {
+    int ph;
+    uint64_t t0;
+    explicit RpScope(int p) : ph(p), t0(ft::on() ? ft::now_ns() : 0) {}
+    ~RpScope() {
+        if (!t0) return;
+        g_rp_ns[ph] += ft::now_ns() - t0;
+        ++g_rp_n[ph];
+    }
+};
+void rp_count(int ph) { if (ft::on()) ++g_rp_n[ph]; }   // a count without time (cache hits)
+void rp_flush() {
+    if (!g_rp_t0) return;
+    static uint16_t ids[kRpCount];
+    static bool named = false;
+    if (!named) { for (int i = 0; i < kRpCount; ++i) ids[i] = ft::zone_id(kRpNames[i]); named = true; }
+    for (int i = 0; i < kRpCount; ++i)
+        if (g_rp_n[i]) ft::event(ids[i], g_rp_t0, g_rp_t0 + g_rp_ns[i], g_rp_n[i]);
+    std::memset(g_rp_ns, 0, sizeof g_rp_ns);
+    std::memset(g_rp_n, 0, sizeof g_rp_n);
+    g_rp_t0 = 0;
+}
+
 // What changed since the last draw. Ops set bits (mark_dirty); a draw handles and clears the groups it needs. A new submission, a
 // new pass and anything that binds other pipelines sets them all (a new command buffer has no dynamic state, a new pass has other
 // formats and extents).
@@ -1402,12 +1436,26 @@ bool tsr_jitter(uint32_t* words, size_t n_words) {
     return extras::temporal_jitter_block(words, n_words, e.width, e.height, g_tsr_frame);
 }
 
-VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set) {
-    std::vector<VkWriteDescriptorSet> writes;
-    std::vector<VkDescriptorBufferInfo> binfo;
-    std::vector<VkDescriptorImageInfo> iinfo;
-    std::vector<VkBufferView> tinfo;
+// Descriptor set number `set` of the bound program, from the current state: a set of this submission with the same contents (g_set_cache), or a new one.
+// dyn / ndyn: the offsets of its UNIFORM_BUFFER_DYNAMIC bindings in binding order ([nvn] dynamic_ubo), for vkCmdBindDescriptorSets. Such a
+// binding's descriptor holds the buffer from a 256 MiB aligned base below the offset, the rest is the dynamic offset: a draw that only
+// moved a uniform block inside the same buffer gets the set of the one before. Render thread only (scratch arrays below are reused).
+constexpr uint32_t kMaxDynamic = 32;
+VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, uint32_t* dyn, uint32_t* ndyn) {
+    RpScope rp_(kRpSetBuild);
+    RpScope rps_(kRpSet0 + static_cast<int>(set & 3));
+    *ndyn = 0;
+    // reused across calls (no heap allocation per draw); the pointers the writes keep stay valid: capacity is reserved for every binding
+    static std::vector<VkWriteDescriptorSet> writes;
+    static std::vector<VkDescriptorBufferInfo> binfo;
+    static std::vector<VkDescriptorImageInfo> iinfo;
+    static std::vector<VkBufferView> tinfo;
+    writes.clear();
+    binfo.clear();
+    iinfo.clear();
+    tinfo.clear();
     const size_t nb = pl.bindings.size();
+    writes.reserve(nb);
     binfo.reserve(nb);
     iinfo.reserve(nb);
     tinfo.reserve(nb);
@@ -1421,7 +1469,8 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set) {
         w.dstBinding = d.binding;
         w.descriptorCount = 1;
         w.descriptorType = d.type;
-        if (d.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || d.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
+        if (d.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || d.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC || d.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
+            RpScope rpb_(kRpBuf);
             VkDescriptorBufferInfo bi = {dummy_buffer(), 0, 65536};
             switch (b.nvn.source) {
                 case NvnSource::SupportBuffer:
@@ -1524,10 +1573,18 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set) {
                     note_unsupported("shader buffer binding of an unknown NVN source");
                     break;
             }
+            if (d.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) {
+                constexpr VkDeviceSize kDynBase = VkDeviceSize(1) << 28;   // a multiple of every minUniformBufferOffsetAlignment (at most 256)
+                const VkDeviceSize base = bi.offset & ~(kDynBase - 1);
+                if (*ndyn < kMaxDynamic) dyn[(*ndyn)++] = static_cast<uint32_t>(bi.offset - base);
+                bi.offset = base;
+                mix(0x64796e);                                              // a dynamic binding never shares a key with a plain one
+            }
             binfo.push_back(bi);
             w.pBufferInfo = &binfo.back();
             mix(reinterpret_cast<uint64_t>(bi.buffer)); mix(bi.offset); mix(bi.range);
         } else if (d.type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
+            RpScope rpt_(kRpTex);
             VkDescriptorImageInfo ii = {dummy_sampler(), dummy_view(view_type_for(b), b.image.depth), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
             TexResolved r = resolve_texture(d);
             if (r.tex) {
@@ -1605,6 +1662,7 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set) {
             w.pImageInfo = &iinfo.back();
             mix(reinterpret_cast<uint64_t>(ii.imageView));
         } else if (d.type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER || d.type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER) {
+            RpScope rpx_(kRpTexel);
             // NVN BUFFER-target textures (samplerBuffer / imageBuffer): a texel buffer view over the pool memory that holds the texels
             const bool storage = d.type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
             const VkFormat shader_fmt = storage ? image_format_vk(b.image.format) : VK_FORMAT_UNDEFINED;
@@ -1655,8 +1713,15 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set) {
         }
         writes.push_back(w);
     }
+    if (ft::on()) {   // profile: the same contents as the last build of this set number
+        static uint64_t last[4];
+        if (last[set & 3] == key) rp_count(kRpSame0 + static_cast<int>(set & 3));
+        last[set & 3] = key;
+    }
     auto it = g_set_cache.find(key);
     if (it != g_set_cache.end()) return it->second;
+    RpScope rpw_(kRpSetWrite);
+    rp_count(kRpMiss0 + static_cast<int>(set & 3));
     VkDescriptorSet ds = F->alloc_set(pl.sets[set]);
     if (!ds) return VK_NULL_HANDLE;
     for (auto& w : writes) w.dstSet = ds;
@@ -1735,8 +1800,10 @@ void support_for_draw(const ProgLayout& pl, bool compute) {
 void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp) {
     for (uint32_t set = 0; set < 4; ++set) {
         if (!pl.has_set[set]) continue;
-        VkDescriptorSet ds = build_set(pl, set);
-        if (ds) vkCmdBindDescriptorSets(F->cb, bp, pl.layout, set, 1, &ds, 0, nullptr);
+        uint32_t dyn[kMaxDynamic], ndyn = 0;
+        VkDescriptorSet ds = build_set(pl, set, dyn, &ndyn);
+        RpScope rp_(kRpSetBind);
+        if (ds) vkCmdBindDescriptorSets(F->cb, bp, pl.layout, set, 1, &ds, ndyn, dyn);
     }
 }
 
@@ -2109,6 +2176,7 @@ const ShaderInfo* passthrough_tcs_for(const ShaderInfo* vs, const ShaderInfo* te
 const ShaderInfo* tcs_now() { return S.stage[kTessCtl] ? S.stage[kTessCtl] : g_gen_tcs; }
 
 bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* topo_out) {
+    RpScope rp_all(kRpDraw);
     const ShaderInfo* vs = S.stage[kVertex];
     if (!vs) { log_once("draw-no-vs", "draw without a vertex shader skipped"); return false; }
     if (!S.render_enable) return false;
@@ -2140,6 +2208,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
     if (!pl) return false;
     if (extras::temporal_wanted()) temporal_gbuffer_note();
     if (g_dirty & (kDesc | kPipe)) {
+        RpScope rp_(kRpPrep);
         g_prog_writes = false;
         for (const BindingDesc& d : pl->bindings) g_prog_writes |= d.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || d.type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         attach_targets(false);
@@ -2162,10 +2231,13 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
         scene_upscale_for_draw(*pl);
     }
     if (g_fb_seen || (g_dirty & (kDesc | kPipe))) feedback_prepare(*pl);
-    if (!ensure_pass(g_want_depth_ro)) { log_once("draw-no-target", "draw without a usable render target skipped"); return false; }
+    bool pass_ok;
+    { RpScope rp_(kRpPass); pass_ok = ensure_pass(g_want_depth_ro); }
+    if (!pass_ok) { log_once("draw-no-target", "draw without a usable render target skipped"); return false; }
     if (g_prog_writes || g_xfb_active) g_pass_unsafe = true;
     const VkPrimitiveTopology topo = vk_topology(mode);
     if ((g_dirty & kPipe) || topo != g_pipe_topo || !g_pipe) {
+        RpScope rp_(kRpPipe);
         GraphicsKey key;
         build_key(key, topo);
         g_pipe = graphics_pipeline(key, *pl);
@@ -2307,8 +2379,9 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
             note_unsupported("transform feedback into an address outside every pool");
         }
     }
-    set_dynamic_state(g_dirty, topo, indexed, index_type);
+    { RpScope rp_(kRpDyn); set_dynamic_state(g_dirty, topo, indexed, index_type); }
     if (g_dirty & kDesc) {
+        RpScope rp_(kRpSets);
         support_for_draw(*pl, false);
         bind_sets(*pl, VK_PIPELINE_BIND_POINT_GRAPHICS);
     }
@@ -2326,6 +2399,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
                     S.tess_outer[0], S.tess_outer[1], S.tess_outer[2], S.tess_outer[3], S.tess_inner[0], S.tess_inner[1]);
     }
     if (g_dirty & (kVb | kPipe)) {
+        RpScope rp_(kRpVb);
         for (uint32_t i = 0; i < g_key_attr_count; ++i) {
             const uint32_t binding = g_key_binding[i];
             bool done = false;
@@ -2706,6 +2780,7 @@ void do_draw_xfb(const P_DrawXfb& p) {
 std::string g_cs_missing;   // trace: the untranslated block(s) of the bound compute program ("cs -" dispatches)
 
 void do_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
+    RpScope rp_all(kRpDispatch);
     const ShaderInfo* cs = S.stage[kCompute];
     TRACE("dispatch %u %u %u indirect %llx cs %s%s%s", x, y, z, static_cast<unsigned long long>(indirect), cs ? cs->hash.c_str() : "-",
           !cs && !g_cs_missing.empty() ? " missing " : "", !cs ? g_cs_missing.c_str() : "");
@@ -2718,7 +2793,7 @@ void do_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
     if (g_trace) {   // the compute bindings: buffers (source, slot, address), texel buffers and textures, and the first words of each uniform block
         for (const BindingDesc& d : pl->bindings) {
             const DescriptorBinding& b = d.shader->refl.bindings[d.index];
-            if (d.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || d.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
+            if (d.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || d.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC || d.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
                 const int slot = b.nvn.source == NvnSource::StorageBuffer ? (b.nvn.index >= 0 ? b.nvn.index : storage_slot_for(d.nvn_stage, b.nvn.c0_offset)) : b.nvn.index;
                 const bool ssbo = b.nvn.source == NvnSource::StorageBuffer;
                 const GState::Bind* bd = (slot >= 0 && slot < 16) ? (ssbo ? &S.ssbo[d.nvn_stage][slot] : &S.ubo[d.nvn_stage][slot]) : nullptr;
@@ -3540,6 +3615,8 @@ void note_frame_for_pacing() {
 }
 
 void replay_begin_submit(Frame& f) {
+    rp_flush();
+    g_rp_t0 = ft::on() ? ft::now_ns() : 0;
     gpl_note_presents(counters().presents.load(std::memory_order_relaxed));   // [nvn] gpl_async defers draws only while frames are flowing
     note_frame_for_pacing();
     F = &f;
@@ -3686,6 +3763,7 @@ void replay_end_submit(Frame& f) {
         g_cw[k].active = -1;
     }
     for (; g_dbg_depth > 0; --g_dbg_depth) vkCmdEndDebugUtilsLabelEXT(f.cb);   // labels cannot outlive their command buffer either
+    rp_flush();
     F = nullptr;
 }
 
