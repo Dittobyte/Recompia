@@ -43,6 +43,10 @@ constexpr uint32_t kSlots = 36;                  // about three frames of submis
                                                  // the GPU for a submission of a recent frame and the CPU cannot get frames ahead
 constexpr uint32_t kGpMax = 1024;      // GPU pass profiler: timestamps per submission
 constexpr VkDeviceSize kUploadBytes = 8ull << 20;   // per slot; larger uploads get their own staging buffer
+// Bytes past the end of every upload ring and staging buffer that no allocation uses. A uniform block bound as a dynamic uniform buffer ([nvn]
+// dynamic_ubo) may be read up to 64 KiB past its offset: robustBufferAccess is off, and some drivers (AMD on Windows) read dynamic uniform
+// buffers without the descriptor's bounds check, so a read past the end of the buffer faulted (device lost). nvn_gpu_internal.h kUboWindow.
+constexpr VkDeviceSize kUploadSlack = kUboWindow;
 
 // Live-count gauges of this file (leak monitor, nxrt/gauge.h).
 nxrt::GaugeCounter g_gauge_deferred("nvn.deferred_destroy");     // closures waiting for their submission to finish (defer_destroy, Frame::defer)
@@ -218,7 +222,7 @@ bool create_slot(Slot& s) {
     vk_gauge_command_buffers().add(1);
     const VkBufferUsageFlags usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                                      VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
-    if (d.create_buffer(kUploadBytes, usage, gfx::MemoryUse::Upload, &s.upload, "nvn upload") != VK_SUCCESS) return false;
+    if (d.create_buffer(kUploadBytes + kUploadSlack, usage, gfx::MemoryUse::Upload, &s.upload, "nvn upload") != VK_SUCCESS) return false;
     return true;
 }
 
@@ -404,7 +408,7 @@ UploadAlloc Frame::staging(VkDeviceSize size) {
     gfx::Buffer b;
     const VkBufferUsageFlags usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                                      VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
-    if (g->dev->create_buffer(std::max<VkDeviceSize>(size, 256), usage, gfx::MemoryUse::Upload, &b, "nvn staging") != VK_SUCCESS) {
+    if (g->dev->create_buffer(std::max<VkDeviceSize>(size, 256) + kUploadSlack, usage, gfx::MemoryUse::Upload, &b, "nvn staging") != VK_SUCCESS) {
         NXLOG_E(kTag, "staging buffer of %llu bytes failed", static_cast<unsigned long long>(size));
         return {};
     }
