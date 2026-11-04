@@ -2,7 +2,7 @@
 """python -m nxrecomp <command> ...   (see README.md)
 
   lift   <input> <outdir> [--game NAME] [--kind nso|nx_elf|static_elf] [--base 0x..] [--name N] [--jobs J] [--shards S]
-         [--patches FILE]            lift every function of one module
+         [--patches FILE] [--locals off|exact|aapcs]   lift every function of one module
   cover  <input> [--game NAME] ...   per-instruction-word translation coverage of .text
   funcs  -> python -m nxrecomp.funcs
 """
@@ -15,7 +15,8 @@ def spec_from(a):
     if not kind:
         magic = open(a.input, 'rb').read(4)
         kind = 'nso' if magic == b'NSO0' else 'static_elf'
-    return {'kind': kind, 'path': a.input, 'base': int(a.base, 16), 'name': a.name, 'game': a.game, 'patches': a.patches, 'sites': a.sites, 'index': a.index}
+    return {'kind': kind, 'path': a.input, 'base': int(a.base, 16), 'name': a.name, 'game': a.game, 'patches': a.patches, 'sites': a.sites, 'index': a.index,
+            'locals': getattr(a, 'locals', None)}
 
 
 def main(argv=None):
@@ -35,6 +36,10 @@ def main(argv=None):
         p.add_argument('--patches')
         p.add_argument('--index', type=int, help='module index (NxModule.index, import ids); default: position in the game config')
         p.add_argument('--sites', help='site list: patches, inline callouts, hooks (see program.load_sites)')
+        if name == 'lift':
+            p.add_argument('--locals', choices=['off', 'exact', 'aapcs'],
+                           help='guest registers and flags in C locals (nxrecomp/locals.py; modes: nxrecomp/config.py reg_locals); '
+                                'default: the game config')
     a = ap.parse_args(argv)
     spec = spec_from(a)
     from . import program
