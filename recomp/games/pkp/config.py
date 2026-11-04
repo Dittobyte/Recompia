@@ -31,7 +31,6 @@ class Config(GameConfig):
     # rtld's process entry (0x0) has no FDE, symbol or direct branch, so discovery never roots it (runtime/docs/S6.md)
     extra_entries = {'rtld': [0x0]}
     patches = None
-    # NZCV kept in locals across calls and returns as AAPCS64 allows (nxrecomp/config.py reg_locals). Checked for build
-    # 2.0.1: the reads the lifter reports as able to see flags across a call or an entry (main 58, sdk 25) all sit on
-    # over-approximated jump-table targets, paths the compiled code never takes.
-    reg_locals = 'aapcs'
+    # Registers and NZCV in C locals, context exact at every call and return (nxrecomp/config.py reg_locals). 'exact' over
+    # 'aapcs': Legion Go S, same build and boot: off 76.0 fps, exact 81.5, aapcs 79.3 (noisy); exact keeps NZCV exact.
+    reg_locals = 'exact'

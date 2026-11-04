@@ -32,9 +32,9 @@ Python is `tools\.venv\Scripts\python.exe` at the repository root (3.13; package
 
 `--locals` (default: the game config's `reg_locals`, `exact` unless the game sets another) keeps guest registers and NZCV in C
 locals of each lifted function, synced with the context only where other code can see it (`nxrecomp/locals.py`): `exact`
-leaves the context as the eager code does at every call, return and escape; `aapcs` (Pokopia's setting) additionally keeps
+leaves the context as the eager code does at every call, return and escape; `aapcs` additionally keeps
 NZCV out of the context at calls and returns, as AAPCS64 allows, and the lift log lists the few flag reads where that could
-differ; `off` is the eager code. In CMake: `-DNX_LOCALS=<mode>` or the environment variable `NX_LOCALS` at configure time.
+differ; `off` is the eager code. Pokopia ships `exact` (Legion Go S: off 76.0 fps, exact 81.5, aapcs 79.3 noisy; exact keeps NZCV exact at every call and return). In CMake: `-DNX_LOCALS=<mode>` or the environment variable `NX_LOCALS` at configure time. A player turns the locals off in the player-side build (`pkp_build.py`) by setting `NX_LOCALS=off` in the environment before Set up (the stamp includes it, so changing it rebuilds); a manual lift uses `--locals off`.
 
 In a CMake build (the game, or an oracle), `cmake/NxRecomp.cmake` gives `nxrecomp_add_module(<target> INPUT <file> ...)`, which
 lifts as a build step and builds the result as a static library (flags: C++20, `-fno-strict-aliasing`, `-ffp-contract=off`,
