@@ -61,6 +61,7 @@ bool shot_wanted(int64_t n) {
 void present_on_render_thread(Window* w, int index) {
     NXFT("present");
     nxrt::HitchTimer ht_present(nxrt::kHpRenderPresent);
+    ft::SplitScope sp_present(ft::kSplPresent);
     CaptureEnd capture_end;
     gfx::Renderer* rend = renderer();
     PresentPass* pp = present_pass();
@@ -68,6 +69,7 @@ void present_on_render_thread(Window* w, int index) {
     Texture* t = w->textures[index].get();
     if (!t) return;
     counters().presents.fetch_add(1, std::memory_order_relaxed);
+    ft::split_frame(counters().presents.load(std::memory_order_relaxed));
     { NXFT("present.frame_tick"); diag_frame_tick(); }   // the freeze watchdog counts presented frames (and the test runner its frames)
     if (!rend || !pp) return;
     { NXFT("present.tex"); if (!tex_gpu(t)) return; }
@@ -131,7 +133,7 @@ void present_on_render_thread(Window* w, int index) {
     } else {
         pp->record(fi.cmd, fi.view, fi.extent, src, VkExtent2D{e.width, e.height}, crop, keep_aspect());
     }
-    { NXFT("present.end"); nxrt::HitchTimer ht(nxrt::kHpRenderPresentEnd); rend->end_frame(); }
+    { NXFT("present.end"); ft::SplitScope sp_end(ft::kSplPresentEnd); nxrt::HitchTimer ht(nxrt::kHpRenderPresentEnd); rend->end_frame(); }
 }
 
 }  // namespace nxrt::nvn::be::gpu

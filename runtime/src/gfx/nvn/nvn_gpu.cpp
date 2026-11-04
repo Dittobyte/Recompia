@@ -154,6 +154,7 @@ void render_loop() {
             std::unique_lock<std::mutex> lk(g->qmu);
             if (!g->stop && g->queue.empty()) {
                 nxrt::HitchTimer ht(nxrt::kHpRenderIdle);      // the hitch line: the render thread waited for the game
+                ft::SplitScope sp_idle(ft::kSplIdle);
                 g->qcv.wait(lk, [] { return g->stop || !g->queue.empty(); });
             }
             if (g->queue.empty()) return;   // stop requested and drained
@@ -210,6 +211,7 @@ VkDescriptorPool new_dpool() {
 void wait_serial_blocking(uint64_t serial) {
     if (!serial || read_completed() >= serial) return;
     NXFT("gpu.wait");
+    ft::SplitScope sp_gw(on_render_thread() ? ft::kSplGpuWait : ft::kSplBuckets);
     VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
     wi.semaphoreCount = 1;
     wi.pSemaphores = &g->timeline;
@@ -484,6 +486,7 @@ void image_barrier(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImag
     VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.imageMemoryBarrierCount = 1;
     di.pImageMemoryBarriers = &b;
+    ft::split_count(ft::kCntCmdBarrier);
     vkCmdPipelineBarrier2(cb, &di);
 }
 
@@ -497,6 +500,7 @@ void memory_barrier(VkCommandBuffer cb) {
     VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.memoryBarrierCount = 1;
     di.pMemoryBarriers = &b;
+    ft::split_count(ft::kCntCmdBarrier);
     vkCmdPipelineBarrier2(cb, &di);
 }
 
@@ -507,8 +511,11 @@ namespace {
 // it takes the next serial when nothing queued holds one, else it signals nothing and the queue is drained after it.
 uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint64_t serial = 0) {
     NXFT("replay");
+    ft::SplitScope sp_replay(ft::kSplReplay);
     nxrt::HitchTimer ht_replay(nxrt::kHpRenderReplay);
     const auto t0 = std::chrono::steady_clock::now();
+    static const uint16_t z_cbsetup = ft::zone_id("rp.cbsetup"), z_cbend = ft::zone_id("rp.cbend");
+    const uint64_t t_cb0 = ft::on() ? ft::now_ns() : 0;
     Slot& s = acquire_slot();
     bool unsignalled = false;
     if (!serial) {
@@ -537,7 +544,9 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
         s.timed = true;
         s.cpu_t0 = ft::now_ns();
     }
+    if (t_cb0) ft::event(z_cbsetup, t_cb0, ft::now_ns());   // slot, begin command buffer, query resets
     record(f);
+    const uint64_t t_cb1 = ft::on() ? ft::now_ns() : 0;
     if (g->gpool) gpass_stamp(f, "tail", 0);
     if (g->qpool) vkCmdWriteTimestamp(s.cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g->qpool, qi + 1);
     vkEndCommandBuffer(s.cb);
@@ -555,12 +564,14 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
     VkResult r;
     {
         nxrt::HitchTimer ht(nxrt::kHpRenderSubmit);
+        ft::SplitScope sp_submit(ft::kSplSubmit);
         const uint64_t tl = nxrt::hitch_ticks();
         std::lock_guard<std::mutex> lk(g->dev->queue_mutex());
         nxrt::hitch_phase_add(nxrt::kHpRenderLockWait, nxrt::hitch_ticks() - tl);
         r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE);
         if (unsignalled && r == VK_SUCCESS) vkQueueWaitIdle(g->dev->queue());   // debug path only: nothing else tells when it is done
     }
+    if (t_cb1) ft::event(z_cbend, t_cb1, ft::now_ns());   // end command buffer, the queue submit
     if (unsignalled) {
         g->recording = 0;
         s.serial = 0;
