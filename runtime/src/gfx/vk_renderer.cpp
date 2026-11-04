@@ -822,7 +822,10 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         bool ok = false;
         {
             std::lock_guard<std::mutex> lk(s.dev->queue_mutex());
+            static const bool timed = submit_time_on();   // [prof] import_census
+            const auto t0 = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
             VkResult r = vkQueueSubmit2(s.dev->queue(), 1, &sub, fence);
+            if (timed) submit_time_add(1, static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()));
             s.dev->note_result(r, "vkQueueSubmit2 (present)");
             if (r != VK_SUCCESS) {
                 if (!s.dev->device_lost()) NXLOG_E(kTag, "vkQueueSubmit2 failed (%d)", static_cast<int>(r));

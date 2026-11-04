@@ -316,6 +316,30 @@ int vk_guard_discount_heap(const VkPhysicalDeviceMemoryProperties& mp, VkPhysica
 
 uint64_t vk_guard_gpu_bytes() { return gpu_bytes_for_guard(); }
 
+namespace {
+std::atomic<uint64_t> g_sub_n[2], g_sub_ns[2], g_sub_max{0};
+}
+bool submit_time_on() {
+    static const bool on = config_get_bool("prof", "import_census", false);
+    return on;
+}
+void submit_time_add(int kind, uint64_t ns) {
+    kind = kind ? 1 : 0;
+    g_sub_n[kind].fetch_add(1, std::memory_order_relaxed);
+    g_sub_ns[kind].fetch_add(ns, std::memory_order_relaxed);
+    uint64_t m = g_sub_max.load(std::memory_order_relaxed);
+    while (ns > m && !g_sub_max.compare_exchange_weak(m, ns, std::memory_order_relaxed)) {}
+}
+SubmitTimes submit_times_take() {
+    SubmitTimes t;
+    for (int k = 0; k < 2; ++k) {
+        t.n[k] = g_sub_n[k].exchange(0, std::memory_order_relaxed);
+        t.ns[k] = g_sub_ns[k].exchange(0, std::memory_order_relaxed);
+    }
+    t.max_ns = g_sub_max.exchange(0, std::memory_order_relaxed);
+    return t;
+}
+
 // ---- creation ---------------------------------------------------------------------------------------------------------
 std::unique_ptr<Device> Device::create(const DeviceDesc& desc, std::string* error) {
     std::unique_ptr<Device> d(new Device());
@@ -597,6 +621,22 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     a13.synchronization2 = VK_TRUE;
     a13.robustImageAccess = VK_FALSE;
     avail.features.robustBufferAccess = VK_FALSE;
+    // [gfx] bo_list_lean (default off): leave out the features that make RADV before Mesa 26.1 put every allocation on its global BO list
+    // (radv_device.c use_global_bo_list: bufferDeviceAddress, descriptorIndexing, the update-after-bind features, updateUnusedWhilePending,
+    // partiallyBound; Mesa 26.1 b24c1866 made the list unconditional). On the global list every host-memory pool import is in every kernel
+    // submission, and amdgpu walks the user pages of each userptr BO of a submission again (amdgpu_cs_parser_bos, hmm_range_fault), so the
+    // cost of a submission grows with the imported size. Without them a submission lists the buffers its command buffers bound. Nothing in
+    // the runtime or the shader packs uses these features (no device addresses, no update-after-bind or partially bound layouts); the
+    // non-uniform indexing and runtime array features stay on.
+    if (config_get_bool("gfx", "bo_list_lean", false)) {
+        a12.bufferDeviceAddress = a12.bufferDeviceAddressCaptureReplay = a12.bufferDeviceAddressMultiDevice = VK_FALSE;
+        a12.descriptorIndexing = VK_FALSE;
+        a12.descriptorBindingUniformBufferUpdateAfterBind = a12.descriptorBindingSampledImageUpdateAfterBind = VK_FALSE;
+        a12.descriptorBindingStorageImageUpdateAfterBind = a12.descriptorBindingStorageBufferUpdateAfterBind = VK_FALSE;
+        a12.descriptorBindingUniformTexelBufferUpdateAfterBind = a12.descriptorBindingStorageTexelBufferUpdateAfterBind = VK_FALSE;
+        a12.descriptorBindingUpdateUnusedWhilePending = a12.descriptorBindingPartiallyBound = VK_FALSE;
+        NXLOG_I(kTag, "bo_list_lean on: buffer device address, descriptorIndexing, update-after-bind and partially bound features not enabled");
+    }
     VkPhysicalDeviceFeatures2& en = avail;
     const VkPhysicalDeviceFeatures& af = avail.features;
     features_.bc = af.textureCompressionBC;
@@ -672,8 +712,11 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
         VkPhysicalDeviceVulkan11Properties p11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES, features_.external_memory_host ? &xh : nullptr};
         VkPhysicalDeviceVulkan13Properties p13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES};
         p13.pNext = &p11;
-        VkPhysicalDeviceProperties2 pp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &p13};
+        VkPhysicalDeviceDriverProperties pdrv = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES, &p13};
+        VkPhysicalDeviceProperties2 pp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &pdrv};
         vkGetPhysicalDeviceProperties2(physical_, &pp);
+        // the driver's own version string (RADV: "Mesa 25.0.x"), which tells whether RADV still keys its global BO list on features
+        NXLOG_I(kTag, "driver: %s (%s)", pdrv.driverName, pdrv.driverInfo);
         limits_.min_imported_host_alignment = features_.external_memory_host ? xh.minImportedHostPointerAlignment : 0;
         limits_.max_buffer_size = p13.maxBufferSize;
         limits_.subgroup_size = p11.subgroupSize;

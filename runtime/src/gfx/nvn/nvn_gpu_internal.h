@@ -137,6 +137,8 @@ uint64_t pool_imports();          // statistics
 // [nvn] pool_lazy (+ pool_lazy_cpu_untile): [gpu_address, +size) lies in a lazily imported pool and no import holds it yet, so a texture
 // upload should read it on the CPU rather than import it for one GPU copy. Counts the answer for the summary line.
 bool pool_lazy_wants_cpu(uint64_t gpu_address, uint64_t size);
+// [prof] import_census: names the next resolve's caller in the log line of a lazy import it makes (nullptr: "buffer"). This thread.
+void pool_import_tag(const char* why);
 // [nvn] pool_lazy: held by the texture write watch's arm worker around each arm and by a lazy import around making its pages writable and
 // importing them; an arm in between made pages read-only again and the import failed (VK_ERROR_INVALID_EXTERNAL_HANDLE) (nvn_gpu_texture.cpp).
 std::mutex& tex_arm_import_mutex();

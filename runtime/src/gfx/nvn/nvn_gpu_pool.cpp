@@ -46,6 +46,7 @@ struct PoolChunk {
     bool failed = false;
     uint32_t used_at = 0;             // lazy pools: present count of the last bind that resolved to it
     uint64_t used_serial = 0;         // lazy pools: the submission being recorded at that bind (dropped only once it has completed)
+    bool counted = false;             // in the live import counts ([prof] import_census)
 };
 
 // A pool is imported whole (one chunk; the background importer does it) or, when it is larger than one chunk ([nvn] pool_import_chunk_mb), in
@@ -74,6 +75,7 @@ struct PoolGpu {
     std::deque<PoolChunk> ext;
     std::vector<int32_t> cell_ext;
     std::vector<int32_t> ext_free;    // indices of dropped imports in ext, reused
+    std::vector<uint64_t> census_bound;   // [prof] import_census: 64 KiB granules binds asked for in the interval (lazy pools)
 };
 
 MemoryPool::~MemoryPool() {
@@ -157,6 +159,35 @@ bool lazy_cpu_untile() {
 // statistics of the lazy imports (the summary line, gauges)
 std::atomic<int64_t> g_lz_live_bytes{0};
 std::atomic<uint64_t> g_lz_imported_bytes{0}, g_lz_imports{0}, g_lz_dropped{0}, g_lz_dropped_bytes{0}, g_lz_spans{0}, g_lz_cpu_untiles{0};
+
+// [prof] import_census (default off; [prof] import_census_secs, default 10): one line per interval with the live pool imports (every
+// import_range until its destroy_chunk: whole, chunk, span, lazy), the imports made and released in it, what the lazy imports binds used in
+// it hold, an estimate of the bytes binds asked for (64 KiB granules of the bound ranges, lazy pools), and the summed wall time of the
+// kernel submissions (vkQueueSubmit2, nvn and present). Under Proton every import is an amdgpu userptr BO the kernel walks on each
+// submission, so submit ms against live MiB is the curve to plot. A lazy import made logs one line with the bind that made it. Nothing per
+// draw except, when on, setting bits of the bound range.
+constexpr uint64_t kCensusGranule = 64ull << 10;
+std::atomic<int64_t> g_imp_live_bytes{0}, g_imp_live_n{0};
+std::atomic<uint64_t> g_imp_made_n{0}, g_imp_made_bytes{0}, g_imp_freed_n{0}, g_imp_freed_bytes{0};
+uint64_t g_census_binds = 0, g_census_asked = 0;   // render thread (lazy_chunk)
+thread_local const char* t_import_why = nullptr;
+bool census_on() {
+    static const bool on = config_get_bool("prof", "import_census", false);
+    return on;
+}
+void census_mark(PoolGpu* g, uint64_t off, uint64_t end) {
+    if (end <= off) return;
+    const size_t nbits = static_cast<size_t>((g->size + kCensusGranule - 1) / kCensusGranule);
+    if (g->census_bound.size() * 64 < nbits) g->census_bound.assign((nbits + 63) / 64, 0);
+    ++g_census_binds;
+    g_census_asked += end - off;
+    const uint64_t b0 = off / kCensusGranule, b1 = (end - 1) / kCensusGranule;
+    for (uint64_t b = b0; b <= b1;) {
+        if ((b & 63) == 0 && b + 63 <= b1) { g->census_bound[b >> 6] = ~0ull; b += 64; continue; }
+        g->census_bound[b >> 6] |= 1ull << (b & 63);
+        ++b;
+    }
+}
 
 // After a failed import: what the pages of [p, p + size) are (runs of one state, protection and allocation), for the log. Drivers refuse
 // host pointers that are not committed read-write memory (amdgpu, and the AMD Windows driver with VK_ERROR_INVALID_EXTERNAL_HANDLE).
@@ -249,6 +280,11 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
         return false;
     }
     counters().pools_imported.fetch_add(1);
+    c.counted = true;
+    g_imp_live_bytes.fetch_add(static_cast<int64_t>(size), std::memory_order_relaxed);
+    g_imp_live_n.fetch_add(1, std::memory_order_relaxed);
+    g_imp_made_n.fetch_add(1, std::memory_order_relaxed);
+    g_imp_made_bytes.fetch_add(size, std::memory_order_relaxed);
     {   // a slow import stalls a vkQueueSubmit2 running beside it (the driver): size and where the time went, to tell page pinning from the rest
         const auto tm3 = std::chrono::steady_clock::now();
         auto msd = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
@@ -267,6 +303,12 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
 void destroy_chunk(PoolChunk& c) {
     gfx::Device& dev = device();
     if (c.buffer) buffer_views_forget(c.buffer);
+    if (c.counted) {
+        g_imp_live_bytes.fetch_sub(static_cast<int64_t>(c.size), std::memory_order_relaxed);
+        g_imp_live_n.fetch_sub(1, std::memory_order_relaxed);
+        g_imp_freed_n.fetch_add(1, std::memory_order_relaxed);
+        g_imp_freed_bytes.fetch_add(c.size, std::memory_order_relaxed);
+    }
     if (c.buffer) { vkDestroyBuffer(dev.device(), c.buffer, nullptr); vk_gauge_buffers().sub(1); }
     if (c.mem) {
         vkFreeMemory(dev.device(), c.mem, nullptr);
@@ -380,6 +422,8 @@ PoolChunk* lazy_chunk(PoolGpu* g, uint64_t off, uint64_t size) {
     const uint64_t end = std::min<uint64_t>(off + std::max<uint64_t>(size, 1), g->size);
     const size_t c0 = static_cast<size_t>(off / cell), c1 = static_cast<size_t>((end - 1) / cell);
     PoolChunk* c = nullptr;
+    const bool census = census_on();
+    if (census) census_mark(g, off, end);
     const int32_t e = g->cell_ext[c0];
     if (e >= 0) {
         PoolChunk& x = g->ext[static_cast<size_t>(e)];
@@ -405,6 +449,10 @@ PoolChunk* lazy_chunk(PoolGpu* g, uint64_t off, uint64_t size) {
             }
             for (size_t k = c0; k <= c1; ++k) g->cell_ext[k] = idx;    // a failure too: not tried again
             if (!ok) return nullptr;
+            if (census)
+                NXLOG_I(kTag, "import census: lazy import pool %p +0x%llx, %llu MiB (cells %zu-%zu) for a %s bind of %llu KiB at +0x%llx",
+                        static_cast<void*>(g->base), static_cast<unsigned long long>(xo), static_cast<unsigned long long>(xs >> 20), c0, c1,
+                        t_import_why ? t_import_why : "buffer", static_cast<unsigned long long>((end - off) >> 10), static_cast<unsigned long long>(off));
             g_lz_imports.fetch_add(1, std::memory_order_relaxed);
             g_lz_imported_bytes.fetch_add(xs, std::memory_order_relaxed);
             g_lz_live_bytes.fetch_add(static_cast<int64_t>(xs), std::memory_order_relaxed);
@@ -420,6 +468,10 @@ PoolChunk* lazy_chunk(PoolGpu* g, uint64_t off, uint64_t size) {
             c = pool_span(g, off, end - off);
         }
         if (g->spans.size() != before && c) {
+            if (census)
+                NXLOG_I(kTag, "import census: lazy span pool %p +0x%llx, %llu MiB for a %s bind of %llu KiB at +0x%llx", static_cast<void*>(g->base),
+                        static_cast<unsigned long long>(c->off), static_cast<unsigned long long>(c->size >> 20), t_import_why ? t_import_why : "buffer",
+                        static_cast<unsigned long long>((end - off) >> 10), static_cast<unsigned long long>(off));
             g_lz_spans.fetch_add(1, std::memory_order_relaxed);
             g_lz_imported_bytes.fetch_add(c->size, std::memory_order_relaxed);
             g_lz_live_bytes.fetch_add(static_cast<int64_t>(c->size), std::memory_order_relaxed);
@@ -625,6 +677,8 @@ PoolLazyStats pool_lazy_stats() {
     return st;
 }
 
+void pool_import_tag(const char* why) { t_import_why = why; }
+
 bool pool_lazy_wants_cpu(uint64_t gpu_address, uint64_t size) {
     if (!lazy_on() || !lazy_cpu_untile()) return false;
     const PoolHit hit = pool_lookup(gpu_address);
@@ -644,7 +698,70 @@ bool pool_lazy_wants_cpu(uint64_t gpu_address, uint64_t size) {
 // destroyed (their cells are imported again at the next bind). Their pages leave every later submission's BO list. Nothing outside one
 // submission keeps a pool buffer except texel buffer views, which destroy_chunk forgets. Checked every 64 presents, and a summary line every
 // 1200. Render thread, start of a submission (mirror_begin_submit), before anything of it is recorded.
+// [prof] import_census: the interval line (see census_on). Render thread, start of a submission.
+void import_census_log() {
+    using clk = std::chrono::steady_clock;
+    static clk::time_point t_last = clk::now();
+    static uint32_t p_last = static_cast<uint32_t>(counters().presents.load(std::memory_order_relaxed));
+    static const double secs = static_cast<double>(std::clamp<int64_t>(config_get_int("prof", "import_census_secs", 10), 1, 3600));
+    const clk::time_point now = clk::now();
+    const double dt = std::chrono::duration<double>(now - t_last).count();
+    if (dt < secs) return;
+    const uint32_t pnow = static_cast<uint32_t>(counters().presents.load(std::memory_order_relaxed));
+    const uint32_t frames = pnow - p_last;
+    struct PoolLine { const void* base; uint64_t size; int flags; uint64_t live, live_n, used, used_n, bound; };
+    std::vector<PoolLine> lines;
+    uint64_t used = 0, used_n = 0, bound = 0, lz_live = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_live_mu);
+        for (PoolGpu* g : g_live) {
+            if (!g->lazy) continue;
+            PoolLine pl{g->base, g->size, g->flags, 0, 0, 0, 0, 0};
+            const auto count = [&](const PoolChunk& c) {
+                if (!c.buffer || c.failed) return;
+                pl.live += c.size;
+                ++pl.live_n;
+                if (c.used_at - p_last <= frames) { pl.used += c.size; ++pl.used_n; }   // a bind used it in the interval
+            };
+            for (const PoolChunk& c : g->ext) count(c);
+            for (const PoolChunk& c : g->spans) count(c);
+            for (uint64_t& w : g->census_bound) {
+                for (uint64_t v = w; v; v &= v - 1) pl.bound += kCensusGranule;
+                w = 0;
+            }
+            used += pl.used;
+            used_n += pl.used_n;
+            bound += pl.bound;
+            lz_live += pl.live;
+            if (pl.live || pl.bound) lines.push_back(pl);
+        }
+    }
+    const nxrt::gfx::SubmitTimes st = nxrt::gfx::submit_times_take();
+    const uint64_t mn = g_imp_made_n.exchange(0), mb = g_imp_made_bytes.exchange(0), fn = g_imp_freed_n.exchange(0), fb = g_imp_freed_bytes.exchange(0);
+    const double ms0 = static_cast<double>(st.ns[0]) / 1e6, ms1 = static_cast<double>(st.ns[1]) / 1e6;
+    const double fr = frames ? static_cast<double>(frames) : 1.0;
+    NXLOG_I(kTag, "import census %.1f s, %u frames: live %lld MiB in %lld imports (lazy %llu MiB); made %llu (%llu MiB), released %llu (%llu MiB); "
+                  "lazy imports bound in the interval %llu MiB in %llu; bound ranges ~%llu MiB (64 KiB granules; %llu binds asking %llu MiB) | "
+                  "vkQueueSubmit2: nvn %llu (%.1f ms, %.3f ms each), present %llu (%.1f ms, %.3f ms each), max %.2f ms; per frame %.2f submits, %.2f ms",
+            dt, frames, static_cast<long long>(g_imp_live_bytes.load() >> 20), static_cast<long long>(g_imp_live_n.load()),
+            static_cast<unsigned long long>(lz_live >> 20), static_cast<unsigned long long>(mn), static_cast<unsigned long long>(mb >> 20),
+            static_cast<unsigned long long>(fn), static_cast<unsigned long long>(fb >> 20), static_cast<unsigned long long>(used >> 20),
+            static_cast<unsigned long long>(used_n), static_cast<unsigned long long>(bound >> 20), static_cast<unsigned long long>(g_census_binds),
+            static_cast<unsigned long long>(g_census_asked >> 20), static_cast<unsigned long long>(st.n[0]), ms0, st.n[0] ? ms0 / st.n[0] : 0.0,
+            static_cast<unsigned long long>(st.n[1]), ms1, st.n[1] ? ms1 / st.n[1] : 0.0, static_cast<double>(st.max_ns) / 1e6,
+            static_cast<double>(st.n[0] + st.n[1]) / fr, (ms0 + ms1) / fr);
+    for (const PoolLine& pl : lines)
+        NXLOG_I(kTag, "import census   pool %p, %llu MiB (flags 0x%x): live %llu MiB in %llu, bound in the interval %llu MiB in %llu, bound ranges ~%llu MiB",
+                pl.base, static_cast<unsigned long long>(pl.size >> 20), static_cast<unsigned>(pl.flags), static_cast<unsigned long long>(pl.live >> 20),
+                static_cast<unsigned long long>(pl.live_n), static_cast<unsigned long long>(pl.used >> 20), static_cast<unsigned long long>(pl.used_n),
+                static_cast<unsigned long long>(pl.bound >> 20));
+    g_census_binds = g_census_asked = 0;
+    t_last = now;
+    p_last = pnow;
+}
+
 void lazy_drop_idle() {
+    if (census_on()) import_census_log();
     if (!lazy_on()) return;
     const uint32_t now = static_cast<uint32_t>(counters().presents.load(std::memory_order_relaxed));
     static uint32_t last = 0, last_log = 0;
@@ -1044,7 +1161,10 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
     MemoryPool* mp = nullptr;
     PoolGpu* pg = nullptr;
     uint64_t poff = 0;
+    static const char* const kWhy[3] = {"vertex", "index", "uniform"};
+    t_import_why = kWhy[use % 3];
     BufRef out = resolve_in_pool(gpu_address, size, &mp, &pg, &poff);
+    t_import_why = nullptr;
     if (!g_mirror_on) return out;
     if (!out.ok || !pg || !size) { g_use_skip[use % 3]++; g_skip_why[0]++; return out; }
     const uint64_t first = poff / kPageBytes, last = (poff + size - 1) / kPageBytes;

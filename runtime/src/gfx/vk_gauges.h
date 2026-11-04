@@ -34,6 +34,13 @@ namespace gfx {
 // discrete GPU; on other GPUs only a device-local heap that no host-visible memory type uses. -1: subtract nothing.
 int vk_guard_discount_heap(const VkPhysicalDeviceMemoryProperties& mp, VkPhysicalDeviceType type);
 uint64_t vk_guard_gpu_bytes();   // what the guard subtracts now: 0 without a device, with an integrated GPU, or once the device is gone
+
+// [prof] import_census: wall time of the kernel submissions (vkQueueSubmit2 calls, inside the queue lock). kind 0 = NVN submissions
+// (frame batch, worker or render thread), 1 = the present's submission. submit_time_on() is read once; the take resets the sums.
+bool submit_time_on();
+void submit_time_add(int kind, uint64_t ns);
+struct SubmitTimes { uint64_t n[2] = {}, ns[2] = {}, max_ns = 0; };
+SubmitTimes submit_times_take();
 }  // namespace gfx
 
 }  // namespace nxrt

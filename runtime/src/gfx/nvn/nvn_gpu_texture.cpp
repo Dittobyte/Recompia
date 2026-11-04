@@ -1614,7 +1614,9 @@ bool gpu_pitch_copy(Texture* t, TexGpu& g, Frame& f, const TexLayout& L) {
     if (!bpb || L.pitch % bpb || L.fmt->block_w != 1 || L.fmt->block_h != 1 || g.base.depth != 1) return false;
     const uint64_t bytes = L.pitch * g.base.height;
     if (bytes > t->storage_size) return false;
+    pool_import_tag("texture pitch copy");
     const BufRef br = resolve_buffer(reinterpret_cast<uint64_t>(t->mem), bytes);
+    pool_import_tag(nullptr);
     if (!br.ok || br.offset % std::max<uint32_t>(4, bpb)) return false;
     memory_barrier(f.cb);                          // earlier GPU writes to the storage
     VkBufferImageCopy r = {};
@@ -1664,7 +1666,9 @@ bool gpu_untile_impl(Texture* t, TexGpu& g, Frame& f, const char** why) {
     // the GOBs of every block row, whole blocks: what the shader may read
     const uint64_t tiled = static_cast<uint64_t>((lv.blocks_y + 8 * lv.gob_blocks_y - 1) / (8 * lv.gob_blocks_y)) * gobs_x * lv.gob_blocks_y * 512;
     if (tiled > t->storage_size) return *why = "storage size", false;
+    pool_import_tag("texture untile");
     const BufRef br = resolve_buffer(reinterpret_cast<uint64_t>(t->mem), tiled);
+    pool_import_tag(nullptr);
     if (!br.ok) return *why = "not in a pool", false;
     if (!untiler_init()) return false;
     Untiler& u = g_untile;
@@ -2666,7 +2670,9 @@ VkBufferView tex_buffer_view(Texture* t, const TextureViewInfo* view, int compon
     }
     uint64_t n = std::min<uint64_t>(texels, lim.maxTexelBufferElements);
     const uint64_t size = n * fi->bytes;
+    pool_import_tag("texel buffer");
     BufRef br = resolve_buffer(addr, size);
+    pool_import_tag(nullptr);
     if (!br.ok) return VK_NULL_HANDLE;
     const VkDeviceSize align = std::max<VkDeviceSize>(1, lim.minTexelBufferOffsetAlignment);
     if (br.offset % align) return VK_NULL_HANDLE;

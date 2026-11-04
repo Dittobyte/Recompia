@@ -299,16 +299,22 @@ void submit_cbs(const std::vector<VkCommandBufferSubmitInfo>& cbi, uint64_t seri
     si.signalSemaphoreInfoCount = 1;
     si.pSignalSemaphoreInfos = &sig;
     VkResult r;
+    static const bool timed = nxrt::gfx::submit_time_on();   // [prof] import_census: wall time of the kernel submission
+    std::chrono::steady_clock::time_point t0;
     if (worker) {
         std::lock_guard<std::mutex> lk(g->dev->queue_mutex());
+        if (timed) t0 = std::chrono::steady_clock::now();
         r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE);
     } else {
         nxrt::HitchTimer ht(nxrt::kHpRenderSubmit);
         const uint64_t tl = nxrt::hitch_ticks();
         std::lock_guard<std::mutex> lk(g->dev->queue_mutex());
         nxrt::hitch_phase_add(nxrt::kHpRenderLockWait, nxrt::hitch_ticks() - tl);
+        if (timed) t0 = std::chrono::steady_clock::now();
         r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE);
     }
+    if (timed)
+        nxrt::gfx::submit_time_add(0, static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()));
     if (r != VK_SUCCESS) {
         g->dev->note_result(r, "vkQueueSubmit2 (NVN)");
         if (!g->dev->device_lost()) {
