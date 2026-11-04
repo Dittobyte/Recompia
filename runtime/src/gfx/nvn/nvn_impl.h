@@ -35,5 +35,13 @@ void register_all_impls();
 // [nvn] gpu_overlap (api_device.cpp): the serial a blocking nvnSyncWait for serial waits for, given the serial the thread's previous one
 // put off (*deferred, updated): that older one when there is one, else serial itself.
 uint64_t gpu_overlap_target(uint64_t* deferred, uint64_t serial);
+// The same with the read-back guard: a full wait for serial (*forced) when guard_serial (the newest submission with a CPU-readable GPU
+// result) is newer than the older target.
+uint64_t gpu_overlap_guarded(uint64_t* deferred, uint64_t serial, uint64_t guard_serial, bool* forced);
+// [nvn] sync_census (api_device.cpp): the game's CPU reads of GPU results, counted for the 10 s census line; and every submission's serial
+// with its lists' CmdList::gpu_out (also feeds the gpu_overlap read-back guard, census or not).
+enum CensusReader { kCensusEventGet, kCensusPoolInvalidate, kCensusBufferInvalidate, kCensusReadTexels, kCensusInvalidateTexels, kCensusQueueFinish, kCensusReaders };
+void sync_census_reader(int what);
+void sync_census_submit(uint64_t serial, uint32_t gpu_out);
 
 }  // namespace nxrt::nvn

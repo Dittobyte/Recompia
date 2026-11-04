@@ -269,6 +269,7 @@ struct Sync : Obj {
     Sync() : Obj(kKind) {}
     std::atomic<uint64_t> serial{0};        // the GPU timeline value that signals it (0: not armed)
     std::atomic<bool> armed{false};
+    std::atomic<uint64_t> arm_frame{0};     // presents queued when it was armed (gpu::presents_queued; the sync census)
 };
 
 struct Event : Obj {

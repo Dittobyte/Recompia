@@ -24,6 +24,8 @@
 // Layouts and enum values are those of the NVN header (third_party/nvn/nvn.h). Event signal mode WRITE is the header's
 // NVN_EVENT_SIGNAL_MODE_WRITE. Constants used by the device info table: nvn_device_info.inc.
 #include <atomic>
+#include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -243,15 +245,16 @@ void nvnQueueSetDebugLabel(NVNqueue*, const char*) {}
 void nvnQueueSubmitCommands(NVNqueue* queue, int count, const NVNcommandHandle* handles) {
     if (!be::host_of<be::Queue>(queue)) return;
     std::vector<be::Ref<be::CmdList>> lists;
+    uint32_t gpu_out = 0;   // CmdList::gpu_out of every list ([nvn] gpu_overlap guard, sync census)
     if (handles && count > 0) {
         lists.reserve(static_cast<size_t>(count));
         for (int i = 0; i < count; ++i) {
             be::Ref<be::CmdList> list = be::handle_lookup(handles[i]);
-            if (list) lists.push_back(std::move(list));
+            if (list) { gpu_out |= list->gpu_out; lists.push_back(std::move(list)); }
             else note_unknown_handle(handles[i], count);
         }
     }
-    be::gpu::submit(lists);
+    sync_census_submit(be::gpu::submit(lists), gpu_out);
 }
 
 void nvnQueueFlush(NVNqueue* queue) {
@@ -261,6 +264,7 @@ void nvnQueueFlush(NVNqueue* queue) {
 
 void nvnQueueFinish(NVNqueue* queue) {
     if (!be::host_of<be::Queue>(queue)) return;
+    sync_census_reader(kCensusQueueFinish);
     be::gpu::finish();
 }
 
@@ -276,6 +280,7 @@ NVNwindowAcquireTextureResult acquire_texture(be::Window* w, NVNsync* sync, int*
     if (index) *index = slot;
     if (be::Sync* s = be::host_of<be::Sync>(sync)) {
         s->serial.store(be::gpu::last_serial());
+        s->arm_frame.store(be::gpu::presents_queued(), std::memory_order_relaxed);
         s->armed.store(true);
     }
     return NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_SUCCESS;
@@ -311,6 +316,7 @@ void nvnQueueFenceSync(NVNqueue* queue, NVNsync* sync, NVNsyncCondition, int) {
     be::Sync* s = be::host_of<be::Sync>(sync);
     if (!s) return;
     s->serial.store(be::gpu::last_serial());   // a serial of 0 reads as already signaled (see nvnSyncWait)
+    s->arm_frame.store(be::gpu::presents_queued(), std::memory_order_relaxed);
     s->armed.store(true);
 }
 
@@ -346,7 +352,7 @@ void nvnSyncFinalize(NVNsync* sync) {
 void nvnSyncSetDebugLabel(NVNsync*, const char*) {}
 
 namespace {
-// [nvn] gpu_overlap: on, the blocking waits of one thread run one fence behind (gpu_overlap_target). Read once.
+// [nvn] gpu_overlap: on, the blocking waits of one thread run one fence behind (gpu_overlap_guarded). Read once.
 bool gpu_overlap_on() {
     static const bool on = [] {
         const std::string v = nxrt::config_get_str("nvn", "gpu_overlap", "off");
@@ -356,10 +362,78 @@ bool gpu_overlap_on() {
     }();
     return on;
 }
-std::atomic<uint64_t> g_overlap_waits{0}, g_overlap_behind{0};
 thread_local uint64_t t_overlap_deferred = 0;   // the fence this thread's last blocking wait put off (gpu_overlap_target)
+// The newest submission holding a command whose GPU result the CPU may read (CmdList::gpu_out & kGoGuard): a wait that would run behind
+// it waits in full (gpu_overlap_guarded).
+std::atomic<uint64_t> g_guard_serial{0};
+
+// [nvn] sync_census (on with gpu_overlap): what the game waits for and reads back, one Info line every 10 s ("nvn: sync census ...").
+// Any thread; relaxed counters, read and zeroed by the line.
+struct Census {
+    std::atomic<uint64_t> waits{0}, done_at_entry{0}, polls{0}, unarmed{0}, blocked_ns{0};
+    std::atomic<uint64_t> ahead_sum{0}, ahead_max{0}, ahead_b[4]{};   // submissions queued after the waited serial: 0, 1-4, 5-16, 17+
+    std::atomic<uint64_t> frames_b[4]{};                              // presents between the sync's arming and the wait: 0, 1, 2, 3+
+    std::atomic<uint64_t> behind{0}, behind_subs{0}, guard_full{0}, rec_waits{0};
+    std::atomic<uint64_t> submits{0}, out_b[be::kGoBits]{};
+    std::atomic<uint64_t> readers[kCensusReaders]{};
+    std::atomic<uint64_t> next_log_ns{0};
+};
+Census g_census;
+bool census_on() {
+    static const bool on = gpu_overlap_on() || nxrt::config_get_bool("nvn", "sync_census", false);
+    return on;
+}
+uint64_t mono_ns() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+void census_maybe_log() {
+    Census& c = g_census;
+    const uint64_t now = mono_ns();
+    uint64_t next = c.next_log_ns.load(std::memory_order_relaxed);
+    if (next == 0) { c.next_log_ns.compare_exchange_strong(next, now + 10'000'000'000ull); return; }
+    if (now < next || !c.next_log_ns.compare_exchange_strong(next, now + 10'000'000'000ull)) return;
+    auto x = [](std::atomic<uint64_t>& a) { return static_cast<unsigned long long>(a.exchange(0, std::memory_order_relaxed)); };
+    static const char* const kOutNames[be::kGoBits] = {"samples", "stamp", "counter", "value", "event", "tex2buf",
+                                                       "buf2buf", "clearbuf", "dispatch", "storage", "xfb", "fence"};
+    char outs[200] = {};
+    size_t q = 0;
+    for (int i = 0; i < be::kGoBits; ++i) {
+        const unsigned long long n = x(c.out_b[i]);
+        if (n && q < sizeof outs - 24) q += static_cast<size_t>(std::snprintf(outs + q, sizeof outs - q, " %s %llu", kOutNames[i], n));
+    }
+    const unsigned long long w = x(c.waits), as = x(c.ahead_sum), am = x(c.ahead_max);
+    const unsigned long long a0 = x(c.ahead_b[0]), a1 = x(c.ahead_b[1]), a2 = x(c.ahead_b[2]), a3 = x(c.ahead_b[3]);
+    const unsigned long long f0 = x(c.frames_b[0]), f1 = x(c.frames_b[1]), f2 = x(c.frames_b[2]), f3 = x(c.frames_b[3]);
+    const unsigned long long bl = x(c.blocked_ns), de = x(c.done_at_entry), po = x(c.polls), un = x(c.unarmed);
+    const unsigned long long bh = x(c.behind), bs = x(c.behind_subs), gf = x(c.guard_full), rw = x(c.rec_waits), sb = x(c.submits);
+    NXLOG_I(kTag,
+            "sync census (10 s): blocking waits %llu (submissions queued after the waited one: mean %.1f max %llu; 0:%llu 1-4:%llu 5-16:%llu 17+:%llu; "
+            "presents since the sync was armed 0:%llu 1:%llu 2:%llu 3+:%llu), %.1f ms blocked, already done %llu, polls %llu, unarmed %llu | "
+            "gpu_overlap: behind %llu (%.1f submissions), full by guard %llu, waits for recording %llu | submits %llu, with GPU outputs:%s | "
+            "CPU reads: event %llu, pool invalidate %llu, buffer invalidate %llu, read texels %llu, invalidate texels %llu, queue finish %llu",
+            w, w ? static_cast<double>(as) / static_cast<double>(w) : 0.0, am, a0, a1, a2, a3, f0, f1, f2, f3, static_cast<double>(bl) / 1e6, de, po,
+            un, bh, bh ? static_cast<double>(bs) / static_cast<double>(bh) : 0.0, gf, rw, sb, q ? outs : " none", x(c.readers[0]),
+            x(c.readers[1]), x(c.readers[2]), x(c.readers[3]), x(c.readers[4]), x(c.readers[5]));
+}
 }  // namespace
 }  // namespace
+
+void sync_census_reader(int what) {
+    if (what < 0 || what >= kCensusReaders || !census_on()) return;
+    g_census.readers[what].fetch_add(1, std::memory_order_relaxed);
+}
+
+void sync_census_submit(uint64_t serial, uint32_t gpu_out) {
+    if (gpu_out & be::kGoGuard) {
+        uint64_t cur = g_guard_serial.load(std::memory_order_relaxed);
+        while (cur < serial && !g_guard_serial.compare_exchange_weak(cur, serial)) {}
+    }
+    if (!census_on()) return;
+    g_census.submits.fetch_add(1, std::memory_order_relaxed);
+    for (int i = 0; i < be::kGoBits; ++i)
+        if (gpu_out & (1u << i)) g_census.out_b[i].fetch_add(1, std::memory_order_relaxed);
+    census_maybe_log();
+}
 
 // [nvn] gpu_overlap (after LASRecomp's overlap_defer): a blocking wait for serial waits for the serial this thread's previous blocking wait
 // asked for instead, and that one is put off to the next wait. The game waits for frame N's fence before it records frame N+1, which
@@ -371,27 +445,76 @@ uint64_t gpu_overlap_target(uint64_t* deferred, uint64_t serial) {
     return prev && prev < serial ? prev : serial;
 }
 
+// gpu_overlap_target with the read-back guard: when a submission after the older target holds a command whose result the CPU may read
+// (guard_serial > target: counter / timestamp / value reports, event signals, copies into buffers), the wait is a full one for serial
+// (*forced = true). The put-off serial is serial either way, so the next wait runs behind again. Pure (unit tests).
+uint64_t gpu_overlap_guarded(uint64_t* deferred, uint64_t serial, uint64_t guard_serial, bool* forced) {
+    const uint64_t target = gpu_overlap_target(deferred, serial);
+    *forced = target != serial && guard_serial > target;
+    return *forced ? serial : target;
+}
+
 namespace {
 
 // A wait with a timeout of 0 is a poll and answers for the serial asked. With [nvn] gpu_overlap a blocking wait may return before its
-// serial completed (gpu_overlap_target): what the GPU writes is then read by the CPU a frame late, unless the game reads it through
-// nvnMemoryPoolInvalidateMappedRange / ReadTexels, which wait themselves.
+// serial completed, under two guards. (1) It returns only once the render thread has RECORDED serial (wait_recorded): the replay's own
+// CPU reads of game memory for that work (texture uploads, event sums, descriptors) are done before the game goes on, as without the
+// option; only GPU execution runs behind. (2) gpu_overlap_guarded: a CPU-readable GPU result queued after the older target makes it a
+// full wait. Not guarded (not knowable here): the game's CPU writes into pool memory that the still-running submission reads (uniform
+// rings, vertex data); safe only when the game buffers that memory one frame deeper than its waits imply. Texture read-backs and
+// nvnMemoryPoolInvalidateMappedRange (compute results) wait for themselves.
 NVNsyncWaitResult nvnSyncWait(const NVNsync* sync, uint64_t timeout_ns) {
     const be::Sync* s = be::host_of<be::Sync>(sync);
-    if (!s || !s->armed.load()) return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;
+    const bool census = census_on();
+    if (!s || !s->armed.load()) {
+        if (census && s) g_census.unarmed.fetch_add(1, std::memory_order_relaxed);
+        return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;
+    }
     const uint64_t serial = s->serial.load();
-    if (serial == 0 || be::gpu::serial_done(serial)) return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;
+    if (serial == 0 || be::gpu::serial_done(serial)) {
+        if (census) g_census.done_at_entry.fetch_add(1, std::memory_order_relaxed);
+        return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;
+    }
+    uint64_t t0 = 0;
+    if (census) {
+        Census& c = g_census;
+        if (!timeout_ns) {
+            c.polls.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            c.waits.fetch_add(1, std::memory_order_relaxed);
+            const uint64_t last = be::gpu::last_serial(), ahead = last > serial ? last - serial : 0;
+            c.ahead_sum.fetch_add(ahead, std::memory_order_relaxed);
+            uint64_t m = c.ahead_max.load(std::memory_order_relaxed);
+            while (ahead > m && !c.ahead_max.compare_exchange_weak(m, ahead)) {}
+            c.ahead_b[ahead == 0 ? 0 : ahead <= 4 ? 1 : ahead <= 16 ? 2 : 3].fetch_add(1, std::memory_order_relaxed);
+            const uint64_t pf = be::gpu::presents_queued(), af = s->arm_frame.load(std::memory_order_relaxed);
+            const uint64_t fr = pf > af ? pf - af : 0;
+            c.frames_b[fr > 3 ? 3 : fr].fetch_add(1, std::memory_order_relaxed);
+            t0 = mono_ns();
+        }
+    }
+    struct Blocked {
+        uint64_t t0;
+        ~Blocked() { if (t0) g_census.blocked_ns.fetch_add(mono_ns() - t0, std::memory_order_relaxed); }
+    } blocked{t0};
     if (timeout_ns && gpu_overlap_on()) {
         uint64_t d = t_overlap_deferred;
-        const uint64_t target = gpu_overlap_target(&d, serial);
+        bool forced = false;
+        const uint64_t target = gpu_overlap_guarded(&d, serial, g_guard_serial.load(), &forced);
+        if (target != serial) {   // guard 1: serial's replay is done before the game goes on
+            bool waited = false;
+            if (!be::gpu::wait_recorded(serial, timeout_ns, &waited)) return NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED;
+            if (census && waited) g_census.rec_waits.fetch_add(1, std::memory_order_relaxed);
+        }
         if (!be::gpu::wait_serial(target, timeout_ns)) return NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED;   // nothing put off then
         t_overlap_deferred = d;
-        if (target != serial) {
-            const uint64_t n = g_overlap_waits.fetch_add(1) + 1;
-            const uint64_t behind = g_overlap_behind.fetch_add(serial - target) + (serial - target);
-            if (n % 3600 == 0)
-                NXLOG_I(kTag, "gpu_overlap: %llu waits ran one fence behind, %.1f submissions behind the fence asked for on average",
-                        static_cast<unsigned long long>(n), static_cast<double>(behind) / static_cast<double>(n));
+        if (census) {
+            if (forced) {
+                g_census.guard_full.fetch_add(1, std::memory_order_relaxed);
+            } else if (target != serial) {
+                g_census.behind.fetch_add(1, std::memory_order_relaxed);
+                g_census.behind_subs.fetch_add(serial - target, std::memory_order_relaxed);
+            }
         }
         return NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED;
     }
@@ -429,6 +552,7 @@ void nvnEventFinalize(NVNevent* event) {
 }
 
 uint32_t nvnEventGetValue(const NVNevent* event) {
+    sync_census_reader(kCensusEventGet);
     uint32_t* w = event_word(be::host_of<be::Event>(event));
     if (!w) return 0;
     return std::atomic_ref<uint32_t>(*w).load(std::memory_order_acquire);

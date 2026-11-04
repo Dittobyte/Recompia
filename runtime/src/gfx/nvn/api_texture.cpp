@@ -190,6 +190,7 @@ void write_texels(const Target& r, const NVNcopyRegion& g, const uint8_t* src, i
 }
 
 void read_texels(const Target& r, const NVNcopyRegion& g, uint8_t* dst, int64_t row, int64_t image) {
+    sync_census_reader(kCensusReadTexels);
     gpu::download_texture(r.t);   // false: no GPU image to read back, the storage is read as it is
     if (r.L.block_linear) read_block_linear(r, g, dst, row, image);
     else read_linear(r, g, dst, row, image);
@@ -445,6 +446,7 @@ void nvnTextureInvalidateTexels(const NVNtexture* texture, const NVNtextureView*
     (void)region;
     Texture* t = tex_of(texture);
     if (!t || !t->mem) return;
+    sync_census_reader(kCensusInvalidateTexels);
     gpu::download_texture(t);
 }
 

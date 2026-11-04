@@ -426,6 +426,8 @@ void nvnCommandBufferCallCommands(NVNcommandBuffer* c, int count, const NVNcomma
     if (!cb->recording || !cb->rec) return;
     P_CallCommands p{static_cast<uint32_t>(count), 0};
     cb->rec->emit(Op::CallCommands, p, handles, static_cast<uint32_t>(count) * 8u);
+    for (int i = 0; i < count; ++i)       // the called lists' GPU outputs count as this list's (CmdList::gpu_out)
+        if (Ref<CmdList> l = handle_lookup(handles[i])) cb->rec->gpu_out |= l->gpu_out;
 }
 
 // CopyCommands: the other lists' records are copied into this one now (the console copies the command words).
@@ -442,6 +444,7 @@ void nvnCommandBufferCopyCommands(NVNcommandBuffer* c, int count, const NVNcomma
         cb->rec->bytes.insert(cb->rec->bytes.end(), src->bytes.begin(), src->bytes.end());
         cb->rec->record_count += src->record_count;
         cb->rec->draw_count += src->draw_count;
+        cb->rec->gpu_out |= src->gpu_out;
         for (auto& h : src->held) cb->rec->held.push_back(h);
     }
 }

@@ -199,6 +199,7 @@ void nvnMemoryPoolInvalidateMappedRange(const NVNmemoryPool* pool, ptrdiff_t off
     if (!p || !p->base) return;
     uint64_t start = 0;
     const uint64_t n = clip_range(offset, size, p->size, start);
+    sync_census_reader(kCensusPoolInvalidate);
     if (n) gpu::cpu_will_read(reinterpret_cast<uint64_t>(p->base) + start, n);   // compute results held in video memory come back first
 }
 
@@ -332,6 +333,7 @@ void nvnBufferInvalidateMappedRange(const NVNbuffer* buffer, ptrdiff_t offset, s
     if (!map) return;
     uint64_t start = 0;
     const uint64_t n = clip_range(offset, size, d.size, start);
+    sync_census_reader(kCensusBufferInvalidate);
     if (n) gpu::cpu_will_read(reinterpret_cast<uint64_t>(map) + start, n);
 }
 

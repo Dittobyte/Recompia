@@ -115,6 +115,47 @@ struct CommandBuffer;
 // runs when the NVN call returns (cmdmem_run_pending, from the thunk in nvn_abi.h).
 void cmdmem_charge(CommandBuffer* cb, Op op, uint32_t blob_size);
 
+// What a command writes on the GPU that the CPU may read back (CmdList::gpu_out, [nvn] gpu_overlap guards and the sync census).
+enum GpuOut : uint32_t {
+    kGoSamples = 1u << 0,      // ReportCounter SAMPLES_PASSED (occlusion query result, written by the GPU)
+    kGoStamp = 1u << 1,        // ReportCounter TIMESTAMP / TIMESTAMP_TOP
+    kGoCounter = 1u << 2,      // ReportCounter of any other type
+    kGoValue = 1u << 3,        // ReportValue
+    kGoEvent = 1u << 4,        // SignalEvent (the event word, written in GPU order)
+    kGoTexToBuf = 1u << 5,     // CopyTextureToBuffer
+    kGoBufToBuf = 1u << 6,     // CopyBufferToBuffer
+    kGoClearBuf = 1u << 7,     // ClearBuffer
+    kGoDispatch = 1u << 8,     // Dispatch / DispatchIndirect (may write storage buffers)
+    kGoStorage = 1u << 9,      // a storage buffer bound for a graphics or compute stage (may be written)
+    kGoXfb = 1u << 10,         // transform feedback
+    kGoFence = 1u << 11,       // FenceSync recorded in the list (not a write; the census counts it)
+    kGoBits = 12
+};
+// The CPU-readable results [nvn] gpu_overlap never runs behind: reports, values, events and copies into buffers (a game reads those
+// right after its wait); dispatch / storage / feedback writes are mostly read by later GPU work, so they do not stop the overlap.
+constexpr uint32_t kGoGuard = kGoSamples | kGoStamp | kGoCounter | kGoValue | kGoEvent | kGoTexToBuf | kGoBufToBuf;
+inline uint32_t gpu_out_bit(Op op, const void* payload) {
+    switch (op) {
+        case Op::ReportCounter: {
+            uint32_t type = 0;
+            std::memcpy(&type, payload, 4);   // P_Counter::type (below)
+            return type == NVN_COUNTER_TYPE_TIMESTAMP || type == NVN_COUNTER_TYPE_TIMESTAMP_TOP ? kGoStamp
+                   : type == NVN_COUNTER_TYPE_SAMPLES_PASSED                                   ? kGoSamples
+                                                                                               : kGoCounter;
+        }
+        case Op::ReportValue: return kGoValue;
+        case Op::SignalEvent: return kGoEvent;
+        case Op::CopyTextureToBuffer: return kGoTexToBuf;
+        case Op::CopyBufferToBuffer: return kGoBufToBuf;
+        case Op::ClearBuffer: return kGoClearBuf;
+        case Op::Dispatch: case Op::DispatchIndirect: return kGoDispatch;
+        case Op::BindBuffers: { uint32_t kind = 0; std::memcpy(&kind, payload, 4); return kind == 2 /* kBufStorage */ ? kGoStorage : 0; }
+        case Op::BeginXfb: return kGoXfb;
+        case Op::FenceSync: return kGoFence;
+        default: return 0;
+    }
+}
+
 class CmdList : public Obj {
 public:
     static constexpr Kind kKind = Kind::CmdList;
@@ -128,6 +169,9 @@ public:
     uint64_t hw_bytes = 0;                // command memory the console would have used for it (the model's estimate)
     CommandBuffer* meter = nullptr;       // the buffer recording it (charged per record), null once recorded and for host-made lists
     std::atomic<uint64_t> calls{0};
+    // GpuOut bits (below): commands of the list (and of the lists it calls or copied in) whose GPU writes the CPU may read afterwards.
+    // Set as records are appended; [nvn] gpu_overlap guards a sync wait with them (api_device.cpp).
+    uint32_t gpu_out = 0;
 
     // Appends one record. `blob` (may be null) is copied after the payload.
     template <class P>
@@ -137,7 +181,7 @@ public:
     }
     void emit_empty(Op op) { append(op, nullptr, 0, nullptr, 0); }
     void hold(Obj* o) { if (o) { o->ref(); held.emplace_back(o); } }
-    void reset() { bytes.clear(); held.clear(); record_count = draw_count = 0; handle = 0; }
+    void reset() { bytes.clear(); held.clear(); record_count = draw_count = 0; handle = 0; gpu_out = 0; }
 
 private:
     void append(Op op, const void* payload, uint32_t payload_size, const void* blob, uint32_t blob_size) {
@@ -151,6 +195,7 @@ private:
         if (payload_size) std::memcpy(&bytes[at + sizeof h], payload, payload_size);
         if (blob_size) std::memcpy(&bytes[at + sizeof h + p], blob, blob_size);
         ++record_count;
+        gpu_out |= gpu_out_bit(op, payload);
     }
 };
 

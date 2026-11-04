@@ -100,6 +100,10 @@ struct Gpu {
     std::atomic<bool> flush_wanted{false};         // a thread waits for (or polls) a serial still in the batch
     uint64_t recording = 0;               // render thread: serial of the submission being recorded (0 outside)
     std::atomic<uint64_t> last_submitted{0};
+    // wait_recorded: game threads wait here for last_submitted to reach a serial; the render thread notifies after recording while any wait.
+    std::mutex rmu;
+    std::condition_variable rcv;
+    std::atomic<int> rec_waiters{0};
     // Serials are handed out when a submission is queued (the game thread gets its serial at once and goes on while the render thread
     // records), in queue order, so the timeline is signalled in increasing order. Under qmu.
     std::atomic<uint64_t> reserved{0};
@@ -648,6 +652,10 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
         s.serial = serial;
         g->submitted = serial;
         g->last_submitted.store(serial);
+        if (g->rec_waiters.load()) {
+            std::lock_guard<std::mutex> rl(g->rmu);
+            g->rcv.notify_all();
+        }
         g->recording = 0;
         g->batch.push_back(&s);
         if (g->batch.size() >= g->batch_max) flush_batch();
@@ -843,6 +851,23 @@ bool wait_serial(uint64_t serial, uint64_t timeout_ns) {
     return r == VK_SUCCESS;
 }
 
+bool wait_recorded(uint64_t serial, uint64_t timeout_ns, bool* waited) {
+    *waited = false;
+    if (!g || !serial || g->last_submitted.load() >= serial || on_render_thread()) return true;
+    *waited = true;
+    NXFT("sync.wait_recorded");
+    g->rec_waiters.fetch_add(1);
+    bool ok;
+    {
+        std::unique_lock<std::mutex> lk(g->rmu);
+        const auto pred = [serial] { return g->last_submitted.load() >= serial; };
+        if (timeout_ns >= 3600ull * 1000 * 1000 * 1000) { g->rcv.wait(lk, pred); ok = true; }
+        else ok = g->rcv.wait_for(lk, std::chrono::nanoseconds(timeout_ns), pred);
+    }
+    g->rec_waiters.fetch_sub(1);
+    return ok;
+}
+
 namespace {
 // The last serial queued before each of the game's presents (the end of that frame's GPU work), for the low-latency GPU wait (lowlat.h).
 // Written by the game thread in present(), read by the main thread at the frame boundary (the same thread in Pokopia).
@@ -857,6 +882,8 @@ bool gpu_wait_frames(int frames_back, uint64_t timeout_ns) {
     return wait_serial(serial, timeout_ns);
 }
 }  // namespace
+
+uint64_t presents_queued() { return g_frame_count.load(std::memory_order_relaxed); }
 
 // [nvn] present_ahead (default 1; 0 = wait for each present): the game thread queues the present and goes on while fewer than this many
 // presents are still pending on the render thread (the frame limiter and the swapchain's frame slots pace the render thread). 1 keeps the

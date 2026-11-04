@@ -587,3 +587,19 @@ NXTEST(gpu_overlap_waits_one_fence_behind) {
     CHECK_EQ(nxrt::nvn::gpu_overlap_target(&d, 20), 20ull);   // the same one again
     CHECK_EQ(d, 20ull);
 }
+
+// [nvn] gpu_overlap read-back guard: a CPU-readable GPU result queued after the older target makes the wait a full one; the put-off
+// serial moves on either way, so the following wait runs behind again.
+NXTEST(gpu_overlap_guard_forces_full_wait) {
+    uint64_t d = 0;
+    bool forced = true;
+    CHECK_EQ(nxrt::nvn::gpu_overlap_guarded(&d, 10, 0, &forced), 10ull);    // nothing put off: the fence itself, not "forced"
+    CHECK(!forced);
+    CHECK_EQ(nxrt::nvn::gpu_overlap_guarded(&d, 20, 9, &forced), 10ull);    // read-back at 9, before the target: behind
+    CHECK(!forced);
+    CHECK_EQ(nxrt::nvn::gpu_overlap_guarded(&d, 30, 25, &forced), 30ull);   // read-back at 25, after the target 20: full wait
+    CHECK(forced);
+    CHECK_EQ(d, 30ull);
+    CHECK_EQ(nxrt::nvn::gpu_overlap_guarded(&d, 40, 25, &forced), 30ull);   // 25 is done with 30: behind again
+    CHECK(!forced);
+}

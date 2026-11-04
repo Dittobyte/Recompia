@@ -28,6 +28,11 @@ uint64_t last_serial();
 // Waits for `serial` to complete (timeout_ns: 0 poll, UINT64_MAX forever). True when it did.
 bool wait_serial(uint64_t serial, uint64_t timeout_ns);
 bool serial_done(uint64_t serial);
+// Waits until the render thread has recorded `serial` (its replay ran; the GPU may not have run it). *waited: it had to wait. True when
+// recorded within timeout_ns. Game threads ([nvn] gpu_overlap); true at once on the render thread.
+bool wait_recorded(uint64_t serial, uint64_t timeout_ns, bool* waited);
+// Presents the game has queued so far.
+uint64_t presents_queued();
 
 // Window: texture `index` of the window is shown (after the submissions already made). The call returns when the frame has
 // been handed to the swapchain; it honours the shell's frame limiter.
