@@ -924,6 +924,7 @@ void release_texture_gpu(Texture* t) {
             if (!x->destroyed.load() || !x->gpu) return;   // initialized again meanwhile, or never got an image
             TexGpu* img = x->gpu;
             x->gpu = nullptr;
+            g_bind_gen.fetch_add(1, std::memory_order_relaxed);
             destroy_texture_gpu(img);
         });
         g_gauge_render_queue.add(1);
