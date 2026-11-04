@@ -392,7 +392,7 @@ bool sparse_flush_binds(TexGpu& g) {
     VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     VkFence fence = VK_NULL_HANDLE;
     if (vkCreateFence(vkdev(), &fi, nullptr, &fence) != VK_SUCCESS) return false;
-    if (on_render_thread()) submit_recorded();     // binds come after the submissions recorded before them, as without a batch
+    if (on_render_thread()) submit_recorded(kFlushSparseBind);     // binds come after the submissions recorded before them, as without a batch
     submit_drain();                                // [nvn] submit_thread: ... and after the worker has put them on the queue
     VkResult r;
     {

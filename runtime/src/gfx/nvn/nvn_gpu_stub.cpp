@@ -22,8 +22,11 @@ uint64_t submit(const std::vector<Ref<CmdList>>& lists) { (void)lists; return ++
 uint64_t flush() { return g_serial.load(); }
 void finish() {}
 uint64_t last_serial() { return g_serial.load(); }
-bool wait_serial(uint64_t, uint64_t) { return true; }
-bool serial_done(uint64_t) { return true; }
+bool wait_serial(uint64_t, uint64_t, WantSource) { return true; }
+bool serial_done(uint64_t, WantSource) { return true; }
+void census_flush_counts(uint64_t out[kFlushReasons], uint64_t* presents) { for (int i = 0; i < kFlushReasons; i++) out[i] = 0; *presents = 0; }
+void census_want_counts(uint64_t out[kWantSources], DeferCounts* d) { for (int i = 0; i < kWantSources; i++) out[i] = 0; *d = {}; }
+bool flush_defer_on() { return false; }
 void present(Window*, int) {}
 void destroy_texture_gpu(TexGpu*) {}
 void destroy_pool_gpu(PoolGpu*) {}

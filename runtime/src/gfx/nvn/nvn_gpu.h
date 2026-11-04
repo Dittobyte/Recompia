@@ -25,9 +25,41 @@ uint64_t flush();
 // Waits until every submission so far has completed on the GPU and its write-backs are visible to the CPU.
 void finish();
 uint64_t last_serial();
-// Waits for `serial` to complete (timeout_ns: 0 poll, UINT64_MAX forever). True when it did.
-bool wait_serial(uint64_t serial, uint64_t timeout_ns);
-bool serial_done(uint64_t serial);
+// [nvn] sync_census: who asked for a serial that was still in the frame batch (submit_batch = frame) and so cut it short (FlushReason
+// kFlushWanted). The source that first set the request is charged when the render thread flushes.
+enum WantSource : int {
+    kWantPoll,          // nvnSyncWait with timeout 0 (or serial_done): the game asked "done yet?"
+    kWantSyncWait,      // nvnSyncWait with a timeout above 0: a game thread blocks on it
+    kWantComputeOut,    // compute out copy-back (nvn_gpu_pool.cpp): the CPU reads a compute result from the pool
+    kWantLowLat,        // the low-latency GPU wait (lowlat.h) at the frame boundary
+    kWantPollLate,      // [nvn] flush_defer: a deferred poll's grace ran out (flushed by a later poll or by the render thread)
+    kWantSources
+};
+// Waits for `serial` to complete (timeout_ns: 0 poll, UINT64_MAX forever). True when it did. `src`: census attribution (timeout 0 counts
+// as a poll whatever src says).
+bool wait_serial(uint64_t serial, uint64_t timeout_ns, WantSource src = kWantSyncWait);
+// True when `serial` completed. Otherwise asks the render thread to flush it if it still sits in the frame batch; with [nvn] flush_defer
+// a poll (src kWantPoll) does not ask at once (see nvn_gpu.cpp, poll_wants).
+bool serial_done(uint64_t serial, WantSource src = kWantPoll);
+// [nvn] sync_census: why Vulkan submissions ended. Counters only grow; `presents` is the render thread's present count.
+enum FlushReason : int {
+    kFlushBatchMax,        // the batch reached submit_batch N
+    kFlushRenderIdle,      // render thread ran out of work (submit_batch off / N)
+    kFlushWanted,          // a game thread polled or waited for a serial still in the batch (submit_batch frame/adaptive)
+    kFlushStop,            // shutdown
+    kFlushWaitBlocking,    // the render thread itself waits for a serial (finish, read-back, gpu_done)
+    kFlushDebug,           // unsignalled debug submission
+    kFlushSparseBind,      // sparse bind queue submit
+    kFlushPresentNoBatch,  // present without a merged batch
+    kFlushPresentMerged,   // the batch went with the present's own submission
+    kFlushReasons
+};
+void census_flush_counts(uint64_t out[kFlushReasons], uint64_t* presents);
+// [nvn] sync_census: kFlushWanted flushes by WantSource; flush_defer: deferred poll episodes, of them ended by their grace (late), polls
+// answered "not yet" without a flush request. Counters only grow.
+struct DeferCounts { uint64_t episodes, late, polls_deferred; };
+void census_want_counts(uint64_t out[kWantSources], DeferCounts* d);
+bool flush_defer_on();
 
 // Window: texture `index` of the window is shown (after the submissions already made). The call returns when the frame has
 // been handed to the swapchain; it honours the shell's frame limiter.

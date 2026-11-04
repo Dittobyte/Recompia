@@ -164,8 +164,35 @@ struct Gpu {
 };
 
 Gpu* g = nullptr;
-void flush_batch();   // [nvn] submit_batch, below
+void flush_batch(FlushReason why);   // [nvn] submit_batch, below
 std::mutex g_install_mu;
+
+// [nvn] sync_census: kFlushWanted flushes by the source that asked first (WantSource, nvn_gpu.h). g_want_src is written just before
+// flush_wanted is raised; a race between two askers only mischarges one count.
+std::atomic<uint64_t> g_want_by[kWantSources];
+std::atomic<int> g_want_src{kWantPoll};
+
+// [nvn] flush_defer (default off; only with submit_batch = frame): a poll (nvnSyncWait timeout 0) of a serial still in the frame batch does
+// not cut the batch at once. The poll's answer is the same either way ("not yet": the serial is not on the GPU, so it cannot be done), so
+// the CPU never sees a result it should not; only how soon the answer turns "yes" changes. The first such poll on a batch starts a grace of
+// flush_defer_us (g_defer_since); if the present takes the batch first (its own submission) or anything else flushes it, the episode ends
+// with no extra submission. When the grace runs out the batch is flushed as before, by the next poll or by the render thread itself (it
+// waits with that deadline), so a poll is answered "done" at most flush_defer_us later than without the key, even if the game stops
+// presenting or polling. Blocking waits (nvnSyncWait timeout > 0), compute copy-back and the low-latency wait still flush at once.
+bool g_defer = false;
+int64_t g_defer_ns = 0;
+std::atomic<int64_t> g_defer_since{0};          // steady-clock ns of the first deferred poll on the current batch; 0 = none
+std::atomic<uint64_t> g_defer_episodes{0}, g_defer_polls{0};
+
+int64_t steady_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+// Render thread: a deferred poll's grace has run out on a batch that is still here.
+bool defer_due() {
+    if (!g_defer) return false;
+    const int64_t since = g_defer_since.load(std::memory_order_relaxed);
+    return since && steady_ns() - since >= g_defer_ns;
+}
 
 void complete_serial(uint64_t serial) {
     uint64_t done = g->completed.load();
@@ -210,20 +237,31 @@ void render_loop() {
         std::function<void()> job;
         {
             std::unique_lock<std::mutex> lk(g->qmu);
+            if (!g->batch.empty() && !g->flush_wanted.load() && defer_due()) {   // [nvn] flush_defer: grace over, flush as before
+                g_want_src.store(kWantPollLate, std::memory_order_relaxed);
+                g->flush_wanted.store(true);
+            }
             if (!g->batch.empty() && (g->flush_wanted.load() || (!g->frame_batch && !g->stop && g->queue.empty()))) {
                 lk.unlock();
-                flush_batch();      // nothing more to record for now (or a thread waits for it): the GPU gets what there is
+                flush_batch(g->flush_wanted.load() ? kFlushWanted : kFlushRenderIdle);      // nothing more to record for now (or a thread waits for it): the GPU gets what there is
                 lk.lock();
             }
             if (!g->stop && g->queue.empty()) {
                 nxrt::HitchTimer ht(nxrt::kHpRenderIdle);      // the hitch line: the render thread waited for the game
                 ft::SplitScope sp_idle(ft::kSplIdle);
-                g->qcv.wait(lk, [] { return g->stop || !g->queue.empty() || (g->flush_wanted.load() && !g->batch.empty()); });
+                const auto ready = [] { return g->stop || !g->queue.empty() || (g->flush_wanted.load() && !g->batch.empty()); };
+                const int64_t since = g_defer && !g->batch.empty() ? g_defer_since.load(std::memory_order_relaxed) : 0;
+                if (since) {    // [nvn] flush_defer: a deferred poll waits on this batch; wake when its grace runs out
+                    g->qcv.wait_until(lk, std::chrono::steady_clock::time_point(std::chrono::nanoseconds(since + g_defer_ns)), ready);
+                } else {
+                    // a poll that starts a deferral wakes us (notify) so the deadline above is armed
+                    g->qcv.wait(lk, [&] { return ready() || (g_defer && !g->batch.empty() && g_defer_since.load(std::memory_order_relaxed)); });
+                }
                 if (g->queue.empty() && !g->stop) continue;    // woken to flush
             }
             if (g->queue.empty()) {   // stop requested and drained
                 lk.unlock();
-                flush_batch();
+                flush_batch(kFlushStop);
                 return;
             }
             job = std::move(g->queue.front());
@@ -277,6 +315,9 @@ VkDescriptorPool new_dpool() {
     return p;
 }
 
+// [nvn] sync_census: why a Vulkan submission (batch) ended, by FlushReason (nvn_gpu.h). One relaxed add per flush, always.
+std::atomic<uint64_t> g_flush_by[kFlushReasons];
+
 // Hands the recorded submissions of the batch to the GPU in one vkQueueSubmit2, in recording order, signalling the timeline with the last
 // serial (the earlier ones of the batch complete with it). Every kernel submission costs a pass over all memory the device holds: on Linux
 // (Proton, RADV) the multi-gigabyte host-memory pool imports are user pages the kernel looks up again on each one, about 2 ms a
@@ -327,8 +368,11 @@ void submit_cbs(const std::vector<VkCommandBufferSubmitInfo>& cbi, uint64_t seri
     if (worker) g->sw->publish(serial);
 }
 
-void flush_batch() {
+void flush_batch(FlushReason why) {
     if (g->batch.empty()) return;
+    g_flush_by[why].fetch_add(1, std::memory_order_relaxed);
+    if (why == kFlushWanted) g_want_by[g_want_src.load(std::memory_order_relaxed)].fetch_add(1, std::memory_order_relaxed);
+    g_defer_since.store(0, std::memory_order_relaxed);     // [nvn] flush_defer: any deferral on this batch is over (it goes now)
     ft::SplitScope sp_submit(ft::kSplSubmit);     // [prof] render_split: with the worker, only the hand-over
     if (g->dev->device_lost()) {
         const uint64_t serial = g->batch.back()->serial;
@@ -367,8 +411,10 @@ bool wait_submitted(uint64_t serial, uint64_t timeout_ns = UINT64_MAX) {
 
 // submit_batch = frame: a thread outside the render thread waits for a serial that may still sit in the batch; the render thread flushes
 // it at once instead of with the next present (which that thread may be the one to queue).
-void want_flush(uint64_t serial) {
-    if (!g->frame_batch || serial <= g->flushed_pub.load() || g->flush_wanted.exchange(true)) return;
+void want_flush(uint64_t serial, WantSource src) {
+    if (!g->frame_batch || serial <= g->flushed_pub.load() || g->flush_wanted.load()) return;
+    g_want_src.store(src, std::memory_order_relaxed);
+    if (g->flush_wanted.exchange(true)) return;
     std::lock_guard<std::mutex> lk(g->qmu);
     g->qcv.notify_one();
 }
@@ -379,7 +425,7 @@ bool wait_serial_blocking(uint64_t serial) {
         complete_serial(serial);
         return false;
     }
-    if (serial > g->flushed && on_render_thread()) flush_batch();     // a serial still in the batch would never signal
+    if (serial > g->flushed && on_render_thread()) flush_batch(kFlushWaitBlocking);     // a serial still in the batch would never signal
     wait_submitted(serial);     // [nvn] submit_thread: the worker has it in the queue first
     if (g->dev->device_lost()) {
         complete_serial(serial);
@@ -750,12 +796,12 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
         g->last_submitted.store(serial);
         g->recording = 0;
         g->batch.push_back(&s);
-        if (g->batch.size() >= g->batch_max) flush_batch();
+        if (g->batch.size() >= g->batch_max) flush_batch(kFlushBatchMax);
         if (t_cb1) ft::event(z_cbend, t_cb1, ft::now_ns());     // end command buffer, the batch flush
         g->ctr.submit_replay_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()));
         return serial;
     }
-    flush_batch();      // debug path: submitted on its own, after everything recorded before it, signalling nothing
+    flush_batch(kFlushDebug);      // debug path: submitted on its own, after everything recorded before it, signalling nothing
     submit_drain();     // [nvn] submit_thread: ... and after the worker has submitted that
     VkCommandBufferSubmitInfo cbi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
     cbi.commandBuffer = s.cb;
@@ -779,8 +825,8 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
 
 }  // namespace
 
-void submit_recorded() {
-    if (g) flush_batch();
+void submit_recorded(FlushReason why) {
+    if (g) flush_batch(why);
 }
 
 void submit_drain() {
@@ -791,7 +837,7 @@ void submit_drain() {
 
 bool take_batch_for_present(std::vector<VkCommandBuffer>* cmds, gfx::Renderer::SubmitPrefix* p) {
     if (!g || !g->frame_batch || g->batch.empty()) {
-        submit_recorded();
+        submit_recorded(kFlushPresentNoBatch);
         return false;
     }
     cmds->clear();
@@ -818,6 +864,7 @@ bool take_batch_for_present(std::vector<VkCommandBuffer>* cmds, gfx::Renderer::S
 }
 
 void present_batch_done(const gfx::Renderer::SubmitPrefix& p) {
+    g_flush_by[kFlushPresentMerged].fetch_add(1, std::memory_order_relaxed);
     if (p.queued) {
         // [nvn] submit_thread: the worker runs p.after_submit. end_frame returned early (device lost) when it did not queue: below.
     } else if (!p.submitted && !g->dev->device_lost()) {   // as flush_batch: keep the timeline moving so waiters do not hang
@@ -833,6 +880,7 @@ void present_batch_done(const gfx::Renderer::SubmitPrefix& p) {
     g->flushed_pub.store(p.value);
     g->flush_wanted.store(false);
     g->batch.clear();
+    g_defer_since.store(0, std::memory_order_relaxed);     // [nvn] flush_defer: the deferred polls' serials went with the present
     g->ctr.submits.fetch_add(1);
 }
 
@@ -925,7 +973,12 @@ void finish() {
     });
 }
 
-bool serial_done(uint64_t serial) {
+void census_flush_counts(uint64_t out[kFlushReasons], uint64_t* presents) {
+    for (int i = 0; i < kFlushReasons; i++) out[i] = g_flush_by[i].load(std::memory_order_relaxed);
+    *presents = g ? g->ctr.presents.load() : 0;
+}
+
+bool serial_done(uint64_t serial, WantSource src) {
     if (!g || !serial) return true;
     if (g->dev->device_lost()) {
         complete_serial(std::max(serial, g->reserved.load()));
@@ -933,9 +986,36 @@ bool serial_done(uint64_t serial) {
     }
     if (g->completed.load() >= serial) return true;
     if (read_completed() >= serial) return true;
-    want_flush(serial);     // polled: it must reach the GPU to ever complete
+    if (src == kWantPoll && g_defer && g->frame_batch && serial > g->flushed_pub.load()) {
+        // [nvn] flush_defer (comment at g_defer): "not yet" now, the batch goes with the present unless the grace runs out first
+        const int64_t now = steady_ns();
+        int64_t since = g_defer_since.load(std::memory_order_relaxed);
+        if (since == 0) {
+            if (g_defer_since.compare_exchange_strong(since, now)) {
+                since = now;
+                g_defer_episodes.fetch_add(1, std::memory_order_relaxed);
+                std::lock_guard<std::mutex> lk(g->qmu);     // the render thread arms its deadline
+                g->qcv.notify_one();
+            }
+        }
+        if (now - since < g_defer_ns) {
+            g_defer_polls.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+        src = kWantPollLate;
+    }
+    want_flush(serial, src);     // polled: it must reach the GPU to ever complete
     return false;
 }
+
+void census_want_counts(uint64_t out[kWantSources], DeferCounts* d) {
+    for (int i = 0; i < kWantSources; i++) out[i] = g_want_by[i].load(std::memory_order_relaxed);
+    d->episodes = g_defer_episodes.load(std::memory_order_relaxed);
+    d->late = out[kWantPollLate];
+    d->polls_deferred = g_defer_polls.load(std::memory_order_relaxed);
+}
+
+bool flush_defer_on() { return g_defer && g && g->frame_batch; }
 
 namespace {
 std::atomic<uint64_t> g_waits_begun{0}, g_waits_done{0};   // sync waits entered and left: a live graphics thread moves both
@@ -966,15 +1046,15 @@ std::string gpu_report() {
 }
 }  // namespace
 
-bool wait_serial(uint64_t serial, uint64_t timeout_ns) {
+bool wait_serial(uint64_t serial, uint64_t timeout_ns, WantSource src) {
     if (!g || !serial) return true;
     if (g->dev->device_lost()) {
         complete_serial(std::max(serial, g->reserved.load()));
         return true;
     }
-    if (serial_done(serial)) return true;
+    if (serial_done(serial, timeout_ns == 0 ? kWantPoll : src)) return true;
     if (timeout_ns == 0) return false;
-    want_flush(serial);
+    want_flush(serial, src);
     NXFT("sync.wait");
     nxrt::HitchTimer ht(nxrt::kHpGameSyncWait);
     g_wait_serial.store(serial);
@@ -1014,7 +1094,7 @@ bool gpu_wait_frames(int frames_back, uint64_t timeout_ns) {
     if (!g || n <= static_cast<uint64_t>(frames_back)) return true;
     const uint64_t serial = g_frame_work[(n - 1 - static_cast<uint64_t>(frames_back)) & 3].load(std::memory_order_relaxed);
     NXFT("lowlat.gpu_wait");
-    return wait_serial(serial, timeout_ns);
+    return wait_serial(serial, timeout_ns, kWantLowLat);
 }
 }  // namespace
 
@@ -1169,6 +1249,15 @@ bool bring_up(gfx::Device& dev, gfx::Renderer* rend, FrameLimiter* limiter, bool
         gp->frame_batch = b == "frame";
         gp->batch_max = gp->frame_batch ? kSlots / 2 : static_cast<uint32_t>(std::clamp<int64_t>(std::atoll(b.c_str()), 1, kSlots / 2));
         NXLOG_I(kTag, "submit_batch %s (%s)", gp->frame_batch ? "frame" : std::to_string(gp->batch_max).c_str(), how.c_str());
+        g_defer = config_get_bool("nvn", "flush_defer", false);
+        g_defer_ns = std::clamp<int64_t>(config_get_int("nvn", "flush_defer_us", 8000), 0, 100000) * 1000;
+        if (g_defer && !gp->frame_batch) {
+            NXLOG_I(kTag, "flush_defer: no effect (submit_batch is not frame)");
+            g_defer = false;
+        } else if (g_defer) {
+            NXLOG_I(kTag, "flush_defer on: a poll of a serial still in the frame batch waits up to %lld us for the present's submission before it cuts the batch",
+                    static_cast<long long>(g_defer_ns / 1000));
+        }
     }
     g = gp;
     if (!dev.features().timeline_semaphore) {

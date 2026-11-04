@@ -49,7 +49,7 @@ std::string unsupported_report();
 
 // Hands the submissions recorded so far to the GPU ([nvn] submit_batch keeps them back). Call before a queue operation that must come after
 // them: the present, sparse binds.
-void submit_recorded();
+void submit_recorded(FlushReason why);
 // [nvn] submit_thread: returns once the submit worker has run everything handed to it (no-op when off). Before a queue operation of
 // the render thread itself (sparse bind, debug wait-idle submit) and before swapchain work (present_on_render_thread).
 void submit_drain();
