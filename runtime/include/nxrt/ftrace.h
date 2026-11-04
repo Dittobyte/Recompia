@@ -36,13 +36,13 @@ uint64_t tsc_to_ns(uint64_t ticks);
 // [prof] render_split: always-on, near-free render-thread time split and per-frame counters, one log line per 10 s. Buckets are TSC
 // deltas of existing top-level scopes. Counters are bumped on the render thread only (when the split is on).
 enum SplitBucket { kSplReplay, kSplPresent, kSplPresentEnd, kSplSubmit, kSplGpuWait, kSplIdle, kSplBuckets };
-enum SplitCount { kCntDraws, kCntCmdBind, kCntCmdDraw, kCntCmdDyn, kCntCmdBarrier, kCntPasses, kCntEpoch, kCntSetHit, kCntSetMiss, kCntSubmissions, kCntCounts };
+enum SplitCount { kCntDraws, kCntCmdBind, kCntCmdDraw, kCntCmdDyn, kCntCmdBarrier, kCntPasses, kCntEpoch, kCntSetHit, kCntSetMiss, kCntSubmissions, kCntSkipped, kCntMerged, kCntCounts };
 extern bool g_split_on;
 extern uint64_t g_split_ticks[kSplBuckets];
 extern uint64_t g_split_cnt[kCntCounts];
 void split_init();                         // reads [prof] render_split
 void split_frame(uint64_t presents);       // render thread, once per present: logs the line every 10 s
-inline void split_count(SplitCount c) { if (g_split_on) ++g_split_cnt[c]; }
+inline void split_count(SplitCount c, uint64_t n = 1) { if (g_split_on) g_split_cnt[c] += n; }
 // Adds the scope's TSC time to a bucket. Render thread only for the buckets of that thread.
 struct SplitScope {
     int b;
