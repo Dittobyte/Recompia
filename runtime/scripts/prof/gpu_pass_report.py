@@ -25,7 +25,7 @@ def load(path):
             elif line and line[0] != '#':
                 p = line.split()
                 if len(p) == 5:
-                    ev.append((int(p[0]), int(p[1]), int(p[2]), int(p[4])))
+                    ev.append((int(p[0]), int(p[1]), int(p[3]), int(p[4])))   # t0 dur thread zone arg
     return zones, ev
 
 
