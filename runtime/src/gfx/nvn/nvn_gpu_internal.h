@@ -132,10 +132,16 @@ bool pool_lazy_wants_cpu(uint64_t gpu_address, uint64_t size);
 // [nvn] pool_lazy: held by the texture write watch's arm worker around each arm and by a lazy import around making its pages writable and
 // importing them; an arm in between made pages read-only again and the import failed (VK_ERROR_INVALID_EXTERNAL_HANDLE) (nvn_gpu_texture.cpp).
 std::mutex& tex_arm_import_mutex();
+// pool_lazy / pool_freeze at the start of a submission (mirror_begin_submit calls it): drops idle imports, copies the CPU's writes into
+// frozen chunks, freezes and thaws (nvn_gpu_pool.cpp).
+void lazy_tick(Frame& f);
 struct PoolLazyStats {
     bool on = false;                  // [nvn] pool_lazy is in effect
     int64_t live_bytes = 0;           // bytes of lazy imports alive now
     uint64_t imported_bytes = 0, imports = 0, spans = 0, dropped = 0, cpu_untiles = 0;   // so far
+    bool freeze = false;              // [nvn] pool_freeze is in effect
+    int64_t frozen_bytes = 0;         // device-local copies alive now
+    uint64_t freezes = 0, thaws = 0, copied_bytes = 0;
 };
 PoolLazyStats pool_lazy_stats();      // any thread (statistics, tests)
 // Called from destroy_pool_gpu on the render thread.
@@ -242,6 +248,13 @@ bool tex_rescale(Texture* t, Frame& f, float to, const char* why);
 // Must be called with no render pass open on `f.cb`. Leaves the image in SHADER_READ_ONLY_OPTIMAL after an upload.
 void tex_ensure_current(Texture* t, Frame& f);
 void tex_poll_cpu_writes();   // start of a submission: textures of coherent pools whose pages the CPU wrote become dirty (nvn_gpu_texture.cpp)
+// The texture write watch's region over the heap ([nvn] tex_write_watch; null when it is off), and the pages tex_poll_cpu_writes took from
+// it at the start of this submission. pool_freeze arms its pages in the same region (two regions over one page refuse each other's arms).
+}  // namespace nxrt::nvn::be::gpu
+namespace nxrt::mem::ww { struct Region; }
+namespace nxrt::nvn::be::gpu {
+nxrt::mem::ww::Region* tex_heap_watch();
+const std::vector<uint64_t>& tex_heap_watch_taken();
 // Moves the whole image to `layout` (no-op if already there). Call with no render pass open.
 void tex_transition(Texture* t, Frame& f, VkImageLayout layout);
 VkImageLayout tex_layout(Texture* t);

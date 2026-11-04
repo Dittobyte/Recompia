@@ -6,8 +6,10 @@
 #include "nvn_app.h"
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 
 #include <nxrt/config.h>
+#include <nxrt/memory.h>
 
 #include "nvn_gpu_internal.h"
 NXTEST_GROUP(gfx_nvn_pool_lazy)
@@ -25,6 +27,9 @@ void lazy_settings() {
     nxrt::config_set("nvn", "pool_lazy", "on");
     nxrt::config_set("nvn", "pool_lazy_chunk_mb", "1");
     nxrt::config_set("nvn", "pool_lazy_idle", "4");
+    nxrt::config_set("nvn", "pool_freeze", "on");          // (the harness pools are outside the heap: only the last case can freeze)
+    nxrt::config_set("nvn", "pool_freeze_after", "4");
+    nxrt::config_set("nvn", "tex_write_watch", "false");   // the freeze makes its own region over the heap
 }
 
 uint64_t main_address(App& app) { return app.api.nvnMemoryPoolGetBufferAddress(app.pool_main->obj.get()); }
@@ -122,4 +127,89 @@ NXTEST(lazy_idle_imports_are_dropped_and_come_back) {
     CHECK(b.ok && b.buffer != gpu::dummy_buffer());
     CHECK_EQ(s2.imports - s1.imports, 1ull);
     CHECK_EQ(app.validation().errors, 0ull);
+}
+
+// [nvn] pool_freeze: a chunk only draws read (resolve_read) for pool_freeze_after (4) presents gets a device-local copy that draws read
+// from then on; a CPU write into it is copied in at the next submission (the copy holds the new bytes); any other resolve thaws it back to
+// the import. The pool lies in a heap of private memory (the Wine layout: [memory] heap_section = 0), where the write watch can arm it.
+NXTEST(freeze_reads_copy_cpu_writes_and_thaw) {
+    lazy_settings();
+    nxrt::config_set("memory", "heap_section", "0");
+    namespace mem = nxrt::mem;
+    mem::shutdown();
+    REQUIRE(mem::init());
+    REQUIRE(mem::heap_create(64ull << 20));
+    REQUIRE(mem::heap_commit(0, 64ull << 20));
+    {
+        App app;
+        App::Opts o;
+        o.width = kW;
+        o.height = kH;
+        REQUIRE(app.init(o));
+        REQUIRE(gpu::pool_lazy_stats().freeze);
+        // a 32 MiB pool at the start of the heap
+        uint8_t* store = reinterpret_cast<uint8_t*>(mem::kHeapBase);
+        NVNmemoryPool pool;
+        std::memset(&pool, 0, sizeof pool);
+        NVNmemoryPoolBuilder b;
+        app.api.nvnMemoryPoolBuilderSetDevice(&b, app.device.get());
+        app.api.nvnMemoryPoolBuilderSetDefaults(&b);
+        app.api.nvnMemoryPoolBuilderSetStorage(&b, store, 32ull << 20);
+        app.api.nvnMemoryPoolBuilderSetFlags(&b, NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED);
+        REQUIRE(app.api.nvnMemoryPoolInitialize(&pool, &b));
+        const uint64_t base = app.api.nvnMemoryPoolGetBufferAddress(&pool);
+        const uint64_t at = base + 5 * kCell + 0x200;
+        for (int i = 0; i < 64; ++i) store[5 * kCell + 0x200 + i] = static_cast<uint8_t>(i);
+        const auto read = [&] {
+            gpu::BufRef r;
+            gpu::run_on_render_thread([&] { r = gpu::resolve_read(at, 64, gpu::kReadVertex); });
+            return r;
+        };
+        const gpu::BufRef r0 = read();
+        REQUIRE(r0.ok);
+        const gpu::PoolLazyStats s0 = gpu::pool_lazy_stats();
+        gpu::BufRef r1 = r0;
+        for (int i = 0; i < 12 && r1.buffer == r0.buffer; ++i) {   // a read every frame keeps the chunk in use; frozen after 4 + up to 16
+            REQUIRE(clear_frame(app));
+            r1 = read();
+        }
+        const gpu::PoolLazyStats s1 = gpu::pool_lazy_stats();
+        std::printf("    freezes %llu, frozen %lld KiB, read from the copy: %s\n", static_cast<unsigned long long>(s1.freezes - s0.freezes),
+                    static_cast<long long>(s1.frozen_bytes >> 10), r1.buffer != r0.buffer ? "yes" : "no");
+        CHECK(s1.freezes - s0.freezes >= 1);
+        CHECK(r1.ok && r1.buffer != r0.buffer);
+        // the CPU writes into the frozen chunk: copied in at the next submission
+        store[5 * kCell + 0x210] = 0xab;
+        REQUIRE(clear_frame(app));
+        app.finish();
+        const gpu::PoolLazyStats s2 = gpu::pool_lazy_stats();
+        uint8_t got[64] = {};
+        {
+            nxrt::gfx::Buffer rb;
+            REQUIRE(gpu::device().create_buffer(64, VK_BUFFER_USAGE_TRANSFER_DST_BIT, nxrt::gfx::MemoryUse::Readback, &rb, "test readback") == VK_SUCCESS);
+            const gpu::BufRef rr = read();
+            gpu::run_frame_sync([&](gpu::Frame& f) {
+                const VkBufferCopy c = {rr.offset, 0, 64};
+                vkCmdCopyBuffer(f.cb, rr.buffer, rb.buffer, 1, &c);
+            });
+            std::memcpy(got, rb.mapped, 64);
+            gpu::device().destroy_buffer(rb);
+        }
+        std::printf("    copied in %llu KiB; the copy holds byte 0x10 = 0x%02x (want 0xab), byte 0x11 = 0x%02x (want 0x11)\n",
+                    static_cast<unsigned long long>((s2.copied_bytes - s1.copied_bytes) >> 10), got[0x10], got[0x11]);
+        CHECK(s2.copied_bytes - s1.copied_bytes >= 4096);
+        CHECK_EQ(got[0x10], 0xab);
+        CHECK_EQ(got[0x11], 0x11);
+        // any other resolve of the chunk thaws it: the import again
+        gpu::BufRef g2;
+        gpu::run_on_render_thread([&] { g2 = gpu::resolve_buffer(at, 64); });
+        const gpu::PoolLazyStats s3 = gpu::pool_lazy_stats();
+        std::printf("    thaws %llu, generic resolve ok %d\n", static_cast<unsigned long long>(s3.thaws - s2.thaws), g2.ok ? 1 : 0);
+        CHECK_EQ(s3.thaws - s2.thaws, 1ull);
+        CHECK(g2.ok && g2.buffer != r1.buffer);
+        CHECK_EQ(app.validation().errors, 0ull);
+        app.api.nvnMemoryPoolFinalize(&pool);
+        app.finish();
+    }
+    mem::shutdown();
 }

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -46,6 +47,14 @@ struct PoolChunk {
     bool failed = false;
     uint32_t used_at = 0;             // lazy pools: present count of the last bind that resolved to it
     uint64_t used_serial = 0;         // lazy pools: the submission being recorded at that bind (dropped only once it has completed)
+    // [nvn] pool_freeze (lazy pools, chunks only): an own device-local copy of the chunk that draws read instead of the import (lazy_tick)
+    uint32_t born_at = 0;             // present count of the import
+    uint32_t generic_at = 0;          // present count of the last resolve that may write or is not a draw's read (resolve_buffer)
+    gfx::Buffer frozen;               // the copy (null: not frozen); its byte k is pool byte off + k
+    uint64_t frozen_serial = 0;       // the submission that copied the import into it (the import goes once it has completed)
+    uint32_t next_freeze_at = 0;      // not frozen again before this present count (after a thaw, a failed arm)
+    uint8_t backoff = 0;              // thaws so far (the wait before the next freeze doubles each time)
+    uint32_t win_start = 0, win_presents = 0, win_last = 0;   // CPU writes while frozen: presents with writes in the window from win_start
 };
 
 // A pool is imported whole (one chunk; the background importer does it) or, when it is larger than one chunk ([nvn] pool_import_chunk_mb), in
@@ -154,9 +163,32 @@ bool lazy_cpu_untile() {
     return on;
 }
 
+// [nvn] pool_freeze = auto (default: on when pool_lazy is on under Wine) | on | off; [nvn] pool_freeze_after (presents, 600);
+// [nvn] pool_freeze_mb (most video memory of the copies, 1024). See lazy_tick.
+bool freeze_on() {
+    static const bool on = [] {
+        const std::string v = config_get_str("nvn", "pool_freeze", "auto");
+        const bool r = lazy_on() && (v == "auto" ? wine_host() : (v == "on" || v == "1" || v == "true"));
+        NXLOG_I(kTag, "pool_freeze %s (%s%s)", r ? "on" : "off", v.c_str(), lazy_on() ? "" : ", pool_lazy is off");
+        return r;
+    }();
+    return on;
+}
+uint32_t freeze_after() {
+    static const uint32_t n = static_cast<uint32_t>(std::clamp<int64_t>(config_get_int("nvn", "pool_freeze_after", 600), 1, 1 << 24));
+    return n;
+}
+uint64_t freeze_cap() {
+    static const uint64_t b = static_cast<uint64_t>(std::clamp<int64_t>(config_get_int("nvn", "pool_freeze_mb", 1024), 0, 1 << 20)) << 20;
+    return b;
+}
+
 // statistics of the lazy imports (the summary line, gauges)
 std::atomic<int64_t> g_lz_live_bytes{0};
 std::atomic<uint64_t> g_lz_imported_bytes{0}, g_lz_imports{0}, g_lz_dropped{0}, g_lz_dropped_bytes{0}, g_lz_spans{0}, g_lz_cpu_untiles{0};
+std::atomic<int64_t> g_fz_live_bytes{0};
+std::atomic<uint64_t> g_fz_freezes{0}, g_fz_thaw_bind{0}, g_fz_thaw_hot{0}, g_fz_thaw_arm{0}, g_fz_copied_bytes{0}, g_fz_imports_gone{0};
+uint32_t presents_u32() { return static_cast<uint32_t>(counters().presents.load(std::memory_order_relaxed)); }
 
 // After a failed import: what the pages of [p, p + size) are (runs of one state, protection and allocation), for the log. Drivers refuse
 // host pointers that are not committed read-write memory (amdgpu, and the AMD Windows driver with VK_ERROR_INVALID_EXTERNAL_HANDLE).
@@ -264,8 +296,28 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
     return true;
 }
 
+// The import of c only (memory, buffer, view); c keeps its range and state (a frozen chunk without its import).
+void destroy_import(PoolChunk& c) {
+    gfx::Device& dev = device();
+    if (c.buffer) buffer_views_forget(c.buffer);
+    if (c.buffer) { vkDestroyBuffer(dev.device(), c.buffer, nullptr); vk_gauge_buffers().sub(1); }
+    if (c.mem) {
+        vkFreeMemory(dev.device(), c.mem, nullptr);
+        vk_gauge_memory_allocs().sub(1);
+        vk_gauge_memory_bytes().sub(static_cast<int64_t>(c.size));
+    }
+    if (c.view) mem::heap_private_view_unmap(c.view);
+    c.buffer = VK_NULL_HANDLE;
+    c.mem = VK_NULL_HANDLE;
+    c.view = nullptr;
+}
+
 void destroy_chunk(PoolChunk& c) {
     gfx::Device& dev = device();
+    if (c.frozen.buffer) {
+        g_fz_live_bytes.fetch_sub(static_cast<int64_t>(c.frozen.size), std::memory_order_relaxed);
+        dev.destroy_buffer(c.frozen);
+    }
     if (c.buffer) buffer_views_forget(c.buffer);
     if (c.buffer) { vkDestroyBuffer(dev.device(), c.buffer, nullptr); vk_gauge_buffers().sub(1); }
     if (c.mem) {
@@ -372,19 +424,29 @@ PoolChunk* pool_span(PoolGpu* g, uint64_t off, uint64_t size) {
     return &s;
 }
 
+bool thaw(PoolGpu* g, PoolChunk& c, std::atomic<uint64_t>& why);
+
 // [nvn] pool_lazy: the import of a lazy pool holding bytes [off, off + size) (clipped to the pool), imported now when no import holds the
 // cells it touches yet: one import over exactly those cells. A range that starts in one import and runs into cells another import holds
-// gets a span (pool_span). Null: it cannot be imported (a failed import is not tried again). Render thread.
-PoolChunk* lazy_chunk(PoolGpu* g, uint64_t off, uint64_t size) {
+// gets a span (pool_span). Null: it cannot be imported (a failed import is not tried again). read: a draw's read (resolve_read), which a
+// frozen chunk serves from its copy; any other resolve thaws it first (pool_freeze). Render thread.
+PoolChunk* lazy_chunk(PoolGpu* g, uint64_t off, uint64_t size, bool read) {
     const uint64_t cell = g->stride;
     const uint64_t end = std::min<uint64_t>(off + std::max<uint64_t>(size, 1), g->size);
     const size_t c0 = static_cast<size_t>(off / cell), c1 = static_cast<size_t>((end - 1) / cell);
+    const uint32_t now = presents_u32();
     PoolChunk* c = nullptr;
     const int32_t e = g->cell_ext[c0];
     if (e >= 0) {
         PoolChunk& x = g->ext[static_cast<size_t>(e)];
-        if (x.failed || !x.buffer) return nullptr;
-        if (end <= x.off + x.size) c = &x;
+        if (x.failed || (!x.buffer && !x.frozen.buffer)) return nullptr;
+        if (end <= x.off + x.size) {
+            if (!read) {
+                x.generic_at = now;
+                if (x.frozen.buffer && !thaw(g, x, g_fz_thaw_bind)) return nullptr;
+            }
+            c = &x;
+        }
     } else {
         bool free = true;
         for (size_t k = c0 + 1; k <= c1 && free; ++k) free = g->cell_ext[k] < 0;
@@ -394,7 +456,7 @@ PoolChunk* lazy_chunk(PoolGpu* g, uint64_t off, uint64_t size) {
             else { idx = static_cast<int32_t>(g->ext.size()); g->ext.emplace_back(); }
             PoolChunk& x = g->ext[static_cast<size_t>(idx)];
             const uint64_t xo = c0 * cell, xs = std::min<uint64_t>((c1 + 1) * cell, g->size) - xo;
-            // Pages a write watch made read-only (tex_write_watch) go back to read-write first: neither amdgpu (userptr) nor the Windows
+            // Pages a write watch made read-only (tex_write_watch, pool_freeze) go back to read-write first: neither amdgpu (userptr) nor the Windows
             // AMD driver (VK_ERROR_INVALID_EXTERNAL_HANDLE) imports read-only pages. They count as written, so the texture watch uploads
             // its textures there again and arms them after the import, which the import survives (a whole pool's import does the same).
             bool ok;
@@ -405,6 +467,7 @@ PoolChunk* lazy_chunk(PoolGpu* g, uint64_t off, uint64_t size) {
             }
             for (size_t k = c0; k <= c1; ++k) g->cell_ext[k] = idx;    // a failure too: not tried again
             if (!ok) return nullptr;
+            x.born_at = x.generic_at = now;
             g_lz_imports.fetch_add(1, std::memory_order_relaxed);
             g_lz_imported_bytes.fetch_add(xs, std::memory_order_relaxed);
             g_lz_live_bytes.fetch_add(static_cast<int64_t>(xs), std::memory_order_relaxed);
@@ -412,6 +475,13 @@ PoolChunk* lazy_chunk(PoolGpu* g, uint64_t off, uint64_t size) {
         }
     }
     if (!c) {
+        // a span imports pages of other chunks again: frozen ones among them would miss what the GPU writes through it
+        for (size_t k = c0; k <= c1; ++k)
+            if (g->cell_ext[k] >= 0) {
+                PoolChunk& x = g->ext[static_cast<size_t>(g->cell_ext[k])];
+                if (x.frozen.buffer && !thaw(g, x, g_fz_thaw_bind)) return nullptr;
+                x.generic_at = now;
+            }
         const size_t before = g->spans.size();
         const uint64_t s0 = off / cell * cell, s1 = std::min<uint64_t>((end + cell - 1) / cell * cell, g->size);   // pool_span's range
         {
@@ -426,7 +496,7 @@ PoolChunk* lazy_chunk(PoolGpu* g, uint64_t off, uint64_t size) {
         }
     }
     if (c) {
-        c->used_at = static_cast<uint32_t>(counters().presents.load(std::memory_order_relaxed));
+        c->used_at = now;
         c->used_serial = current_serial();
     }
     return c;
@@ -439,7 +509,7 @@ bool lazy_resident(const PoolGpu* g, uint64_t off, uint64_t size) {
     const int32_t e = g->cell_ext[static_cast<size_t>(off / g->stride)];
     if (e >= 0) {
         const PoolChunk& x = g->ext[static_cast<size_t>(e)];
-        if (x.buffer && !x.failed && end <= x.off + x.size) return true;
+        if (x.buffer && !x.frozen.buffer && !x.failed && end <= x.off + x.size) return true;   // a frozen one would thaw for a GPU untile
     }
     for (const PoolChunk& sp : g->spans)
         if (sp.buffer && !sp.failed && off >= sp.off && end <= sp.off + sp.size) return true;
@@ -518,7 +588,8 @@ VkBuffer dummy_buffer() {
 }
 
 namespace {
-BufRef resolve_in_pool(uint64_t gpu_address, uint64_t size, MemoryPool** pool_out, PoolGpu** gpu_out, uint64_t* pool_off_out = nullptr);
+BufRef resolve_in_pool(uint64_t gpu_address, uint64_t size, MemoryPool** pool_out, PoolGpu** gpu_out, uint64_t* pool_off_out = nullptr,
+                       bool read = false);
 }
 
 BufRef resolve_buffer(uint64_t gpu_address, uint64_t size) { return resolve_in_pool(gpu_address, size, nullptr, nullptr); }
@@ -526,7 +597,7 @@ BufRef resolve_buffer(uint64_t gpu_address, uint64_t size) { return resolve_in_p
 namespace {
 // out.buffer / out.offset name the chunk (or span) import holding the range; *pool_off_out receives the offset from the pool's aligned base
 // (what the mirror's pages count from). out.avail is what is left of that import, at least the chunk overlap for a chunked pool.
-BufRef resolve_in_pool(uint64_t gpu_address, uint64_t size, MemoryPool** pool_out, PoolGpu** gpu_out, uint64_t* pool_off_out) {
+BufRef resolve_in_pool(uint64_t gpu_address, uint64_t size, MemoryPool** pool_out, PoolGpu** gpu_out, uint64_t* pool_off_out, bool read) {
     BufRef out;
     const PoolHit hit = pool_lookup(gpu_address);
     PoolGpu* pg = nullptr;
@@ -552,7 +623,7 @@ BufRef resolve_in_pool(uint64_t gpu_address, uint64_t size, MemoryPool** pool_ou
     const uint64_t off = pg ? gpu_address - reinterpret_cast<uint64_t>(pg->base) : 0;
     const PoolChunk* c = nullptr;
     if (pg && !pg->failed && off < pg->size && pg->lazy) {
-        c = lazy_chunk(pg, off, size);
+        c = lazy_chunk(pg, off, size, read);
     } else if (pg && !pg->failed && off < pg->size) {
         c = pool_chunk(pg, off / pg->stride);
         // a range longer than the overlap that runs past its chunk (and not past the pool): a span import holds all of it
@@ -575,7 +646,7 @@ BufRef resolve_in_pool(uint64_t gpu_address, uint64_t size, MemoryPool** pool_ou
         out.avail = 65536;
         return out;
     }
-    out.buffer = c->buffer;
+    out.buffer = read && c->frozen.buffer ? c->frozen.buffer : c->buffer;   // pool_freeze: a draw's read of a frozen chunk reads the copy
     out.offset = off - c->off;
     out.avail = c->off + c->size - off;
     out.ok = size <= out.avail;
@@ -622,6 +693,11 @@ PoolLazyStats pool_lazy_stats() {
     st.spans = g_lz_spans.load();
     st.dropped = g_lz_dropped.load();
     st.cpu_untiles = g_lz_cpu_untiles.load();
+    st.freeze = freeze_on();
+    st.frozen_bytes = g_fz_live_bytes.load();
+    st.freezes = g_fz_freezes.load();
+    st.thaws = g_fz_thaw_bind.load() + g_fz_thaw_hot.load() + g_fz_thaw_arm.load();
+    st.copied_bytes = g_fz_copied_bytes.load();
     return st;
 }
 
@@ -646,7 +722,7 @@ bool pool_lazy_wants_cpu(uint64_t gpu_address, uint64_t size) {
 // 1200. Render thread, start of a submission (mirror_begin_submit), before anything of it is recorded.
 void lazy_drop_idle() {
     if (!lazy_on()) return;
-    const uint32_t now = static_cast<uint32_t>(counters().presents.load(std::memory_order_relaxed));
+    const uint32_t now = presents_u32();
     static uint32_t last = 0, last_log = 0;
     const uint32_t idle = lazy_idle();
     if (now - last < (idle ? std::min<uint32_t>(64, idle) : 64)) return;
@@ -655,7 +731,7 @@ void lazy_drop_idle() {
         const uint64_t done = poll_completed();
         const uint64_t cur = current_serial();
         const auto idle_now = [&](const PoolChunk& c) {
-            return c.buffer && !c.failed && now - c.used_at > idle && c.used_serial <= done && c.used_serial < cur;
+            return (c.buffer || c.frozen.buffer) && !c.failed && now - c.used_at > idle && c.used_serial <= done && c.used_serial < cur;
         };
         std::lock_guard<std::mutex> lk(g_live_mu);
         for (PoolGpu* g : g_live) {
@@ -667,7 +743,7 @@ void lazy_drop_idle() {
                     g->cell_ext[k] = -1;
                 g_lz_dropped.fetch_add(1, std::memory_order_relaxed);
                 g_lz_dropped_bytes.fetch_add(c.size, std::memory_order_relaxed);
-                g_lz_live_bytes.fetch_sub(static_cast<int64_t>(c.size), std::memory_order_relaxed);
+                if (c.buffer) g_lz_live_bytes.fetch_sub(static_cast<int64_t>(c.size), std::memory_order_relaxed);
                 destroy_chunk(c);
                 g->ext_free.push_back(static_cast<int32_t>(i));
             }
@@ -688,6 +764,12 @@ void lazy_drop_idle() {
                 static_cast<unsigned long long>(g_lz_imports.load()), static_cast<unsigned long long>(g_lz_spans.load()),
                 static_cast<unsigned long long>(g_lz_dropped_bytes.load() >> 20), static_cast<unsigned long long>(g_lz_dropped.load()),
                 static_cast<unsigned long long>(g_lz_cpu_untiles.load()));
+        if (freeze_on())
+            NXLOG_I(kTag, "frozen pool chunks: %lld MiB in device-local copies; %llu freezes, %llu imports gone; thawed by a bind %llu, hot %llu, untrackable %llu; CPU writes copied in %llu MiB",
+                    static_cast<long long>(g_fz_live_bytes.load() >> 20), static_cast<unsigned long long>(g_fz_freezes.load()),
+                    static_cast<unsigned long long>(g_fz_imports_gone.load()), static_cast<unsigned long long>(g_fz_thaw_bind.load()),
+                    static_cast<unsigned long long>(g_fz_thaw_hot.load()), static_cast<unsigned long long>(g_fz_thaw_arm.load()),
+                    static_cast<unsigned long long>(g_fz_copied_bytes.load() >> 20));
     }
 }
 
@@ -713,6 +795,207 @@ void pool_gpu_destroy(PoolGpu* p) {
     delete p;
 }
 
+
+// ---- frozen chunks ([nvn] pool_freeze) -----------------------------------------------------------------------------------------
+// pool_lazy leaves the chunks draws read imported, and under Proton every import is still walked by every kernel submission. Most of
+// what draws read in place is geometry the game wrote once. A lazy chunk that only draws' reads (vertex, index, uniform: resolve_read)
+// resolved for [nvn] pool_freeze_after presents is frozen: an own device-local buffer gets a copy of it (one vkCmdCopyBuffer from the
+// import at the start of a submission), its pages are armed in the write watch (nxrt/write_watch.h; the texture watch's region when it
+// is on), draws read the copy from then on, and the import is destroyed once that submission has completed. At the start of every
+// submission the pages the CPU wrote since are armed again and copied in (staging, vkCmdCopyBuffer) before anything reads them. The GPU
+// never writes the copy: any other resolve of the chunk (a storage buffer, a copy, a texel buffer, a span over it) thaws it first: the
+// chunk is imported again (its pages made writable first) and the copy goes once the GPU is done with it. A chunk the CPU keeps writing
+// (in more than a quarter of the presents of a 128-present window) is thawed too; each thaw doubles the wait before the next freeze.
+// Pages that cannot be armed (another view, a file read) leave the chunk imported. Approach after valentderah/totk-pc-recomp
+// runtime/vk_memory.c ("shadow storage": own copies of CPU-visible pools, the CPU's written pages copied in before each submit; MIT).
+namespace {
+mem::ww::Region* g_fz_own_ww = nullptr;   // the freeze's own region over the heap when the texture watch is off
+bool g_fz_ww_logged = false;
+std::vector<uint64_t> g_fz_taken;
+
+mem::ww::Region* freeze_ww() {
+    if (mem::ww::Region* r = tex_heap_watch()) return r;
+    if (!g_fz_own_ww && mem::heap_exists()) g_fz_own_ww = mem::ww::region_create(mem::kHeapBase, mem::heap_reserved());
+    if (!g_fz_own_ww && !g_fz_ww_logged) {
+        g_fz_ww_logged = true;
+        NXLOG_W(kTag, "pool_freeze: no write watch over the heap (yet): nothing is frozen");
+    }
+    return g_fz_own_ww;
+}
+}  // namespace
+
+namespace {
+// Back to the import (made again if it is gone; its pages writable first, which also tells the texture watch). The copy is destroyed once
+// every submission so far has completed. False: the import failed (the chunk is failed then). Render thread.
+bool thaw(PoolGpu* g, PoolChunk& c, std::atomic<uint64_t>& why) {
+    if (!c.frozen.buffer) return true;
+    why.fetch_add(1, std::memory_order_relaxed);
+    gfx::Buffer fb = c.frozen;
+    c.frozen = gfx::Buffer{};
+    g_fz_live_bytes.fetch_sub(static_cast<int64_t>(fb.size), std::memory_order_relaxed);
+    defer_destroy([fb]() mutable { device().destroy_buffer(fb); });
+    const uint32_t now = presents_u32();
+    c.next_freeze_at = now + (freeze_after() << std::min<uint8_t>(c.backoff, 6));
+    if (c.backoff < 255) ++c.backoff;
+    if (c.buffer) return true;
+    const uint64_t off = c.off, size = c.size;
+    {
+        std::lock_guard<std::mutex> ilk(tex_arm_import_mutex());   // no arm of the texture watch's worker in between (as lazy_chunk)
+        mem::ww::forget(reinterpret_cast<uint64_t>(g->base) + off, size, false);
+        if (!import_range(g, c, off, size, "thawed chunk", static_cast<size_t>(off / g->stride), g->cell_ext.size())) return false;
+    }
+    g_lz_live_bytes.fetch_add(static_cast<int64_t>(size), std::memory_order_relaxed);
+    g_lz_imported_bytes.fetch_add(size, std::memory_order_relaxed);
+    return true;
+}
+
+// The CPU's writes into frozen chunks since the last submission: armed again, then copied in through one staging buffer.
+void freeze_copy_in(Frame& f, mem::ww::Region* r, const std::vector<std::pair<PoolGpu*, size_t>>& frozen) {
+    const std::vector<uint64_t>* taken = &g_fz_taken;
+    if (r == tex_heap_watch()) taken = &tex_heap_watch_taken();      // tex_poll_cpu_writes took them this submission (sorted)
+    else {
+        g_fz_taken.clear();
+        mem::ww::take_written(r, g_fz_taken);
+        std::sort(g_fz_taken.begin(), g_fz_taken.end());
+    }
+    if (taken->empty() || frozen.empty()) return;
+    const uint64_t rbase = mem::ww::region_base(r);
+    const uint32_t now = presents_u32();
+    struct Run { PoolGpu* g; PoolChunk* c; uint64_t first, count; };   // first, count: pages of the region
+    std::vector<Run> runs;
+    uint64_t bytes = 0;
+    for (const auto& [g, i] : frozen) {
+        PoolChunk& c = g->ext[i];
+        const uint64_t a = reinterpret_cast<uint64_t>(g->base) + c.off;
+        if (a < rbase) continue;
+        const uint64_t p0 = (a - rbase) >> 12, p1 = (a + c.size - rbase) >> 12;
+        auto it = std::lower_bound(taken->begin(), taken->end(), p0);
+        if (it == taken->end() || *it >= p1) continue;
+        // hot: written in more than a quarter of the presents of a 128-present window
+        if (now - c.win_start >= 128) { c.win_start = now; c.win_presents = 0; }
+        if (c.win_last != now) { c.win_last = now; ++c.win_presents; }
+        if (c.win_presents > 32) { thaw(g, c, g_fz_thaw_hot); continue; }
+        const size_t n0 = runs.size();
+        const uint64_t b0 = bytes;
+        bool armed = true;
+        while (it != taken->end() && *it < p1) {
+            auto jt = it + 1;
+            while (jt != taken->end() && *jt < p1 && *jt == *(jt - 1) + 1) ++jt;
+            const uint64_t first = *it, count = static_cast<uint64_t>(jt - it);
+            if (!mem::ww::arm(r, first, count)) { armed = false; break; }   // armed before the copy reads: a write after it faults again
+            runs.push_back({g, &c, first, count});
+            bytes += count << 12;
+            it = jt;
+        }
+        if (!armed) { runs.resize(n0); bytes = b0; thaw(g, c, g_fz_thaw_arm); }
+    }
+    if (runs.empty()) return;
+    const UploadAlloc st = f.staging(bytes);
+    if (!st) {                                                      // no staging: the chunks with writes go back to their imports
+        for (const Run& rn : runs) thaw(rn.g, *rn.c, g_fz_thaw_arm);
+        return;
+    }
+    memory_barrier(f.cb);           // earlier submissions' reads of the copies, before the copies change
+    uint64_t so = 0;
+    std::vector<VkBufferCopy> cp;
+    for (size_t k = 0; k < runs.size();) {
+        PoolChunk* c = runs[k].c;
+        const uint64_t ca = reinterpret_cast<uint64_t>(runs[k].g->base) + c->off;   // guest address of byte 0 of the copy
+        cp.clear();
+        for (; k < runs.size() && runs[k].c == c; ++k) {
+            const uint64_t a = rbase + (runs[k].first << 12), n = runs[k].count << 12;
+            std::memcpy(st.ptr + so, reinterpret_cast<const void*>(a), n);
+            cp.push_back(VkBufferCopy{st.offset + so, a - ca, n});
+            so += n;
+        }
+        if (c->frozen.buffer) vkCmdCopyBuffer(f.cb, st.buffer, c->frozen.buffer, static_cast<uint32_t>(cp.size()), cp.data());
+    }
+    g_fz_copied_bytes.fetch_add(bytes, std::memory_order_relaxed);
+    VkMemoryBarrier2 b = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    b.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT;
+    VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.memoryBarrierCount = 1;
+    di.pMemoryBarriers = &b;
+    vkCmdPipelineBarrier2(f.cb, &di);
+}
+
+// One chunk: a device-local buffer, its pages armed, the copy from the import recorded. False: it cannot be frozen now.
+bool freeze_chunk(Frame& f, mem::ww::Region* r, PoolGpu* g, PoolChunk& c) {
+    const uint64_t a = reinterpret_cast<uint64_t>(g->base) + c.off;
+    const uint64_t rbase = mem::ww::region_base(r);
+    if (a < rbase || (a & 0xfff) || (c.size & 0xfff) || ((a + c.size - rbase) >> 12) > mem::ww::region_pages(r)) return false;
+    const VkBufferUsageFlags usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
+                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                                     VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    gfx::Buffer fb;
+    if (device().create_buffer(c.size, usage, gfx::MemoryUse::GpuOnly, &fb, "nvn frozen pool chunk") != VK_SUCCESS) return false;
+    // armed first: a CPU write from now on faults and is copied in at the next submission; the copy below reads the import when it runs
+    if (!mem::ww::arm(r, (a - rbase) >> 12, c.size >> 12)) {
+        device().destroy_buffer(fb);
+        return false;
+    }
+    memory_barrier(f.cb);           // earlier GPU writes through the import
+    const VkBufferCopy cp = {0, 0, c.size};
+    vkCmdCopyBuffer(f.cb, c.buffer, fb.buffer, 1, &cp);
+    memory_barrier(f.cb);           // the copy before the draws that read it
+    c.frozen = fb;
+    c.frozen_serial = f.serial;
+    c.win_start = c.win_last = presents_u32();
+    c.win_presents = 0;
+    g_fz_live_bytes.fetch_add(static_cast<int64_t>(c.size), std::memory_order_relaxed);
+    g_fz_freezes.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+}  // namespace
+
+void lazy_tick(Frame& f) {
+    lazy_drop_idle();
+    if (!freeze_on()) return;
+    mem::ww::Region* r = freeze_ww();
+    if (!r) return;
+    const uint32_t now = presents_u32();
+    const uint64_t done = poll_completed();
+    std::vector<std::pair<PoolGpu*, size_t>> frozen;
+    std::vector<PoolGpu*> pools;
+    {
+        std::lock_guard<std::mutex> lk(g_live_mu);
+        for (PoolGpu* g : g_live)
+            if (g->lazy && !g->failed) pools.push_back(g);
+    }
+    for (PoolGpu* g : pools)
+        for (size_t i = 0; i < g->ext.size(); ++i) {
+            PoolChunk& c = g->ext[i];
+            if (!c.frozen.buffer) continue;
+            frozen.emplace_back(g, i);
+            // the copy holds the chunk once its submission has completed and no resolve used the import since: the import goes
+            if (c.buffer && c.frozen_serial <= done) {
+                destroy_import(c);
+                g_lz_live_bytes.fetch_sub(static_cast<int64_t>(c.size), std::memory_order_relaxed);
+                g_fz_imports_gone.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+    freeze_copy_in(f, r, frozen);
+    // freeze at most one chunk per 16 presents
+    static uint32_t last_try = 0;
+    if (now - last_try < std::min<uint32_t>(16, freeze_after())) return;
+    last_try = now;
+    const uint32_t after = freeze_after();
+    for (PoolGpu* g : pools)
+        for (PoolChunk& c : g->ext) {
+            if (!c.buffer || c.frozen.buffer || c.failed || now - c.born_at < after || now - c.generic_at < after || now < c.next_freeze_at ||
+                now - c.used_at > 64)
+                continue;
+            if (static_cast<uint64_t>(g_fz_live_bytes.load(std::memory_order_relaxed)) + c.size > freeze_cap()) return;
+            bool spanned = false;     // a span imports these pages too: GPU writes through it would not reach the copy
+            for (const PoolChunk& sp : g->spans) spanned |= sp.buffer && sp.off < c.off + c.size && c.off < sp.off + sp.size;
+            if (spanned) continue;
+            if (freeze_chunk(f, r, g, c)) return;
+            c.next_freeze_at = now + after;   // not armable now (another view, a file read): later
+        }
+}
 
 // ---- device-local copies of pool pages (S38) ---------------------------------------------------------------------
 // The game's vertex, index and uniform data live in its memory pools, which are host memory: every draw read them over PCIe (S34). A pool
@@ -1036,7 +1319,7 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
     MemoryPool* mp = nullptr;
     PoolGpu* pg = nullptr;
     uint64_t poff = 0;
-    BufRef out = resolve_in_pool(gpu_address, size, &mp, &pg, &poff);
+    BufRef out = resolve_in_pool(gpu_address, size, &mp, &pg, &poff, true);
     if (!g_mirror_on) return out;
     if (!out.ok || !pg || !size) { g_use_skip[use % 3]++; g_skip_why[0]++; return out; }
     const uint64_t first = poff / kPageBytes, last = (poff + size - 1) / kPageBytes;
@@ -1172,7 +1455,7 @@ bool note_gpu_write(uint64_t gpu_address, uint64_t size, int use) {
 }
 
 void mirror_begin_submit(Frame& f, bool on) {
-    lazy_drop_idle();
+    lazy_tick(f);
     g_mirror_on = on && mirror_mode() != MirrorMode::Off;
     out_retire();
     out_log();

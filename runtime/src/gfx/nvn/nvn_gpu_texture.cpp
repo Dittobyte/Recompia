@@ -1459,6 +1459,9 @@ bool tex_rescale(Texture* t, Frame& f, float to, const char* why) {
     return true;
 }
 
+mem::ww::Region* tex_heap_watch() { return tex_ww(); }
+const std::vector<uint64_t>& tex_heap_watch_taken() { return g_tex_ww_pages; }
+
 void tex_poll_cpu_writes() {
     if (!g_tex_ww) return;
     g_tex_ww_pages.clear();
