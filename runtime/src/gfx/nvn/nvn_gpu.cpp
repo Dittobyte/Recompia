@@ -225,6 +225,7 @@ bool create_slot(Slot& s) {
 VkDescriptorPool new_dpool() {
     const VkDescriptorPoolSize sizes[] = {
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1u << 16},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1u << 16},   // [nvn] dynamic_ubo
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1u << 13},
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1u << 16},
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1u << 12},
@@ -781,6 +782,18 @@ bool debug_labels() { return g && g->dev && g->dev->features().debug_labels; }
 
 namespace {
 std::atomic<uint64_t> g_idle_serial{0};   // without a back end submissions still get serials and complete at once (tests, tools)
+}
+
+// [nvn] dynamic_ubo (default on): see prog_layout. Read once, before the first layout is made (layouts and pipelines depend on it).
+bool dynamic_ubo_on() {
+    static const bool on = nxrt::config_get_bool("nvn", "dynamic_ubo", true);
+    return on;
+}
+
+// [nvn] set_reuse (default on): see build_set.
+bool set_reuse_on() {
+    static const bool on = nxrt::config_get_bool("nvn", "set_reuse", true);
+    return on;
 }
 
 // [nvn] async_submit (default on): the game thread queues its command lists and goes on; the render thread records and submits them in
