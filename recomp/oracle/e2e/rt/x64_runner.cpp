@@ -57,7 +57,12 @@ void host_import(Ctx *c, uint32_t sym) { (void)c; fprintf(stderr, "host_import %
 void guest_trap(const char *what, uint64_t addr) { fprintf(stderr, "guest_trap: %s at %llx\n", what, (unsigned long long)addr); exit(10); }
 void guest_unimpl(uint64_t pc, uint32_t insn, const char *what) { fprintf(stderr, "guest_unimpl at %llx: %08x %s\n", (unsigned long long)pc, insn, what); exit(11); }
 void guest_svc(Ctx *c, uint32_t n) { (void)c; fprintf(stderr, "guest_svc %u\n", n); exit(12); }
-uint64_t guest_mrs(Ctx *c, uint32_t r) { (void)c; fprintf(stderr, "guest_mrs %x\n", r); exit(13); }
+uint64_t guest_mrs(Ctx *c, uint32_t r) {
+    (void)c;
+    if (r == 0xdf00) return 0x3b9aca0;             // CNTFRQ_EL0: Unicorn's value (62.5 MHz), oracle/e2e/progs/15_mrs_call.c
+    fprintf(stderr, "guest_mrs %x\n", r);
+    exit(13);
+}
 void guest_msr(Ctx *c, uint32_t r, uint64_t v) { (void)c; (void)v; fprintf(stderr, "guest_msr %x\n", r); exit(13); }
 void stx_diag(Ctx *c, uint64_t a, uint64_t e, uint64_t s, uint64_t v, int b) { (void)c; (void)a; (void)e; (void)s; (void)v; (void)b; }
 }

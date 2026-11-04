@@ -378,7 +378,10 @@ def rewrite(text, regs, dirty, valid, eager, loads, mode, escape, publish=True, 
     for m in re.finditer(r'\breturn;', text):
         sites.append((m.start(), 1, 'return'))
     for m in LOCAL_WRITE.finditer(text):
-        sites.append((m.start(), 0, int(m.group(1))))
+        # the write happens after its right-hand side: `x0 = (({ ...; auto r_ = guest_mrs(c, ...); reload; r_; }))`
+        # stores x0 after the escape's sync, so it is dirty after it (placed at the assignment's start, the reload
+        # dropped it from the dirty set and the next call reloaded the stale Ctx value)
+        sites.append((_assign_end(text, m.end()), 0, int(m.group(1))))
     sites.sort()
     d = set(dirty)
     after = None
@@ -422,6 +425,23 @@ def rewrite(text, regs, dirty, valid, eager, loads, mode, escape, publish=True, 
     return ''.join(out), after
 
 
+
+
+def _assign_end(text, i):
+    """Index of the end of the assignment whose right-hand side starts at text[i]: the first ; or , at its own
+    bracket depth, or the bracket that closes around it."""
+    depth = 0
+    for j in range(i, len(text)):
+        ch = text[j]
+        if ch in '([{':
+            depth += 1
+        elif ch in ')]}':
+            if depth == 0:
+                return j
+            depth -= 1
+        elif ch in ';,' and depth == 0:
+            return j
+    return len(text)
 
 
 def _stmt_start(text, i):
