@@ -187,7 +187,17 @@ bool g_mask_ready = false, g_mask_ok = false;
 // [nvn] set_reuse: bumped by whatever in the replay may change what a texture binding resolves to (a pass opens or ends, other render
 // targets, a feedback or 3D copy, a GPU write, a new submission). With be::g_bind_gen (pools, texture images) it keys the per-set memo of build_set.
 uint64_t g_rp_epoch = 1;
-inline void rp_bump() { ++g_rp_epoch; ft::split_count(ft::kCntEpoch); }
+inline void rp_bump(ft::SplitCount src = ft::kCntCounts) { ++g_rp_epoch; ft::split_count(ft::kCntEpoch); if (src != ft::kCntCounts) ft::split_count(src); }
+// [nvn] epoch_exact (default on): the two bumps that cannot change what a memoized set resolves to are left out: end_pass while no pass is
+// open, and SetRenderTargets that sets the targets already set (see end_pass and mark_dirty).
+bool epoch_exact_on() {
+    static const bool on = [] {
+        const bool v = nxrt::config_get_bool("nvn", "epoch_exact", true);
+        NXLOG_I(kTag, "set_reuse epoch: %s ([nvn] epoch_exact)", v ? "exact (no bump for end_pass without a pass or for the same render targets)" : "every pass end and render target op");
+        return v;
+    }();
+    return on;
+}
 
 // Replay phase profile (frame trace only, [prof] trace): time and count per phase of the draw / dispatch setup, summed over a
 // submission and written as one event per phase at its end (t0 = submission start, duration = the sum, arg = the count), so the
@@ -273,7 +283,7 @@ bool gw_settled(uint64_t addr, uint64_t size) {
 }
 
 void gpu_wrote(uint64_t addr, uint64_t size, int use) {
-    rp_bump();
+    rp_bump(ft::kCntEpGpuWrote);
     note_gw(addr, size);
     if (note_gpu_write(addr, size, use)) {
         g_dirty |= kVb | kDesc;
@@ -484,7 +494,12 @@ bool same_image(Texture* a, Texture* b) { return a == b || (a && b && a->gpu && 
 // then ends without a barrier when it only wrote its attachments. Any other caller gets a full barrier, also for passes ended earlier
 // without one.
 void end_pass(bool to_pass = false) {
-    rp_bump();
+    // [nvn] epoch_exact: with no pass open nothing a memoized set depends on changes here (P stays closed, so fbl_sampled stays false; the
+    // render targets, handles, pools and images are untouched; the barrier below changes no descriptor). Every other change has its own
+    // bump (ensure_pass, feedback / 3D copies, gpu_wrote, bind_gen).
+    static const bool exact = epoch_exact_on();
+    if (P.open || !exact) rp_bump(ft::kCntEpEndPass);
+    else ft::split_count(ft::kCntEpSkipEndPass);
     if (!P.open) {
         if (!to_pass && !g_pending.empty()) {
             memory_barrier(F->cb);
@@ -689,7 +704,7 @@ bool ensure_pass(bool depth_ro = false, uint8_t fbl = 0) {
     gstamp("pass setup");
     vkCmdBeginRendering(F->cb, &ri);
     P.open = true;
-    rp_bump();
+    rp_bump(ft::kCntEpBeginPass);
     counters().passes.fetch_add(1, std::memory_order_relaxed);
     g_bound_pipeline = VK_NULL_HANDLE;
     return true;
@@ -765,16 +780,52 @@ uint32_t read_handle_word(int stage, int bank, int word) {
     return v;
 }
 
-TexResolved resolve_texture(const BindingDesc& d) {
+// [nvn] resolve_once (default on): a draw (or dispatch) resolves each texture binding once; prepare_textures, vol3d_prepare,
+// samples_depth_target, feedback_prepare, scene_upscale_for_draw, build_set_resolved and support_for_draw then share that result (they
+// called resolve_texture each, 2 shared locks and a view + sampler copy every time: up to 5 per binding per draw).
+// What resolve_texture returns is a function of: the handle (S.tex of the stage, or the word in the uniform block's memory), the bound
+// texture and sampler pools (S.tpool / S.spool) and their entries. Entries change only in texture_pool_register / sampler_pool_store,
+// which bump be::g_bind_gen under the pool's lock after the write; texture images remade or released (tex_rescale,
+// tex_enable_feedback_loop, release_texture_gpu, re-init) bump it too, though they keep the Texture* and the entry. The feedback remap
+// (g_fb_use), the 3D copies (g_vol3d_use), passes and render targets are applied by the callers AFTER resolve_texture, so they are not
+// inputs. Invariant: a slot of g_rc is used only within the draw scope it was filled in (g_rc_stamp, armed per begin_draw / do_dispatch
+// for that ProgLayout) and only while the handle read again now, both pool pointers and g_bind_gen (read before the resolve) are what
+// they were: so a slot is never staler than a call made at its fill time, and any pool write or image remake in between re-resolves.
+struct ResolveSlot {
+    uint64_t stamp = 0, gen = 0, handle = 0;
+    const void* tpool = nullptr;
+    const void* spool = nullptr;
     TexResolved r;
-    const DescriptorBinding& b = d.shader->refl.bindings[d.index];
-    uint64_t handle = 0;
-    if (b.nvn.source == NvnSource::SamplerBinding) {
-        const int idx = b.nvn.index;
-        if (idx >= 0 && idx < 64) handle = S.tex[d.nvn_stage][idx];
-    } else if (b.nvn.source == NvnSource::HandleInUniform) {
-        handle = read_handle_word(d.nvn_stage, b.nvn.bank, b.nvn.word);
+};
+std::vector<ResolveSlot> g_rc;
+const ProgLayout* g_rc_pl = nullptr;   // the layout of the draw scope (null: no scope, resolve_texture resolves every time)
+uint64_t g_rc_stamp = 0;
+bool resolve_once_on() {
+    static const bool on = [] {
+        const bool v = nxrt::config_get_bool("nvn", "resolve_once", true);
+        NXLOG_I(kTag, "texture bindings: %s ([nvn] resolve_once)", v ? "resolved once per draw" : "resolved by every caller");
+        return v;
+    }();
+    return on;
+}
+// RAII draw scope: arm() once the draw's ProgLayout is known; the scope ends with the draw or dispatch setup.
+struct ResolveScope {
+    ResolveScope() = default;
+    ResolveScope(const ResolveScope&) = delete;
+    ResolveScope& operator=(const ResolveScope&) = delete;
+    void arm(const ProgLayout* pl) {
+        static const bool on = resolve_once_on();
+        if (!on || !pl) return;
+        ++g_rc_stamp;
+        g_rc_pl = pl;
+        if (g_rc.size() < pl->bindings.size()) g_rc.resize(pl->bindings.size());
     }
+    ~ResolveScope() { g_rc_pl = nullptr; }
+};
+
+TexResolved resolve_handle(uint64_t handle) {
+    TexResolved r;
+    ft::split_count(ft::kCntResolve);
     const uint32_t tid = handle_texture_id(handle), sid = handle_sampler_id(handle);
     if (S.tpool && static_cast<int>(tid) < S.tpool->count) {
         std::shared_lock<std::shared_mutex> lk(S.tpool->lock);
@@ -793,6 +844,32 @@ TexResolved resolve_texture(const BindingDesc& d) {
         }
     }
     return r;
+}
+
+TexResolved resolve_texture(const BindingDesc& d) {
+    const DescriptorBinding& b = d.shader->refl.bindings[d.index];
+    uint64_t handle = 0;
+    if (b.nvn.source == NvnSource::SamplerBinding) {
+        const int idx = b.nvn.index;
+        if (idx >= 0 && idx < 64) handle = S.tex[d.nvn_stage][idx];
+    } else if (b.nvn.source == NvnSource::HandleInUniform) {
+        handle = read_handle_word(d.nvn_stage, b.nvn.bank, b.nvn.word);
+    }
+    const ProgLayout* pl = g_rc_pl;
+    if (!pl || &d < pl->bindings.data() || &d >= pl->bindings.data() + pl->bindings.size()) return resolve_handle(handle);
+    ResolveSlot& sl = g_rc[static_cast<size_t>(&d - pl->bindings.data())];
+    const uint64_t gen = be::g_bind_gen.load(std::memory_order_acquire);   // before the resolve: a write after it is seen next time
+    if (sl.stamp == g_rc_stamp && sl.gen == gen && sl.handle == handle && sl.tpool == S.tpool.get() && sl.spool == S.spool.get()) {
+        ft::split_count(ft::kCntResolveHit);
+        return sl.r;
+    }
+    sl.r = resolve_handle(handle);
+    sl.stamp = g_rc_stamp;
+    sl.gen = gen;
+    sl.handle = handle;
+    sl.tpool = S.tpool.get();
+    sl.spool = S.spool.get();
+    return sl.r;
 }
 
 ViewRequest make_request(const DescriptorBinding& b, const TexResolved& r) {
@@ -969,7 +1046,7 @@ void feedback_label(const TexResolved& r, const char* what) {
 }
 
 void feedback_prepare(const ProgLayout& pl) {
-    if (!g_fb_use.empty()) { g_fb_use.clear(); rp_bump(); }
+    if (!g_fb_use.empty()) { g_fb_use.clear(); rp_bump(ft::kCntEpFeedback); }
     g_fbl_want = 0;
     bool any = false;
     TexResolved loop_label;
@@ -1028,7 +1105,7 @@ void feedback_prepare(const ProgLayout& pl) {
             regions.push_back(rc);
         }
         g_fb_use[r.tex] = c;
-        rp_bump();   // [nvn] set_reuse: what this texture resolves to changed
+        rp_bump(ft::kCntEpFeedback);   // [nvn] set_reuse: what this texture resolves to changed
         if (regions.empty()) continue;                                    // the copy is current for every level the draw samples (no pass break)
         end_pass();
         tex_transition(r.tex, *F, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);   // the next pass moves it back to the attachment layout and loads it
@@ -1038,7 +1115,7 @@ void feedback_prepare(const ProgLayout& pl) {
         tex_transition(c, *F, tex_sampled_layout(c));
         if (by_level)
             for (const VkImageCopy& rc : regions) fe.gen[rc.srcSubresource.mipLevel] = gens[rc.srcSubresource.mipLevel];
-        rp_bump();
+        rp_bump(ft::kCntEpFeedback);
         counters().copies.fetch_add(1, std::memory_order_relaxed);
         if (gpass_on()) {
             char what[24];
@@ -1147,7 +1224,7 @@ void vol3d_prepare(const ProgLayout& pl) {
                         r.tex->fmt ? r.tex->fmt->name : "?", r.tex->b.width, r.tex->b.height, r.tex->b.target, d.shader->hash.c_str(), b.name.c_str());
         }
         g_vol3d_use[r.tex] = c.get();
-        rp_bump();
+        rp_bump(ft::kCntEpVol3d);
     }
 }
 
@@ -2415,6 +2492,7 @@ const ShaderInfo* tcs_now() { return S.stage[kTessCtl] ? S.stage[kTessCtl] : g_g
 
 bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* topo_out) {
     RpScope rp_all(kRpDraw);
+    ResolveScope rs_;
     const ShaderInfo* vs = S.stage[kVertex];
     if (!vs) { log_once("draw-no-vs", "draw without a vertex shader skipped"); return false; }
     if (!S.render_enable) return false;
@@ -2444,6 +2522,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
     }
     const ProgLayout* pl = g_pl;
     if (!pl) return false;
+    rs_.arm(pl);
     if (extras::temporal_wanted()) temporal_gbuffer_note();
     if (g_dirty & (kDesc | kPipe)) {
         RpScope rp_(kRpPrep);
@@ -3028,6 +3107,8 @@ void do_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
     const ShaderInfo* stages[6] = {nullptr, nullptr, nullptr, nullptr, nullptr, cs};
     const ProgLayout* pl = prog_layout(stages);
     if (!pl) return;
+    ResolveScope rs_;
+    rs_.arm(pl);
     prepare_textures(*pl);
     end_pass();
     if (g_trace) {   // the compute bindings: buffers (source, slot, address), texel buffers and textures, and the first words of each uniform block
@@ -3401,6 +3482,28 @@ void apply_bind_program(const P_BindProgram& p) {
     }
 }
 
+// [nvn] epoch_exact: SetRenderTargets that sets exactly the render target state already set (count, every colour and the depth texture,
+// whether each has a view and that view field by field). The state it would write is then the state there is, so nothing the set memo
+// depends on through the targets changes: is_color_feedback reads S.color_tex / S.ncolor, the depth sampled by a draw reads S.depth_tex,
+// and the pass (P, fbl_sampled) is begun by ensure_pass, which bumps on its own.
+bool same_view(const TextureViewInfo& a, const TextureViewInfo& b) {
+    return a.has_levels == b.has_levels && a.has_layers == b.has_layers && a.has_format == b.has_format && a.has_swizzle == b.has_swizzle &&
+           a.has_depth_stencil_mode == b.has_depth_stencil_mode && a.has_target == b.has_target && a.min_level == b.min_level &&
+           a.num_levels == b.num_levels && a.min_layer == b.min_layer && a.num_layers == b.num_layers && a.format == b.format &&
+           a.swizzle[0] == b.swizzle[0] && a.swizzle[1] == b.swizzle[1] && a.swizzle[2] == b.swizzle[2] && a.swizzle[3] == b.swizzle[3] &&
+           a.depth_stencil_mode == b.depth_stencil_mode && a.target == b.target;
+}
+bool same_targets(const P_RenderTargets& p) {
+    if (p.count != S.ncolor || p.count > 8) return false;
+    for (uint32_t i = 0; i < p.count; ++i) {
+        const TargetRef& t = p.color[i];
+        if (t.tex != S.color_tex[i].get() || (t.has_view != 0) != S.color_has_view[i]) return false;
+        if (t.has_view && !same_view(t.view, S.color_view[i])) return false;
+    }
+    if (p.depth.tex != S.depth_tex.get() || (p.depth.has_view != 0) != S.depth_has_view) return false;
+    return !p.depth.has_view || same_view(p.depth.view, S.depth_view);
+}
+
 void mark_dirty(const RecordReader& r) {
     switch (r.op()) {
         case Op::BindProgram: g_dirty |= kPipe | kDesc | kVb; break;
@@ -3416,7 +3519,13 @@ void mark_dirty(const RecordReader& r) {
         case Op::SetLineWidth: case Op::SetRasterizerDiscard: case Op::SetPrimitiveRestart: g_dirty |= kDynRaster; break;
         case Op::SetPatchSize: g_dirty |= kPipe; break;   // patch control points are part of the pipeline
         case Op::SetPolygonOffsetClamp: g_dirty |= kDynBias; break;
-        case Op::SetRenderTargets: g_dirty = kAllDirty; rp_bump(); break;
+        case Op::SetRenderTargets: {
+            g_dirty = kAllDirty;
+            static const bool exact = epoch_exact_on();
+            if (exact && same_targets(r.payload<P_RenderTargets>())) ft::split_count(ft::kCntEpSkipTargets);
+            else rp_bump(ft::kCntEpTargets);
+            break;
+        }
         default: break;
     }
 }
@@ -3881,7 +3990,7 @@ void replay_begin_submit(Frame& f) {
     static const bool fine_init = (g_rp_fine = nxrt::config_get_bool("prof", "replay_fine", false), true);
     (void)fine_init;
     rp_flush();
-    rp_bump();                    // the sets of the last submission are gone with its descriptor pools
+    rp_bump(ft::kCntEpSubmit);    // the sets of the last submission are gone with its descriptor pools
     ft::split_count(ft::kCntSubmissions);
     g_rp_t0 = ft::on() ? ft::now_ns() : 0;
     RpScope rp_begin(kRpBegin);
