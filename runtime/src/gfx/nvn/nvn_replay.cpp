@@ -883,6 +883,7 @@ void feedback_prepare(const ProgLayout& pl) {
     g_fb_use.clear();
     g_fbl_want = 0;
     bool any = false;
+    TexResolved loop_label;
     for (const BindingDesc& d : pl.bindings) {
         if (d.type != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) continue;
         const DescriptorBinding& b = d.shader->refl.bindings[d.index];
@@ -904,7 +905,7 @@ void feedback_prepare(const ProgLayout& pl) {
                     tex_ensure_current(r.tex, *F);
                 }
                 g_fbl_want |= slots;
-                if (gpass_on()) feedback_label(r, "loop");
+                if (gpass_on() && !loop_label.tex) loop_label = r;   // stamped after the pass ends below (the open pass's draws are its own interval)
                 continue;
             }
         }
@@ -938,10 +939,7 @@ void feedback_prepare(const ProgLayout& pl) {
             regions.push_back(rc);
         }
         g_fb_use[r.tex] = c;
-        if (regions.empty()) {                                            // the copy is current for every level the draw samples
-            if (gpass_on()) feedback_label(r, "reuse");
-            continue;
-        }
+        if (regions.empty()) continue;                                    // the copy is current for every level the draw samples (no pass break)
         end_pass();
         tex_transition(r.tex, *F, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);   // the next pass moves it back to the attachment layout and loads it
         tex_transition(c, *F, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -960,7 +958,10 @@ void feedback_prepare(const ProgLayout& pl) {
     }
     // The draws before this one wrote the attachment it reads through the feedback loop layout: the pass ends (with a barrier) and the draw's
     // pass begins in that layout (ensure_pass). Each such draw gets its own pass, as each copy did.
-    if (g_fbl_want) end_pass();
+    if (g_fbl_want) {
+        end_pass();
+        if (loop_label.tex) feedback_label(loop_label, "loop");
+    }
     g_fb_seen = any;
 }
 
