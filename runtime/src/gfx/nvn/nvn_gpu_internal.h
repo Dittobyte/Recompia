@@ -58,6 +58,9 @@ void submit_drain();
 // submitted already (submit_recorded), call end_frame without a prefix.
 bool take_batch_for_present(std::vector<VkCommandBuffer>* cmds, gfx::Renderer::SubmitPrefix* p);
 void present_batch_done(const gfx::Renderer::SubmitPrefix& p);
+// Render thread, after a present submitted without the batch: the first timeline value a later submission signals (the last flushed
+// serial + 1). Any signal covers every earlier submission on the queue, so reaching it means the present has run. [nvn] acquire_sync.
+uint64_t next_signal_serial();
 // Runs fn on the render thread and waits for it. From the render thread itself it just calls fn.
 void run_on_render_thread(const std::function<void()>& fn);
 // Test and one-shot hook: runs fn(Frame&) on the render thread with a fresh command buffer, submits it and waits for the GPU.

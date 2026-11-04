@@ -27,6 +27,7 @@
 #include <cstring>
 #include <vector>
 
+#include "nxrt/config.h"
 #include "nxrt/extras.h"
 #include "nxrt/game.h"
 #include "nvn_cmd.h"
@@ -262,6 +263,21 @@ void nvnQueueFinish(NVNqueue* queue) {
     be::gpu::finish();
 }
 
+// [nvn] acquire_sync = all (default; "auto" too) | present | flip: what the sync of nvnWindowAcquireTexture waits for (be::AcquireSync).
+// Any mode is safe for the texture itself: the game's next commands that write it are queued after the present that read it (one queue,
+// in order), and the replay's layout barrier out of the present's SHADER_READ_ONLY layout orders the write after that read on the GPU.
+// The mode only sets how far the game may run ahead of the GPU on the CPU.
+be::AcquireSync acquire_mode() {
+    static const be::AcquireSync m = [] {
+        const std::string v = nxrt::config_get_str("nvn", "acquire_sync", "all");
+        if (v == "present") return be::AcquireSync::Present;
+        if (v == "flip") return be::AcquireSync::Flip;
+        if (v != "all" && v != "auto") NXLOG_W(kTag, "[nvn] acquire_sync = %s is not all, present or flip: all", v.c_str());
+        return be::AcquireSync::All;
+    }();
+    return m;
+}
+
 // Shared by nvnWindowAcquireTexture and nvnQueueAcquireTexture (the queue variant passes no sync object).
 NVNwindowAcquireTextureResult acquire_texture(be::Window* w, NVNsync* sync, int* index) {
     if (!w) return NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_NATIVE_ERROR;
@@ -273,8 +289,19 @@ NVNwindowAcquireTextureResult acquire_texture(be::Window* w, NVNsync* sync, int*
     w->next_acquire = slot + 1;
     if (index) *index = slot;
     if (be::Sync* s = be::host_of<be::Sync>(sync)) {
-        s->serial.store(be::gpu::last_serial());
+        const be::AcquireSync mode = acquire_mode();
+        if (mode != be::AcquireSync::All) {
+            static std::atomic<bool> logged{false};
+            if (!logged.exchange(true))
+                NXLOG_I(kTag, "window acquire sync: %s ([nvn] acquire_sync; %d window textures, %d active): the sync waits for the GPU to finish %s, not for all queued work",
+                        mode == be::AcquireSync::Present ? "present" : "flip", total, n,
+                        mode == be::AcquireSync::Present ? "the last present of the acquired texture" : "the present after the last present of the acquired texture");
+        }
+        bool fallback = false;
+        s->serial.store(w->shown.acquire_serial(mode, slot, be::gpu::last_serial(), &fallback));
+        s->kind.store(static_cast<uint8_t>(be::gpu::SyncKind::Acquire));
         s->armed.store(true);
+        if (fallback) be::gpu::census_acquire_fallback();
     }
     return NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_SUCCESS;
 }
@@ -286,6 +313,10 @@ void nvnQueuePresentTexture(NVNqueue* queue, NVNwindow* window, int index) {
     if (index < 0 || index >= static_cast<int>(w->textures.size())) {
         NXLOG_W(kTag, "nvnQueuePresentTexture: index %d is not one of the %zu window textures; not presented", index, w->textures.size());
         return;
+    }
+    {
+        std::lock_guard<std::mutex> lk(w->lock);
+        w->shown.note_queued(index);     // [nvn] acquire_sync: the render thread records it when it shows it (present_on_render_thread)
     }
     be::gpu::present(w, index);
 }
@@ -309,6 +340,7 @@ void nvnQueueFenceSync(NVNqueue* queue, NVNsync* sync, NVNsyncCondition, int) {
     be::Sync* s = be::host_of<be::Sync>(sync);
     if (!s) return;
     s->serial.store(be::gpu::last_serial());   // a serial of 0 reads as already signaled (see nvnSyncWait)
+    s->kind.store(static_cast<uint8_t>(be::gpu::SyncKind::QueueFence));
     s->armed.store(true);
 }
 
@@ -347,9 +379,11 @@ NVNsyncWaitResult nvnSyncWait(const NVNsync* sync, uint64_t timeout_ns) {
     const be::Sync* s = be::host_of<be::Sync>(sync);
     if (!s || !s->armed.load()) return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;
     const uint64_t serial = s->serial.load();
-    if (serial == 0 || be::gpu::serial_done(serial)) return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;
-    return be::gpu::wait_serial(serial, timeout_ns) ? NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED
-                                                    : NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED;
+    const uint8_t k = s->kind.load();
+    const be::gpu::SyncKind kind = k == 0 ? be::gpu::SyncKind::Unknown : static_cast<be::gpu::SyncKind>(k);
+    if (be::gpu::serial_done(serial, kind)) return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;   // a serial of 0 is done
+    return be::gpu::wait_serial(serial, timeout_ns, kind) ? NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED
+                                                          : NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED;
 }
 
 // ---- event --------------------------------------------------------------------------------------------------------------

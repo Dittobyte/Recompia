@@ -66,6 +66,18 @@ void present_on_render_thread(Window* w, int index, bool again) {
     gfx::Renderer* rend = renderer();
     PresentPass* pp = present_pass();
     if (!w || index < 0 || static_cast<size_t>(index) >= w->textures.size()) return;
+    // [nvn] acquire_sync: the window learns which timeline value covers this present of `index` (WindowShown). Until the present's
+    // submission is made, every submission queued so far (no present command reads the texture on an early return).
+    struct Shown {
+        Window* w;
+        int index;
+        bool again;
+        uint64_t cover;
+        ~Shown() {
+            std::lock_guard<std::mutex> lk(w->lock);
+            w->shown.note_shown(index, cover, again);
+        }
+    } shown{w, index, again, last_serial()};
     Texture* t = w->textures[index].get();
     if (!t) return;
     if (!again) counters().presents.fetch_add(1, std::memory_order_relaxed);
@@ -141,6 +153,8 @@ void present_on_render_thread(Window* w, int index, bool again) {
     const bool merged = take_batch_for_present(&cmds, &pre);
     { NXFT("present.end"); ft::SplitScope sp_end(ft::kSplPresentEnd); nxrt::HitchTimer ht(nxrt::kHpRenderPresentEnd); rend->end_frame(merged ? &pre : nullptr); }
     if (merged) present_batch_done(pre);
+    // merged: the batch's signal is in the present's own submission, after its command buffer; else the next submission's signal
+    shown.cover = merged ? pre.value : next_signal_serial();
 }
 
 }  // namespace nxrt::nvn::be::gpu

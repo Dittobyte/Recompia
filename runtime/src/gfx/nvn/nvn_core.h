@@ -273,6 +273,7 @@ struct Sync : Obj {
     Sync() : Obj(kKind) {}
     std::atomic<uint64_t> serial{0};        // the GPU timeline value that signals it (0: not armed)
     std::atomic<bool> armed{false};
+    std::atomic<uint8_t> kind{0};           // gpu::SyncKind of the call that armed it last ([prof] sync_census)
 };
 
 struct Event : Obj {
@@ -286,6 +287,56 @@ struct Event : Obj {
 };
 
 // ---- window ----------------------------------------------------------------------------------------------------------------
+// [nvn] acquire_sync: the GPU timeline value the sync of nvnWindowAcquireTexture is armed to. On the console the sync signals when the
+// display has let go of the texture. All (default): every submission queued so far. Present: the GPU has finished the last present that
+// showed the acquired texture (and every submission before it). Flip: the present after that one is done too (the display shows the next
+// picture, so it lets this one go: the console's own order).
+enum class AcquireSync : uint8_t { All, Present, Flip };
+
+// The presents of a window's textures for [nvn] acquire_sync, guarded by Window::lock. queued[i]: nvnQueuePresentTexture calls for index i
+// (game thread); shown[i]: those the render thread has recorded. cover[n % kRing]: a timeline value whose signal is submitted after the
+// command buffer of present n (counted from 1), so reaching it means the GPU has finished that present's read of the texture. seq_of[i]:
+// the number of the last present of index i (0: never shown).
+struct WindowShown {
+    static constexpr int kMaxTextures = 16;
+    static constexpr uint64_t kRing = 16;
+    uint32_t queued[kMaxTextures] = {}, shown[kMaxTextures] = {};
+    uint64_t seq_of[kMaxTextures] = {};
+    uint64_t cover[kRing] = {};
+    uint64_t seq = 0;
+
+    void note_queued(int i) {
+        if (i >= 0 && i < kMaxTextures) ++queued[i];
+    }
+    // again: the render thread showed the last picture once more on its own (no nvnQueuePresentTexture call)
+    void note_shown(int i, uint64_t cover_value, bool again) {
+        if (i < 0 || i >= kMaxTextures) return;
+        ++seq;
+        cover[seq % kRing] = cover_value;
+        seq_of[i] = seq;
+        if (!again) ++shown[i];
+    }
+    // The serial to arm the acquire sync of texture i to; `last` = every submission queued so far. *fallback: the present cannot be told
+    // (one is still queued for the render thread, the next present has not been shown yet, or its cover value is not queued yet): `last`.
+    uint64_t acquire_serial(AcquireSync mode, int i, uint64_t last, bool* fallback) const {
+        *fallback = false;
+        if (mode == AcquireSync::All) return last;
+        if (i < 0 || i >= kMaxTextures || queued[i] != shown[i]) { *fallback = true; return last; }
+        const uint64_t s = seq_of[i];
+        if (s == 0) return 0;                       // never shown: free now (a serial of 0 reads as signalled)
+        uint64_t want = s;
+        if (mode == AcquireSync::Flip) {
+            if (seq <= s) { *fallback = true; return last; }   // still the newest picture: the display holds it
+            want = s + 1;
+        }
+        // older than the ring: a later present covers it too (it was submitted after it, and a signal covers every earlier submission)
+        if (seq - want >= kRing) want = seq - kRing + 1;
+        const uint64_t c = cover[want % kRing];
+        if (c > last) { *fallback = true; return last; }   // nothing queued after that present yet: no serial would ever signal it
+        return c;
+    }
+};
+
 struct Window : Obj {
     static constexpr Kind kKind = Kind::Window;
     Window() : Obj(kKind) {}
@@ -296,6 +347,7 @@ struct Window : Obj {
     int crop[4] = {0, 0, 0, 0};             // x, y, w, h of the part shown (w == 0: all)
     void* native_window = nullptr;
     WindowHdrInfo hdr;                      // NVN2 colour space and HDR metadata (from the builder, then the window setters)
+    WindowShown shown;                      // [nvn] acquire_sync
     std::mutex lock;
 };
 

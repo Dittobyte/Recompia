@@ -366,20 +366,115 @@ bool wait_submitted(uint64_t serial, uint64_t timeout_ns = UINT64_MAX) {
 }
 
 // submit_batch = frame: a thread outside the render thread waits for a serial that may still sit in the batch; the render thread flushes
-// it at once instead of with the next present (which that thread may be the one to queue).
-void want_flush(uint64_t serial) {
-    if (!g->frame_batch || serial <= g->flushed_pub.load() || g->flush_wanted.exchange(true)) return;
+// it at once instead of with the next present (which that thread may be the one to queue). True when this call asked for the flush.
+bool want_flush(uint64_t serial) {
+    if (!g->frame_batch || serial <= g->flushed_pub.load() || g->flush_wanted.exchange(true)) return false;
     std::lock_guard<std::mutex> lk(g->qmu);
     g->qcv.notify_one();
+    return true;
+}
+
+// ---- [prof] sync_census ------------------------------------------------------------------------------------------------------------
+// [prof] sync_census = N (seconds; default 0 = off): every N s one log line per kind of serial poll / wait (SyncKind: nvnSyncWait by
+// what armed the sync, the low-latency GPU wait, compute copy-back, render-thread waits), per presented frame: polls, polls of serial 0,
+// polls that found it not done, of those the ones still unflushed (in the open batch or not replayed yet) and the flushes they asked for,
+// blocking waits, timeouts and the wait time. Relaxed counters only (one branch when off); no line per poll.
+struct Census {
+    std::atomic<uint64_t> polls{0}, zero{0}, not_done{0}, unflushed{0}, flush_asks{0}, waits{0}, timeouts{0}, wait_ns{0}, wait_max_ns{0};
+};
+constexpr int kKinds = static_cast<int>(SyncKind::Count);
+Census g_census[kKinds];
+std::atomic<uint64_t> g_census_fallbacks{0};
+const char* const kKindName[kKinds] = {"none", "queue_fence", "cmd_fence", "acquire", "unknown", "lowlat", "compute_out", "render"};
+
+int census_period_s() {
+    static const int s = static_cast<int>(std::clamp<int64_t>(nxrt::config_get_int("prof", "sync_census", 0), 0, 3600));
+    return s;
+}
+bool census_on(SyncKind k) { return k != SyncKind::None && census_period_s() > 0; }
+uint64_t census_now_ns() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+void census_poll(SyncKind k, bool zero, bool not_done, bool unflushed, bool asked) {
+    Census& c = g_census[static_cast<int>(k)];
+    c.polls.fetch_add(1, std::memory_order_relaxed);
+    if (zero) c.zero.fetch_add(1, std::memory_order_relaxed);
+    if (not_done) c.not_done.fetch_add(1, std::memory_order_relaxed);
+    if (unflushed) c.unflushed.fetch_add(1, std::memory_order_relaxed);
+    if (asked) c.flush_asks.fetch_add(1, std::memory_order_relaxed);
+}
+void census_wait(SyncKind k, uint64_t t0, bool ok) {
+    Census& c = g_census[static_cast<int>(k)];
+    const uint64_t ns = census_now_ns() - t0;
+    c.waits.fetch_add(1, std::memory_order_relaxed);
+    if (!ok) c.timeouts.fetch_add(1, std::memory_order_relaxed);
+    c.wait_ns.fetch_add(ns, std::memory_order_relaxed);
+    uint64_t m = c.wait_max_ns.load(std::memory_order_relaxed);
+    while (ns > m && !c.wait_max_ns.compare_exchange_weak(m, ns, std::memory_order_relaxed)) {}
+}
+// A blocking wait, timed from construction; `ok` = it ended with the serial done.
+struct CensusWait {
+    SyncKind k;
+    uint64_t t0;
+    bool ok = false;
+    CensusWait(SyncKind kind, bool on) : k(kind), t0(on ? census_now_ns() : 0) {}
+    ~CensusWait() { if (t0) census_wait(k, t0, ok); }
+};
+
+// From present() (game thread): the lines, once per period.
+void census_report() {
+    const int period = census_period_s();
+    if (period <= 0) return;
+    static std::mutex mu;
+    std::unique_lock<std::mutex> lk(mu, std::try_to_lock);
+    if (!lk) return;
+    static uint64_t t_last = 0, p_last = 0, fb_last = 0;
+    static uint64_t last[kKinds][8] = {};
+    const uint64_t now = census_now_ns(), presents = g ? g->ctr.presents.load() : 0;
+    if (!t_last) {
+        t_last = now;
+        p_last = presents;
+        NXLOG_I("prof", "sync census on: one line per kind of serial poll / wait every %d s", period);
+        return;
+    }
+    if (now - t_last < static_cast<uint64_t>(period) * 1000000000ull) return;
+    const double frames = static_cast<double>(presents > p_last ? presents - p_last : 0), secs = static_cast<double>(now - t_last) / 1e9;
+    const double f = frames > 0 ? frames : 1.0;
+    const uint64_t fb = g_census_fallbacks.load(std::memory_order_relaxed);
+    for (int k = 1; k < kKinds; ++k) {
+        Census& c = g_census[k];
+        const uint64_t v[8] = {c.polls.load(), c.zero.load(), c.not_done.load(), c.unflushed.load(), c.flush_asks.load(), c.waits.load(), c.timeouts.load(), c.wait_ns.load()};
+        uint64_t d[8];
+        for (int i = 0; i < 8; ++i) { d[i] = v[i] - last[k][i]; last[k][i] = v[i]; }
+        const uint64_t mx = c.wait_max_ns.exchange(0, std::memory_order_relaxed);
+        if (d[0] == 0 && d[5] == 0) continue;
+        char extra[64] = "";
+        if (k == static_cast<int>(SyncKind::Acquire)) std::snprintf(extra, sizeof extra, ", fallbacks to all %.2f", static_cast<double>(fb - fb_last) / f);
+        NXLOG_I("prof", "sync census %s, %.0f frames in %.1f s (%.1f fps), per frame: polls %.2f (serial 0 %.2f, not done %.2f, unflushed %.2f, flush asks %.2f), waits %.2f (timeouts %.2f), wait %.3f ms/frame (max %.2f ms)%s",
+                kKindName[k], frames, secs, frames / secs, static_cast<double>(d[0]) / f, static_cast<double>(d[1]) / f, static_cast<double>(d[2]) / f,
+                static_cast<double>(d[3]) / f, static_cast<double>(d[4]) / f, static_cast<double>(d[5]) / f, static_cast<double>(d[6]) / f,
+                static_cast<double>(d[7]) / 1e6 / f, static_cast<double>(mx) / 1e6, extra);
+    }
+    fb_last = fb;
+    t_last = now;
+    p_last = presents;
 }
 
 bool wait_serial_blocking(uint64_t serial) {
-    if (!serial || read_completed() >= serial) return true;
+    const bool census = census_on(SyncKind::Render);
+    if (!serial || read_completed() >= serial) {
+        if (census) census_poll(SyncKind::Render, !serial, false, false, false);
+        return true;
+    }
     if (g->dev->device_lost()) {
         complete_serial(serial);
         return false;
     }
-    if (serial > g->flushed && on_render_thread()) flush_batch();     // a serial still in the batch would never signal
+    const bool unflushed = serial > g->flushed;
+    const bool flush_now = unflushed && on_render_thread();
+    if (census) census_poll(SyncKind::Render, false, true, unflushed, flush_now);
+    CensusWait cw(SyncKind::Render, census);
+    if (flush_now) flush_batch();     // a serial still in the batch would never signal
     wait_submitted(serial);     // [nvn] submit_thread: the worker has it in the queue first
     if (g->dev->device_lost()) {
         complete_serial(serial);
@@ -392,6 +487,7 @@ bool wait_serial_blocking(uint64_t serial) {
     wi.pSemaphores = &g->timeline;
     wi.pValues = &serial;
     VkResult r = vkWaitSemaphores(g->dev->device(), &wi, UINT64_MAX);
+    cw.ok = r == VK_SUCCESS;
     g->dev->note_result(r, "vkWaitSemaphores (NVN)");
     if (r != VK_SUCCESS && !g->dev->device_lost()) NXLOG_E(kTag, "vkWaitSemaphores failed (%d)", static_cast<int>(r));
     if (g->dev->device_lost()) complete_serial(serial);
@@ -817,6 +913,8 @@ bool take_batch_for_present(std::vector<VkCommandBuffer>* cmds, gfx::Renderer::S
     return true;
 }
 
+uint64_t next_signal_serial() { return g ? g->flushed + 1 : 0; }
+
 void present_batch_done(const gfx::Renderer::SubmitPrefix& p) {
     if (p.queued) {
         // [nvn] submit_thread: the worker runs p.after_submit. end_frame returned early (device lost) when it did not queue: below.
@@ -925,15 +1023,28 @@ void finish() {
     });
 }
 
-bool serial_done(uint64_t serial) {
-    if (!g || !serial) return true;
-    if (g->dev->device_lost()) {
-        complete_serial(std::max(serial, g->reserved.load()));
+void census_acquire_fallback() {
+    if (census_period_s() > 0) g_census_fallbacks.fetch_add(1, std::memory_order_relaxed);
+}
+
+bool serial_done(uint64_t serial, SyncKind kind) {
+    const bool census = census_on(kind);
+    if (!g || !serial) {
+        if (census) census_poll(kind, true, false, false, false);
         return true;
     }
-    if (g->completed.load() >= serial) return true;
-    if (read_completed() >= serial) return true;
-    want_flush(serial);     // polled: it must reach the GPU to ever complete
+    if (g->dev->device_lost()) {
+        complete_serial(std::max(serial, g->reserved.load()));
+        if (census) census_poll(kind, false, false, false, false);
+        return true;
+    }
+    if (g->completed.load() >= serial || read_completed() >= serial) {
+        if (census) census_poll(kind, false, false, false, false);
+        return true;
+    }
+    const bool unflushed = census && serial > g->flushed_pub.load();
+    const bool asked = want_flush(serial);     // polled: it must reach the GPU to ever complete
+    if (census) census_poll(kind, false, true, unflushed, asked);
     return false;
 }
 
@@ -966,7 +1077,7 @@ std::string gpu_report() {
 }
 }  // namespace
 
-bool wait_serial(uint64_t serial, uint64_t timeout_ns) {
+bool wait_serial(uint64_t serial, uint64_t timeout_ns, SyncKind kind) {
     if (!g || !serial) return true;
     if (g->dev->device_lost()) {
         complete_serial(std::max(serial, g->reserved.load()));
@@ -975,6 +1086,7 @@ bool wait_serial(uint64_t serial, uint64_t timeout_ns) {
     if (serial_done(serial)) return true;
     if (timeout_ns == 0) return false;
     want_flush(serial);
+    CensusWait cw(kind, census_on(kind));
     NXFT("sync.wait");
     nxrt::HitchTimer ht(nxrt::kHpGameSyncWait);
     g_wait_serial.store(serial);
@@ -989,6 +1101,7 @@ bool wait_serial(uint64_t serial, uint64_t timeout_ns) {
         }
         if (g->dev->device_lost()) {
             complete_serial(std::max(serial, g->reserved.load()));
+            cw.ok = true;
             return true;
         }
     }
@@ -997,6 +1110,7 @@ bool wait_serial(uint64_t serial, uint64_t timeout_ns) {
     wi.pSemaphores = &g->timeline;
     wi.pValues = &serial;
     const VkResult r = vkWaitSemaphores(g->dev->device(), &wi, timeout_ns);
+    cw.ok = r == VK_SUCCESS;
     g->dev->note_result(r, "vkWaitSemaphores (NVN sync)");
     if (g->dev->device_lost()) complete_serial(std::max(serial, g->reserved.load()));
     else read_completed();
@@ -1014,7 +1128,8 @@ bool gpu_wait_frames(int frames_back, uint64_t timeout_ns) {
     if (!g || n <= static_cast<uint64_t>(frames_back)) return true;
     const uint64_t serial = g_frame_work[(n - 1 - static_cast<uint64_t>(frames_back)) & 3].load(std::memory_order_relaxed);
     NXFT("lowlat.gpu_wait");
-    return wait_serial(serial, timeout_ns);
+    if (serial_done(serial, SyncKind::LowLat)) return true;
+    return wait_serial(serial, timeout_ns, SyncKind::LowLat);
 }
 }  // namespace
 
@@ -1036,6 +1151,7 @@ void present(Window* window, int index) {
         g_frame_work[n & 3].store(g->reserved.load(), std::memory_order_relaxed);
         g_frame_count.store(n + 1, std::memory_order_release);
     }
+    census_report();     // [prof] sync_census
     static const int ahead = static_cast<int>(std::clamp<int64_t>(nxrt::config_get_int("nvn", "present_ahead", 1), 0, 3));
     if (ahead == 0 || on_render_thread()) {
         Ref<Window> keep = Ref<Window>::share(window);

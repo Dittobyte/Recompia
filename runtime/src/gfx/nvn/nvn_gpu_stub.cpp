@@ -22,8 +22,9 @@ uint64_t submit(const std::vector<Ref<CmdList>>& lists) { (void)lists; return ++
 uint64_t flush() { return g_serial.load(); }
 void finish() {}
 uint64_t last_serial() { return g_serial.load(); }
-bool wait_serial(uint64_t, uint64_t) { return true; }
-bool serial_done(uint64_t) { return true; }
+bool wait_serial(uint64_t, uint64_t, SyncKind) { return true; }
+bool serial_done(uint64_t, SyncKind) { return true; }
+void census_acquire_fallback() {}
 void present(Window*, int) {}
 void destroy_texture_gpu(TexGpu*) {}
 void destroy_pool_gpu(PoolGpu*) {}

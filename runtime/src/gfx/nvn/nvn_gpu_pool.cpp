@@ -1640,9 +1640,9 @@ void out_fetch(uint64_t addr, uint64_t size, bool by_fault) {
             else { copy.push_back(i); need = std::max(need, e.serial); }
         }
         if (idx.empty()) return;
-        if (need && !serial_done(need) && !(rt && need >= cur) && waits < 8) {
+        if (need && !serial_done(need, SyncKind::ComputeOut) && !(rt && need >= cur) && waits < 8) {
             lk.unlock();
-            if (!wait_serial(need, 5ull * 1000 * 1000 * 1000)) NXLOG_W(kTag, "compute out: waited 5 s for submission %llu to read its result", static_cast<unsigned long long>(need));
+            if (!wait_serial(need, 5ull * 1000 * 1000 * 1000, SyncKind::ComputeOut)) NXLOG_W(kTag, "compute out: waited 5 s for submission %llu to read its result", static_cast<unsigned long long>(need));
             lk.lock();
             ++waits;
             continue;

@@ -25,9 +25,15 @@ uint64_t flush();
 // Waits until every submission so far has completed on the GPU and its write-backs are visible to the CPU.
 void finish();
 uint64_t last_serial();
-// Waits for `serial` to complete (timeout_ns: 0 poll, UINT64_MAX forever). True when it did.
-bool wait_serial(uint64_t serial, uint64_t timeout_ns);
-bool serial_done(uint64_t serial);
+// Who polls or waits on a serial, for [prof] sync_census. None is not counted. Window acquire syncs, queue / command buffer fence
+// syncs: the kind of FenceSync / AcquireTexture that armed the NVNsync waited on with nvnSyncWait (Sync::kind).
+enum class SyncKind : uint8_t { None, QueueFence, CmdFence, Acquire, Unknown, LowLat, ComputeOut, Render, Count };
+// Waits for `serial` to complete (timeout_ns: 0 poll, UINT64_MAX forever). True when it did. `kind` counts the wait (not the poll in it:
+// callers poll with serial_done first).
+bool wait_serial(uint64_t serial, uint64_t timeout_ns, SyncKind kind = SyncKind::None);
+bool serial_done(uint64_t serial, SyncKind kind = SyncKind::None);
+// [nvn] acquire_sync: nvnWindowAcquireTexture could not tell the present that last showed the texture (counted, [prof] sync_census).
+void census_acquire_fallback();
 
 // Window: texture `index` of the window is shown (after the submissions already made). The call returns when the frame has
 // been handed to the swapchain; it honours the shell's frame limiter.
