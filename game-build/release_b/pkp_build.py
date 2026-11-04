@@ -69,6 +69,7 @@ def host_cpu():
 
 
 CPU = host_cpu()
+LOCALS = os.environ.get('NX_LOCALS', '')   # off / exact / aapcs; empty: the game config (exact). A change makes the stamp stale
 # recomp/cmake/NxRecomp.cmake flags for the lifted code, in clang (not clang-cl) syntax
 CXXFLAGS = ['-target', 'x86_64-windows-gnu', '-mcpu=%s+cx16' % CPU, '-std=c++20', '-O1', '-w', '-fno-exceptions', '-fno-rtti',
             '-fno-strict-aliasing', '-ffp-contract=off', '-fno-threadsafe-statics']
@@ -125,7 +126,7 @@ def tree_hash(root, rels):
 def tool_stamp():
     """The part of the build stamp this package decides: a release that changes any of it rebuilds pkp.exe."""
     return {'lifter': tree_hash(RECOMP, LIFTER), 'sites': tree_hash(RECOMP, [SITES]), 'sdk': tree_hash(SDK, SDK_FILES),
-            'runtime': sha256(os.path.join(SDK, 'pkp_rt.lib')), 'cxxflags': CXXFLAGS, 'modules': [list(m) for m in MODULES]}
+            'runtime': sha256(os.path.join(SDK, 'pkp_rt.lib')), 'cxxflags': CXXFLAGS, 'locals': LOCALS, 'modules': [list(m) for m in MODULES]}
 
 
 def check(game):
@@ -250,6 +251,8 @@ def lift(runner, exefs, gen, jobs):
         os.makedirs(out)
         args = ['lift', os.path.join(exefs, nso), out, '--name', name, '--base', hex(base), '--shards', str(shards),
                 '--jobs', str(jobs), '--game', 'pkp', '--index', str(index)]
+        if LOCALS:
+            args += ['--locals', LOCALS]
         if name == 'main':
             args += ['--sites', sites]
         cmd = [sys.executable, '-I', os.path.abspath(__file__), '--lift-one', json.dumps(args)]
