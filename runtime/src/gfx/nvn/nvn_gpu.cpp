@@ -788,9 +788,9 @@ namespace {
 std::atomic<uint64_t> g_idle_serial{0};   // without a back end submissions still get serials and complete at once (tests, tools)
 }
 
-// [nvn] dynamic_ubo (default on): see prog_layout. Read once, before the first layout is made (layouts and pipelines depend on it).
+// [nvn] dynamic_ubo (default off): see prog_layout. Read once, before the first layout is made (layouts and pipelines depend on it).
 bool dynamic_ubo_on() {
-    static const bool on = nxrt::config_get_bool("nvn", "dynamic_ubo", true);
+    static const bool on = nxrt::config_get_bool("nvn", "dynamic_ubo", false);
     return on;
 }
 
