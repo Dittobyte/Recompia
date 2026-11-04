@@ -40,6 +40,42 @@
 #include "nvn_pipeline.h"
 #include "nvn_shaders.h"
 
+// [prof] render_split: the Vulkan commands of the replay are counted by kind (binds, draws, dynamic state, passes) with one branch when off.
+// The macros call the real function (a macro name is not expanded again inside its own expansion).
+#define vkCmdBindPipeline(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdBind), vkCmdBindPipeline(__VA_ARGS__))
+#define vkCmdBindDescriptorSets(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdBind), vkCmdBindDescriptorSets(__VA_ARGS__))
+#define vkCmdBindVertexBuffers2(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdBind), vkCmdBindVertexBuffers2(__VA_ARGS__))
+#define vkCmdBindIndexBuffer(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdBind), vkCmdBindIndexBuffer(__VA_ARGS__))
+#define vkCmdDraw(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDraw), vkCmdDraw(__VA_ARGS__))
+#define vkCmdDrawIndexed(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDraw), vkCmdDrawIndexed(__VA_ARGS__))
+#define vkCmdDrawIndirect(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDraw), vkCmdDrawIndirect(__VA_ARGS__))
+#define vkCmdDrawIndexedIndirect(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDraw), vkCmdDrawIndexedIndirect(__VA_ARGS__))
+#define vkCmdDrawIndirectCount(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDraw), vkCmdDrawIndirectCount(__VA_ARGS__))
+#define vkCmdDrawIndexedIndirectCount(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDraw), vkCmdDrawIndexedIndirectCount(__VA_ARGS__))
+#define vkCmdDrawIndirectByteCountEXT(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDraw), vkCmdDrawIndirectByteCountEXT(__VA_ARGS__))
+#define vkCmdSetViewportWithCount(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetViewportWithCount(__VA_ARGS__))
+#define vkCmdSetScissorWithCount(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetScissorWithCount(__VA_ARGS__))
+#define vkCmdSetStencilWriteMask(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetStencilWriteMask(__VA_ARGS__))
+#define vkCmdSetStencilTestEnable(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetStencilTestEnable(__VA_ARGS__))
+#define vkCmdSetStencilReference(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetStencilReference(__VA_ARGS__))
+#define vkCmdSetStencilOp(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetStencilOp(__VA_ARGS__))
+#define vkCmdSetStencilCompareMask(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetStencilCompareMask(__VA_ARGS__))
+#define vkCmdSetRasterizerDiscardEnable(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetRasterizerDiscardEnable(__VA_ARGS__))
+#define vkCmdSetPrimitiveTopology(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetPrimitiveTopology(__VA_ARGS__))
+#define vkCmdSetPrimitiveRestartEnable(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetPrimitiveRestartEnable(__VA_ARGS__))
+#define vkCmdSetLineWidth(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetLineWidth(__VA_ARGS__))
+#define vkCmdSetFrontFace(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetFrontFace(__VA_ARGS__))
+#define vkCmdSetDepthWriteEnable(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetDepthWriteEnable(__VA_ARGS__))
+#define vkCmdSetDepthTestEnable(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetDepthTestEnable(__VA_ARGS__))
+#define vkCmdSetDepthCompareOp(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetDepthCompareOp(__VA_ARGS__))
+#define vkCmdSetDepthBoundsTestEnable(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetDepthBoundsTestEnable(__VA_ARGS__))
+#define vkCmdSetDepthBounds(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetDepthBounds(__VA_ARGS__))
+#define vkCmdSetDepthBiasEnable(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetDepthBiasEnable(__VA_ARGS__))
+#define vkCmdSetDepthBias(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetDepthBias(__VA_ARGS__))
+#define vkCmdSetCullMode(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetCullMode(__VA_ARGS__))
+#define vkCmdSetBlendConstants(...) (::nxrt::ft::split_count(::nxrt::ft::kCntCmdDyn), vkCmdSetBlendConstants(__VA_ARGS__))
+#define vkCmdBeginRendering(...) (::nxrt::ft::split_count(::nxrt::ft::kCntPasses), vkCmdBeginRendering(__VA_ARGS__))
+
 namespace nxrt::nvn::be::gpu {
 namespace {
 
@@ -151,26 +187,38 @@ bool g_mask_ready = false, g_mask_ok = false;
 // [nvn] set_reuse: bumped by whatever in the replay may change what a texture binding resolves to (a pass opens or ends, other render
 // targets, a feedback or 3D copy, a GPU write, a new submission). With be::g_bind_gen (pools, texture images) it keys the per-set memo of build_set.
 uint64_t g_rp_epoch = 1;
+inline void rp_bump() { ++g_rp_epoch; ft::split_count(ft::kCntEpoch); }
 
 // Replay phase profile (frame trace only, [prof] trace): time and count per phase of the draw / dispatch setup, summed over a
 // submission and written as one event per phase at its end (t0 = submission start, duration = the sum, arg = the count), so the
 // per-thread zone totals of ftrace_report.py split the "replay" zone without one event per draw (thousands a frame overflow the
 // event array). Off: one relaxed load per site.
-enum RpPhase { kRpDraw, kRpSets, kRpSetBuild, kRpSetWrite, kRpSetBind, kRpPrep, kRpPass, kRpPipe, kRpDyn, kRpVb, kRpDispatch, kRpSet0, kRpSet1, kRpSet2, kRpSet3, kRpMiss0, kRpMiss1, kRpMiss2, kRpMiss3, kRpBuf, kRpTex, kRpTexel, kRpSame0, kRpSame1, kRpSame2, kRpSame3, kRpReuse, kRpCount };
+enum RpPhase { kRpDraw, kRpSets, kRpSetBuild, kRpSetWrite, kRpSetBind, kRpPrep, kRpPass, kRpPipe, kRpDyn, kRpVb, kRpDispatch, kRpSet0, kRpSet1, kRpSet2, kRpSet3, kRpMiss0, kRpMiss1, kRpMiss2, kRpMiss3, kRpBuf, kRpTex, kRpTexel, kRpSame0, kRpSame1, kRpSame2, kRpSame3, kRpReuse, kRpBegin, kRpEnd, kRpOpIn, kRpOp, kRpTail, kRpTexPoll, kRpMirror, kRpOutEnd, kRpCount };
 constexpr const char* kRpNames[kRpCount] = {"rp.draw", "rp.sets", "rp.set.build", "rp.set.write", "rp.set.bind", "rp.prep", "rp.pass",
                                             "rp.pipe", "rp.dyn", "rp.vb", "rp.dispatch", "rp.set0", "rp.set1", "rp.set2", "rp.set3",
-                                            "rp.miss0", "rp.miss1", "rp.miss2", "rp.miss3", "rp.buf", "rp.tex", "rp.texel", "rp.same0", "rp.same1", "rp.same2", "rp.same3", "rp.reuse"};
-uint64_t g_rp_ns[kRpCount] = {};
+                                            "rp.miss0", "rp.miss1", "rp.miss2", "rp.miss3", "rp.buf", "rp.tex", "rp.texel", "rp.same0", "rp.same1", "rp.same2", "rp.same3", "rp.reuse",
+                                            "rp.begin", "rp.end", "rp.opin", "rp.op", "rp.tail", "rp.texpoll", "rp.mirror", "rp.outend"};
+// Stamps are TSC ticks (ft::tsc), converted to ns in rp_flush. Disjoint "top" phases that together cover the replay zone: rp.begin and rp.end
+// (per replay call: tex_poll_cpu_writes, mirror_begin_submit, out_end_submit, end_pass, ...), rp.opin (mark_dirty + out_before_op per op),
+// rp.draw (begin_draw), rp.tail (what a draw op does after begin_draw: index resolve, vkCmdDraw*), rp.op (every other op, dispatch setup
+// excluded: rp.dispatch), plus the NXFT zones rp.cbsetup / rp.cbend of nvn_gpu.cpp (slot, begin / end command buffer, query resets, batch
+// flush). rp.texpoll, rp.mirror, rp.outend are parts of rp.begin / rp.end. The per-binding phases (rp.buf, rp.tex, rp.texel) run only with
+// [prof] replay_fine (a scope each costs more than the work of a cached binding).
+uint64_t g_rp_ns[kRpCount] = {};     // ticks until rp_flush
 uint32_t g_rp_n[kRpCount] = {};
 uint64_t g_rp_t0 = 0;
+uint64_t g_rp_inner = 0;             // ticks of rp.draw / rp.dispatch scopes and finished ops, so an op's own time can be told from them
+bool g_rp_fine = false;
 struct RpScope {
     int ph;
     uint64_t t0;
-    explicit RpScope(int p) : ph(p), t0(ft::on() ? ft::now_ns() : 0) {}
+    explicit RpScope(int p, bool en = true) : ph(p), t0(en && ft::on() ? ft::tsc() : 0) {}
     ~RpScope() {
         if (!t0) return;
-        g_rp_ns[ph] += ft::now_ns() - t0;
+        const uint64_t dt = ft::tsc() - t0;
+        g_rp_ns[ph] += dt;
         ++g_rp_n[ph];
+        if (ph == kRpDraw || ph == kRpDispatch) g_rp_inner += dt;
     }
 };
 void rp_count(int ph) { if (ft::on()) ++g_rp_n[ph]; }   // a count without time (cache hits)
@@ -180,10 +228,11 @@ void rp_flush() {
     static bool named = false;
     if (!named) { for (int i = 0; i < kRpCount; ++i) ids[i] = ft::zone_id(kRpNames[i]); named = true; }
     for (int i = 0; i < kRpCount; ++i)
-        if (g_rp_n[i]) ft::event(ids[i], g_rp_t0, g_rp_t0 + g_rp_ns[i], g_rp_n[i]);
+        if (g_rp_n[i]) ft::event(ids[i], g_rp_t0, g_rp_t0 + ft::tsc_to_ns(g_rp_ns[i]), g_rp_n[i]);
     std::memset(g_rp_ns, 0, sizeof g_rp_ns);
     std::memset(g_rp_n, 0, sizeof g_rp_n);
     g_rp_t0 = 0;
+    g_rp_inner = 0;
 }
 
 // What changed since the last draw. Ops set bits (mark_dirty); a draw handles and clears the groups it needs. A new submission, a
@@ -224,7 +273,7 @@ bool gw_settled(uint64_t addr, uint64_t size) {
 }
 
 void gpu_wrote(uint64_t addr, uint64_t size, int use) {
-    ++g_rp_epoch;
+    rp_bump();
     note_gw(addr, size);
     if (note_gpu_write(addr, size, use)) {
         g_dirty |= kVb | kDesc;
@@ -435,7 +484,7 @@ bool same_image(Texture* a, Texture* b) { return a == b || (a && b && a->gpu && 
 // then ends without a barrier when it only wrote its attachments. Any other caller gets a full barrier, also for passes ended earlier
 // without one.
 void end_pass(bool to_pass = false) {
-    ++g_rp_epoch;
+    rp_bump();
     if (!P.open) {
         if (!to_pass && !g_pending.empty()) {
             memory_barrier(F->cb);
@@ -640,7 +689,7 @@ bool ensure_pass(bool depth_ro = false, uint8_t fbl = 0) {
     gstamp("pass setup");
     vkCmdBeginRendering(F->cb, &ri);
     P.open = true;
-    ++g_rp_epoch;
+    rp_bump();
     counters().passes.fetch_add(1, std::memory_order_relaxed);
     g_bound_pipeline = VK_NULL_HANDLE;
     return true;
@@ -920,7 +969,7 @@ void feedback_label(const TexResolved& r, const char* what) {
 }
 
 void feedback_prepare(const ProgLayout& pl) {
-    if (!g_fb_use.empty()) { g_fb_use.clear(); ++g_rp_epoch; }
+    if (!g_fb_use.empty()) { g_fb_use.clear(); rp_bump(); }
     g_fbl_want = 0;
     bool any = false;
     TexResolved loop_label;
@@ -979,7 +1028,7 @@ void feedback_prepare(const ProgLayout& pl) {
             regions.push_back(rc);
         }
         g_fb_use[r.tex] = c;
-        ++g_rp_epoch;   // [nvn] set_reuse: what this texture resolves to changed
+        rp_bump();   // [nvn] set_reuse: what this texture resolves to changed
         if (regions.empty()) continue;                                    // the copy is current for every level the draw samples (no pass break)
         end_pass();
         tex_transition(r.tex, *F, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);   // the next pass moves it back to the attachment layout and loads it
@@ -989,7 +1038,7 @@ void feedback_prepare(const ProgLayout& pl) {
         tex_transition(c, *F, tex_sampled_layout(c));
         if (by_level)
             for (const VkImageCopy& rc : regions) fe.gen[rc.srcSubresource.mipLevel] = gens[rc.srcSubresource.mipLevel];
-        ++g_rp_epoch;
+        rp_bump();
         counters().copies.fetch_add(1, std::memory_order_relaxed);
         if (gpass_on()) {
             char what[24];
@@ -1098,7 +1147,7 @@ void vol3d_prepare(const ProgLayout& pl) {
                         r.tex->fmt ? r.tex->fmt->name : "?", r.tex->b.width, r.tex->b.height, r.tex->b.target, d.shader->hash.c_str(), b.name.c_str());
         }
         g_vol3d_use[r.tex] = c.get();
-        ++g_rp_epoch;
+        rp_bump();
     }
 }
 
@@ -1619,8 +1668,10 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, uint32_t* dyn, uin
     SetMemo& last = g_set_memo[set & 3];
     if (last.ds && set_memo_same(now, last)) {
         rp_count(kRpReuse);
+        ft::split_count(ft::kCntSetHit);
         return last.ds;
     }
+    ft::split_count(ft::kCntSetMiss);
     now.ds = build_set_resolved(pl, set, dyn, ndyn);
     last = now;
     return now.ds;
@@ -1656,7 +1707,7 @@ VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set, uint32_t*
         w.descriptorCount = 1;
         w.descriptorType = d.type;
         if (d.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || d.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC || d.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
-            RpScope rpb_(kRpBuf);
+            RpScope rpb_(kRpBuf, g_rp_fine);
             VkDescriptorBufferInfo bi = {dummy_buffer(), 0, 65536};
             switch (b.nvn.source) {
                 case NvnSource::SupportBuffer:
@@ -1770,7 +1821,7 @@ VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set, uint32_t*
             w.pBufferInfo = &binfo.back();
             mix(reinterpret_cast<uint64_t>(bi.buffer)); mix(bi.offset); mix(bi.range);
         } else if (d.type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
-            RpScope rpt_(kRpTex);
+            RpScope rpt_(kRpTex, g_rp_fine);
             VkDescriptorImageInfo ii = {dummy_sampler(), dummy_view(view_type_for(b), b.image.depth), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
             TexResolved r = resolve_texture(d);
             if (r.tex) {
@@ -1849,7 +1900,7 @@ VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set, uint32_t*
             w.pImageInfo = &iinfo.back();
             mix(reinterpret_cast<uint64_t>(ii.imageView));
         } else if (d.type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER || d.type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER) {
-            RpScope rpx_(kRpTexel);
+            RpScope rpx_(kRpTexel, g_rp_fine);
             // NVN BUFFER-target textures (samplerBuffer / imageBuffer): a texel buffer view over the pool memory that holds the texels
             const bool storage = d.type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
             const VkFormat shader_fmt = storage ? image_format_vk(b.image.format) : VK_FORMAT_UNDEFINED;
@@ -2730,7 +2781,7 @@ void do_draw_arrays(const P_DrawArrays& p) {
         if (!bind_u32_indices(idx)) return;
         vkCmdDrawIndexed(F->cb, static_cast<uint32_t>(idx.size()), std::max<uint32_t>(1, p.instance_count), 0, 0, p.base_instance);
     }
-    counters().draws.fetch_add(1, std::memory_order_relaxed);
+    counters().draws.fetch_add(1, std::memory_order_relaxed); ft::split_count(ft::kCntDraws);
     g_pass_draws++;
     g_pass_verts += static_cast<uint64_t>(p.count) * std::max<uint32_t>(1, p.instance_count);
     trace_snap_after_draw();
@@ -2817,7 +2868,7 @@ void do_draw_elements(const P_DrawElements& p) {
         vkCmdBindIndexBuffer(F->cb, br.buffer, br.offset, vk_index_type(static_cast<int>(p.type)));
         vkCmdDrawIndexed(F->cb, p.count, std::max<uint32_t>(1, p.instance_count), 0, p.base_vertex, p.base_instance);
     }
-    counters().draws.fetch_add(1, std::memory_order_relaxed);
+    counters().draws.fetch_add(1, std::memory_order_relaxed); ft::split_count(ft::kCntDraws);
     g_pass_draws++;
     g_pass_verts += static_cast<uint64_t>(p.count) * std::max<uint32_t>(1, p.instance_count);
     trace_snap_after_draw();
@@ -2893,7 +2944,7 @@ void draw_indirect_cpu(const P_DrawIndirect& p, PrimConversion conv, uint32_t is
         drew = true;
     }
     if (drew) {
-        counters().draws.fetch_add(1, std::memory_order_relaxed);
+        counters().draws.fetch_add(1, std::memory_order_relaxed); ft::split_count(ft::kCntDraws);
         g_pass_draws++;
     } else {
         counters().draws_skipped.fetch_add(1);
@@ -2932,7 +2983,7 @@ void do_draw_indirect(const P_DrawIndirect& p) {
     } else {
         vkCmdDrawIndirect(F->cb, ib.buffer, ib.offset, 1, 16);
     }
-    counters().draws.fetch_add(1, std::memory_order_relaxed);
+    counters().draws.fetch_add(1, std::memory_order_relaxed); ft::split_count(ft::kCntDraws);
     g_pass_draws++;
     trace_snap_after_draw();
 }
@@ -2961,7 +3012,7 @@ void do_draw_xfb(const P_DrawXfb& p) {
     for (uint32_t b = 0; !stride && b < 16; ++b) stride = S.stream[b].stride;
     if (!stride) { note_unsupported("DrawTransformFeedback with no vertex stream stride"); counters().draws_skipped.fetch_add(1); return; }
     vkCmdDrawIndirectByteCountEXT(F->cb, 1, 0, g_xfb_counter.buffer, static_cast<VkDeviceSize>(slot) * kXfbSlotBytes, 0, stride);
-    counters().draws.fetch_add(1, std::memory_order_relaxed);
+    counters().draws.fetch_add(1, std::memory_order_relaxed); ft::split_count(ft::kCntDraws);
     g_pass_draws++;
     trace_snap_after_draw();
 }
@@ -3365,7 +3416,7 @@ void mark_dirty(const RecordReader& r) {
         case Op::SetLineWidth: case Op::SetRasterizerDiscard: case Op::SetPrimitiveRestart: g_dirty |= kDynRaster; break;
         case Op::SetPatchSize: g_dirty |= kPipe; break;   // patch control points are part of the pipeline
         case Op::SetPolygonOffsetClamp: g_dirty |= kDynBias; break;
-        case Op::SetRenderTargets: g_dirty = kAllDirty; ++g_rp_epoch; break;
+        case Op::SetRenderTargets: g_dirty = kAllDirty; rp_bump(); break;
         default: break;
     }
 }
@@ -3402,13 +3453,36 @@ bool counter_window_has_gpu_draw(RecordReader look, uint32_t type) {
     return false;
 }
 
+// Time of one op of the list, split into rp.opin (mark_dirty, out_before_op) and the op itself (rp.tail for draws, rp.op otherwise).
+struct RpOpScope {
+    bool on;
+    Op op;
+    uint64_t ta = 0, tb = 0, inner0 = 0;
+    RpOpScope(bool rt, Op o) : on(rt), op(o) { if (on) { inner0 = g_rp_inner; ta = ft::tsc(); } }
+    void mid() { if (on) tb = ft::tsc(); }
+    ~RpOpScope() {
+        if (!on) return;
+        const uint64_t tc = ft::tsc();
+        const uint64_t exec = tc - tb, inner = g_rp_inner - inner0;
+        const int ph = (op == Op::DrawArrays || op == Op::DrawElements || op == Op::DrawIndirect || op == Op::DrawXfb) ? kRpTail : kRpOp;
+        g_rp_ns[ph] += exec > inner ? exec - inner : 0;
+        ++g_rp_n[ph];
+        g_rp_ns[kRpOpIn] += tb - ta;
+        ++g_rp_n[kRpOpIn];
+        g_rp_inner = inner0 + (tc - ta);
+    }
+};
+
 void run_list(const CmdList& list, int depth) {
     if (depth > kMaxDepth) { log_once("depth", "CallCommands nesting too deep"); return; }
     counters().lists_replayed.fetch_add(1, std::memory_order_relaxed);
+    const bool rt = ft::on() && g_rp_t0;
     for (RecordReader r(list); r.next();) {
+        RpOpScope rpo(rt, r.op());
         mark_dirty(r);
         if (out_lazy()) out_before_op(r);                                                   // compute shadows: results back to the pool first
         else if (out_any() && !compute_out_may_wait(r.op())) flush_compute_out(kOutOther);
+        rpo.mid();
         switch (r.op()) {
             case Op::Nop: break;
             case Op::BindProgram: apply_bind_program(r.payload<P_BindProgram>()); break;
@@ -3804,13 +3878,17 @@ void note_frame_for_pacing() {
 }
 
 void replay_begin_submit(Frame& f) {
+    static const bool fine_init = (g_rp_fine = nxrt::config_get_bool("prof", "replay_fine", false), true);
+    (void)fine_init;
     rp_flush();
-    ++g_rp_epoch;                    // the sets of the last submission are gone with its descriptor pools
+    rp_bump();                    // the sets of the last submission are gone with its descriptor pools
+    ft::split_count(ft::kCntSubmissions);
     g_rp_t0 = ft::on() ? ft::now_ns() : 0;
+    RpScope rp_begin(kRpBegin);
     gpl_note_presents(counters().presents.load(std::memory_order_relaxed));   // [nvn] gpl_async defers draws only while frames are flowing
     note_frame_for_pacing();
     F = &f;
-    tex_poll_cpu_writes();
+    { RpScope rp_(kRpTexPoll); tex_poll_cpu_writes(); }
     if (extras::LowLatency* ll = extras::lowlat()) ll->submit_begin();     // RENDERSUBMIT_START of the frame (S14)
     if (g_trace_frame == -2) {
         // [nvn] trace_frame = "6050" or "6050,9300": every listed presented frame is traced (the first one is the main one)
@@ -3861,6 +3939,7 @@ void replay_begin_submit(Frame& f) {
         set_narrow_barriers(g_tracked);
         g_pending.clear();
         g_pass_unsafe = false;
+        RpScope rp_(kRpMirror);
         mirror_begin_submit(f, on);
     }
     S.window_origin = window_origin_mode();
@@ -3930,9 +4009,11 @@ void fb_sweep(uint64_t serial) {
 }
 
 void replay_end_submit(Frame& f) {
+    const uint64_t rp_te = ft::on() ? ft::tsc() : 0;
     F = &f;
     if (out_any()) {         // every compute result is in game memory, or held and guarded, before the submission's serial signals
         end_pass();
+        RpScope rp_(kRpOutEnd);
         out_end_submit(F->cb, F->serial);
     }
     end_pass();
@@ -3953,6 +4034,7 @@ void replay_end_submit(Frame& f) {
         g_cw[k].active = -1;
     }
     for (; g_dbg_depth > 0; --g_dbg_depth) vkCmdEndDebugUtilsLabelEXT(f.cb);   // labels cannot outlive their command buffer either
+    if (rp_te) { g_rp_ns[kRpEnd] += ft::tsc() - rp_te; ++g_rp_n[kRpEnd]; }
     rp_flush();
     F = nullptr;
 }

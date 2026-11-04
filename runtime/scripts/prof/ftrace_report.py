@@ -79,6 +79,11 @@ def analyse(path, skip=8.0, seconds=60.0, stall_ms=50.0, top=8):
     nf = max(1, len(iv))
     out['replay_phases'] = sorted(([k[1], round(v[1] / 1e6 / nf, 3), round(v[3] / nf, 1), round(v[1] / v[3]) if v[3] else 0] for k, v in tot.items() if k[1].startswith('rp.')),
                                   key=lambda r: -r[1])
+    # how much of the replay zone the disjoint rp.* top phases explain
+    tops = ('rp.begin', 'rp.end', 'rp.opin', 'rp.op', 'rp.tail', 'rp.draw', 'rp.dispatch', 'rp.cbsetup', 'rp.cbend')
+    rep = sum(v[1] for k, v in tot.items() if k[1] == 'replay')
+    cov = sum(v[1] for k, v in tot.items() if k[1] in tops)
+    out['replay_cover'] = [round(rep / 1e6 / nf, 3), round(cov / 1e6 / nf, 3), round(100.0 * cov / rep, 1) if rep else 0]
     # worst stalls
     idx = sorted(range(len(iv)), key=lambda i: -iv[i])[:top]
     st = []
@@ -124,6 +129,8 @@ def main():
     if r.get('replay_phases'):
         print('\nreplay phases per frame (zone, ms/frame, times/frame, ns each):')
         for z in r['replay_phases']: print('  %-16s %9.3f %9.1f %9d' % tuple(z))
+    if r.get('replay_cover'):
+        print('replay zone %.3f ms/frame, covered by the rp.* top phases (begin end opin op tail draw dispatch cbsetup cbend) %.3f ms = %.1f %%' % tuple(r['replay_cover']))
     print('\nworst intervals:')
     for s in r['worst']:
         print('  at %.2fs  %.1f ms' % (s['at_s'], s['ms']))
