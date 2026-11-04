@@ -995,7 +995,12 @@ VkImageView view_for(TexGpu& g, VkImageViewType type, uint32_t base_level, uint3
     // A view takes the usages of its image; a format of the view that cannot do one of them (an sRGB view cannot be stored to) restricts it.
     VkImageViewUsageCreateInfo uc = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
     {
-        constexpr VkImageUsageFlags kViewUsages = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        // VK_EXT_attachment_feedback_loop_layout: a view used as an attachment in ATTACHMENT_FEEDBACK_LOOP_OPTIMAL must carry
+        // ATTACHMENT_FEEDBACK_LOOP_BIT_EXT in its usage (VUID-VkRenderingAttachmentInfo-imageView-10780), so a restricted usage keeps it
+        // whenever the image has it. It has no format feature of its own: the image already passed its creation-time check (colour
+        // attachment + sampled), and the view's own SAMPLED/COLOR_ATTACHMENT bits are still format-checked below.
+        constexpr VkImageUsageFlags kViewUsages = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                                  VK_IMAGE_USAGE_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
         VkFormatProperties fp = {};
         vkGetPhysicalDeviceFormatProperties(device().physical(), fmt, &fp);
         VkImageUsageFlags u = g.usage & kViewUsages;
