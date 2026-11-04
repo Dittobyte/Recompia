@@ -26,9 +26,15 @@ Python is `tools\.venv\Scripts\python.exe` at the repository root (3.13; package
 23 clang-cl, CMake, Ninja, sccache; `scripts\nx_env.cmd <command>` runs a command with the MSVC environment set up.
 
     python -m nxrecomp lift  <module.nso|prog.elf> <outdir> [--game mpr] [--base 0x7100000000] [--name main] [--index N]
-                             [--shards 16] [--jobs 8] [--patches FILE] [--sites FILE]
+                             [--shards 16] [--jobs 8] [--patches FILE] [--sites FILE] [--locals off|exact|aapcs]
     python -m nxrecomp cover <module.nso|prog.elf> [--game mpr]      per-instruction-word translation coverage of .text
     python -m nxrecomp.funcs <module> --out functions.tsv             function boundaries and the evidence for each
+
+`--locals` (default: the game config's `reg_locals`, `exact` unless the game sets another) keeps guest registers and NZCV in C
+locals of each lifted function, synced with the context only where other code can see it (`nxrecomp/locals.py`): `exact`
+leaves the context as the eager code does at every call, return and escape; `aapcs` (Pokopia's setting) additionally keeps
+NZCV out of the context at calls and returns, as AAPCS64 allows, and the lift log lists the few flag reads where that could
+differ; `off` is the eager code. In CMake: `-DNX_LOCALS=<mode>` or the environment variable `NX_LOCALS` at configure time.
 
 In a CMake build (the game, or an oracle), `cmake/NxRecomp.cmake` gives `nxrecomp_add_module(<target> INPUT <file> ...)`, which
 lifts as a build step and builds the result as a static library (flags: C++20, `-fno-strict-aliasing`, `-ffp-contract=off`,

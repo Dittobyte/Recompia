@@ -41,6 +41,16 @@ class GameConfig:
     # time-limit fallback (cmake/nx_cc_launcher.py) lowers it when a file still takes too long
     optnone_insns = 20000
 
+    # guest registers and NZCV in C locals of each lifted function, synced with the Ctx only where other code can see it
+    # (nxrecomp/locals.py; `nxrecomp lift --locals off|exact|aapcs` overrides it for one run):
+    #   'exact'  at every call, return, tail exit and escape to the runtime the Ctx holds what the eager code stores there
+    #   'aapcs'  the same for registers; NZCV is not stored at calls and returns nor loaded after a call (AAPCS64 passes
+    #            no flags either way). Much faster; differs only where code reads flags across a call or a return, which
+    #            the lifter counts per module ("may see the entry flags", "may see a callee flags"); the end-to-end
+    #            oracle's final NZCV can differ
+    #   'off'    the eager code: every instruction loads and stores the Ctx
+    reg_locals = 'exact'
+
     # host function names to treat as noreturn-like terminators (none by default)
     noreturn_imports = ()
 
