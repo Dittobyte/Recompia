@@ -25,8 +25,10 @@
 // NVN_EVENT_SIGNAL_MODE_WRITE. Constants used by the device info table: nvn_device_info.inc.
 #include <atomic>
 #include <cstring>
+#include <string>
 #include <vector>
 
+#include "nxrt/config.h"
 #include "nxrt/extras.h"
 #include "nxrt/game.h"
 #include "nvn_cmd.h"
@@ -343,11 +345,56 @@ void nvnSyncFinalize(NVNsync* sync) {
 
 void nvnSyncSetDebugLabel(NVNsync*, const char*) {}
 
+namespace {
+// [nvn] gpu_overlap: on, the blocking waits of one thread run one fence behind (gpu_overlap_target). Read once.
+bool gpu_overlap_on() {
+    static const bool on = [] {
+        const std::string v = nxrt::config_get_str("nvn", "gpu_overlap", "off");
+        const bool b = v == "on" || v == "true" || v == "1";
+        if (b) NXLOG_I(kTag, "gpu_overlap on: a blocking nvnSyncWait waits for the fence the thread waited for before (the GPU runs a frame behind)");
+        return b;
+    }();
+    return on;
+}
+std::atomic<uint64_t> g_overlap_waits{0}, g_overlap_behind{0};
+thread_local uint64_t t_overlap_deferred = 0;   // the fence this thread's last blocking wait put off (gpu_overlap_target)
+}  // namespace
+}  // namespace
+
+// [nvn] gpu_overlap (after LASRecomp's overlap_defer): a blocking wait for serial waits for the serial this thread's previous blocking wait
+// asked for instead, and that one is put off to the next wait. The game waits for frame N's fence before it records frame N+1, which
+// leaves the GPU idle while the CPU records; waiting for N-1 keeps one frame of GPU work queued. *deferred is the thread's put-off serial;
+// returns the serial to wait for (serial itself when nothing older is put off). Pure (the unit tests call it).
+uint64_t gpu_overlap_target(uint64_t* deferred, uint64_t serial) {
+    const uint64_t prev = *deferred;
+    if (serial > prev) *deferred = serial;
+    return prev && prev < serial ? prev : serial;
+}
+
+namespace {
+
+// A wait with a timeout of 0 is a poll and answers for the serial asked. With [nvn] gpu_overlap a blocking wait may return before its
+// serial completed (gpu_overlap_target): what the GPU writes is then read by the CPU a frame late, unless the game reads it through
+// nvnMemoryPoolInvalidateMappedRange / ReadTexels, which wait themselves.
 NVNsyncWaitResult nvnSyncWait(const NVNsync* sync, uint64_t timeout_ns) {
     const be::Sync* s = be::host_of<be::Sync>(sync);
     if (!s || !s->armed.load()) return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;
     const uint64_t serial = s->serial.load();
     if (serial == 0 || be::gpu::serial_done(serial)) return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;
+    if (timeout_ns && gpu_overlap_on()) {
+        uint64_t d = t_overlap_deferred;
+        const uint64_t target = gpu_overlap_target(&d, serial);
+        if (!be::gpu::wait_serial(target, timeout_ns)) return NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED;   // nothing put off then
+        t_overlap_deferred = d;
+        if (target != serial) {
+            const uint64_t n = g_overlap_waits.fetch_add(1) + 1;
+            const uint64_t behind = g_overlap_behind.fetch_add(serial - target) + (serial - target);
+            if (n % 3600 == 0)
+                NXLOG_I(kTag, "gpu_overlap: %llu waits ran one fence behind, %.1f submissions behind the fence asked for on average",
+                        static_cast<unsigned long long>(n), static_cast<double>(behind) / static_cast<double>(n));
+        }
+        return NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED;
+    }
     return be::gpu::wait_serial(serial, timeout_ns) ? NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED
                                                     : NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED;
 }

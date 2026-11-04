@@ -5,6 +5,8 @@
 #include "nvn_abi.h"
 #include "nvn_decoded.h"
 
+#include <cstdint>
+
 namespace nxrt::nvn {
 
 // Plain-data families (builders, state objects, samplers, texture views): api_*.cpp, no GPU involved.
@@ -29,5 +31,9 @@ void register_api_program();        // Program (api_program.cpp)
 
 // Registers every implementation above; called by install_backend(). Idempotent.
 void register_all_impls();
+
+// [nvn] gpu_overlap (api_device.cpp): the serial a blocking nvnSyncWait for serial waits for, given the serial the thread's previous one
+// put off (*deferred, updated): that older one when there is one, else serial itself.
+uint64_t gpu_overlap_target(uint64_t* deferred, uint64_t serial);
 
 }  // namespace nxrt::nvn

@@ -571,3 +571,19 @@ NXTEST(objects_that_are_not_ours_are_tolerated) {
     P<void(NVNwindow*)>("nvnWindowFinalize")(&w);
     CHECK(be::host_of<be::Window>(&w) == nullptr);
 }
+
+// [nvn] gpu_overlap: each blocking wait waits for the serial the previous one asked for and puts its own off; an older or equal serial
+// than the one put off is waited for itself (and puts nothing off).
+NXTEST(gpu_overlap_waits_one_fence_behind) {
+    uint64_t d = 0;
+    CHECK_EQ(nxrt::nvn::gpu_overlap_target(&d, 10), 10ull);   // nothing put off yet: the fence itself
+    CHECK_EQ(d, 10ull);
+    CHECK_EQ(nxrt::nvn::gpu_overlap_target(&d, 14), 10ull);   // the previous fence; 14 put off
+    CHECK_EQ(d, 14ull);
+    CHECK_EQ(nxrt::nvn::gpu_overlap_target(&d, 20), 14ull);
+    CHECK_EQ(d, 20ull);
+    CHECK_EQ(nxrt::nvn::gpu_overlap_target(&d, 18), 18ull);   // older than the one put off: waited for itself
+    CHECK_EQ(d, 20ull);
+    CHECK_EQ(nxrt::nvn::gpu_overlap_target(&d, 20), 20ull);   // the same one again
+    CHECK_EQ(d, 20ull);
+}
