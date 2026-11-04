@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <atomic>
 #include <map>
+#include <string>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -164,6 +165,53 @@ DWORD page_protect(uint64_t addr) {
     return mbi.Protect;
 }
 
+// [prof] ww_census (env NXRT_PROF_WW_CENSUS=1): counters only, one summary line every [prof] ww_census_secs. Every VirtualProtect of this file is
+// classified against the host-memory imports of the GPU pools (an interval set the pool code keeps up to date): "direct" imports map the
+// protected pages' own address (an mprotect there reaches the import), "view" imports go through a private view of the same section pages (the
+// protect lands on another mapping of the pages). Off: one static bool test per protect, no lock.
+struct CensusImp { uint64_t lo, hi; bool view; };
+struct CensusClass { std::atomic<uint64_t> calls{0}, pages{0}; };
+bool census_on() {
+    static const bool on = nxrt::config_get_bool("prof", "ww_census", false);
+    return on;
+}
+std::mutex g_cn_mu;
+std::vector<CensusImp> g_cn_raw;
+std::vector<std::pair<uint64_t, uint64_t>> g_cn_merged[2];   // [0] direct, [1] view: sorted, coalesced
+CensusClass g_cn_prot[3];                                     // per call, first class that overlaps: direct import, view import, no import
+std::atomic<uint64_t> g_cn_flt[3], g_cn_submits{0};
+std::atomic<uint64_t> g_cn_kind[4];                           // arm, re-arm (unguard), guard, release (fault / region destroy)
+
+void census_rebuild() {   // g_cn_mu held
+    for (int k = 0; k < 2; ++k) {
+        std::vector<std::pair<uint64_t, uint64_t>> v;
+        for (const CensusImp& i : g_cn_raw) if (i.view == (k == 1)) v.emplace_back(i.lo, i.hi);
+        std::sort(v.begin(), v.end());
+        g_cn_merged[k].clear();
+        for (const auto& x : v) {
+            if (!g_cn_merged[k].empty() && x.first <= g_cn_merged[k].back().second) g_cn_merged[k].back().second = std::max(g_cn_merged[k].back().second, x.second);
+            else g_cn_merged[k].push_back(x);
+        }
+    }
+}
+bool census_overlap(int k, uint64_t lo, uint64_t hi) {   // g_cn_mu held
+    const auto& m = g_cn_merged[k];
+    auto it = std::upper_bound(m.begin(), m.end(), std::make_pair(lo, UINT64_MAX));
+    if (it != m.begin() && std::prev(it)->second > lo) return true;
+    return it != m.end() && it->first < hi;
+}
+int census_class(uint64_t lo, uint64_t hi) {
+    std::lock_guard<std::mutex> lk(g_cn_mu);
+    return census_overlap(0, lo, hi) ? 0 : census_overlap(1, lo, hi) ? 1 : 2;
+}
+void census_protect(uint64_t a, uint64_t n, int kind) {
+    if (!census_on()) return;
+    const int c = census_class(a, a + n);
+    g_cn_prot[c].calls.fetch_add(1, std::memory_order_relaxed);
+    g_cn_prot[c].pages.fetch_add(n / kPage, std::memory_order_relaxed);
+    g_cn_kind[kind].fetch_add(1, std::memory_order_relaxed);
+}
+
 // One page of a region becomes writable and counts as written. True when the page is ours to handle (the faulting write may retry).
 // The caller holds the region's lock shared.
 bool release_page(Region* r, uint64_t page) {
@@ -182,6 +230,7 @@ bool release_page(Region* r, uint64_t page) {
     if (old & b) {
         bool ok = true;
         DWORD was = 0;
+        census_protect(addr, kPage, 3);
         if (!VirtualProtect(reinterpret_cast<void*>(addr), kPage, PAGE_READWRITE, &was)) {
             ok = false;
         } else if ((was & 0xff) != PAGE_READONLY) {    // somebody else set this protection: give it back and let the fault through
@@ -245,6 +294,7 @@ void unguard_locked(Region* r, uint64_t first, uint64_t count) {
         while (q < first + count && test(r->guard.get(), q)) ++q;
         // protection first, then the bit: a fault that finds the bit clear must find the page accessible (the read path takes no lock)
         DWORD was = 0;
+        census_protect(r->base + p * kPage, (q - p) * kPage, 1);
         VirtualProtect(reinterpret_cast<void*>(r->base + p * kPage), static_cast<SIZE_T>((q - p) * kPage), PAGE_READONLY, &was);
         set_bits(r->guard.get(), p, q - p, false);
         p = q;
@@ -305,7 +355,10 @@ LONG CALLBACK on_fault(EXCEPTION_POINTERS* ep) {
         if (!r || addr < r->base || addr >= r->base + r->npages * kPage) continue;
         SharedLock lk(r);
         const bool mine = release_page(r, (addr - r->base) / kPage);
-        if (mine) fault_stat(r, addr);
+        if (mine) {
+            fault_stat(r, addr);
+            if (census_on()) g_cn_flt[census_class(addr, addr + kPage)].fetch_add(1, std::memory_order_relaxed);
+        }
         ours |= mine;
     }
     g_busy.fetch_sub(1, std::memory_order_seq_cst);
@@ -421,6 +474,7 @@ void region_destroy(Region* r) {
         set_bits(r->prot.get(), p, q - p, false);
         set_bits(r->guard.get(), p, q - p, false);
         DWORD was = 0;
+        census_protect(r->base + p * kPage, (q - p) * kPage, 3);
         VirtualProtect(reinterpret_cast<void*>(r->base + p * kPage), static_cast<SIZE_T>((q - p) * kPage), PAGE_READWRITE, &was);
         p = q;
     }
@@ -461,6 +515,7 @@ bool arm(Region* r, uint64_t first, uint64_t count) {
     set_bits(r->prot.get(), first, count, true);
     set_bits(r->valid.get(), first, count, true);
     DWORD was = 0;
+    census_protect(a, n, 0);
     if (!VirtualProtect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n), PAGE_READONLY, &was)) {
         set_bits(r->valid.get(), first, count, false);
         set_bits(r->prot.get(), first, count, false);
@@ -493,6 +548,7 @@ bool guard(Region* r, uint64_t first, uint64_t count) {
     if (os_write_overlaps(a, a + n)) return false;
     set_bits(r->guard.get(), first, count, true);
     DWORD was = 0;
+    census_protect(a, n, 2);
     if (!VirtualProtect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n), PAGE_NOACCESS, &was)) {
         VirtualProtect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n), PAGE_READONLY, &was);
         set_bits(r->guard.get(), first, count, false);
@@ -659,6 +715,59 @@ void forget(uint64_t addr, uint64_t size, bool ban) {
 }
 
 void ban_section(uint64_t offset, uint64_t size) { forget(kHeapBase + offset, size, true); }
+
+void census_import(uint64_t lo, uint64_t size, bool view, bool add) {
+    if (!census_on()) return;
+    std::lock_guard<std::mutex> lk(g_cn_mu);
+    if (add) {
+        g_cn_raw.push_back({lo, lo + size, view});
+    } else {
+        for (size_t i = 0; i < g_cn_raw.size(); ++i)
+            if (g_cn_raw[i].lo == lo && g_cn_raw[i].hi == lo + size && g_cn_raw[i].view == view) { g_cn_raw.erase(g_cn_raw.begin() + static_cast<ptrdiff_t>(i)); break; }
+    }
+    census_rebuild();
+}
+
+void census_submit() {
+    if (!census_on()) return;
+    g_cn_submits.fetch_add(1, std::memory_order_relaxed);
+    static const uint64_t period = static_cast<uint64_t>(std::max<int64_t>(1, nxrt::config_get_int("prof", "ww_census_secs", 10))) * 1000;
+    static std::atomic<uint64_t> since{0};
+    static std::atomic<bool> first{true};
+    const uint64_t now = GetTickCount64();
+    uint64_t t0 = since.load(std::memory_order_relaxed);
+    if (!t0) { since.compare_exchange_strong(t0, now); return; }
+    if (now - t0 < period || !since.compare_exchange_strong(t0, now)) return;
+    if (first.exchange(false)) {   // once: the sizes of the imports there are at the first line
+        std::map<uint64_t, uint64_t> hist[2];
+        uint64_t bytes[2] = {0, 0};
+        {
+            std::lock_guard<std::mutex> lk(g_cn_mu);
+            for (const CensusImp& i : g_cn_raw) { ++hist[i.view][(i.hi - i.lo) >> 20]; bytes[i.view] += i.hi - i.lo; }
+        }
+        for (int k = 0; k < 2; ++k) {
+            std::string sz;
+            for (const auto& [mb, n] : hist[k]) sz += " " + std::to_string(n) + "x" + std::to_string(mb) + "MiB";
+            NXLOG_I("ww", "ww_census imports (%s): %llu MiB total in%s", k ? "view" : "direct", static_cast<unsigned long long>(bytes[k] >> 20), sz.empty() ? " none" : sz.c_str());
+        }
+    }
+    uint64_t nimp[2] = {0, 0}, impb[2] = {0, 0};
+    {
+        std::lock_guard<std::mutex> lk(g_cn_mu);
+        for (int k = 0; k < 2; ++k) for (const auto& m : g_cn_merged[k]) { ++nimp[k]; impb[k] += m.second - m.first; }
+    }
+    typedef unsigned long long ull;
+    const double secs = static_cast<double>(now - t0) / 1000.0;
+    uint64_t c[3], pg[3], f[3], kd[4];
+    for (int i = 0; i < 3; ++i) { c[i] = g_cn_prot[i].calls.exchange(0); pg[i] = g_cn_prot[i].pages.exchange(0); f[i] = g_cn_flt[i].exchange(0); }
+    for (int i = 0; i < 4; ++i) kd[i] = g_cn_kind[i].exchange(0);
+    const uint64_t sub = g_cn_submits.exchange(0);
+    NXLOG_I("ww", "ww_census %.1f s: submits %llu; protects (calls/pages) direct-import %llu/%llu, view-import %llu/%llu, outside %llu/%llu; "
+                  "by kind arm %llu rearm %llu guard %llu release %llu; faults direct %llu view %llu outside %llu; "
+                  "live imports (merged ranges/MiB) direct %llu/%llu view %llu/%llu; direct-import protects per submit %.3f",
+            secs, (ull)sub, (ull)c[0], (ull)pg[0], (ull)c[1], (ull)pg[1], (ull)c[2], (ull)pg[2], (ull)kd[0], (ull)kd[1], (ull)kd[2], (ull)kd[3],
+            (ull)f[0], (ull)f[1], (ull)f[2], (ull)nimp[0], (ull)(impb[0] >> 20), (ull)nimp[1], (ull)(impb[1] >> 20), sub ? static_cast<double>(c[0]) / sub : 0.0);
+}
 
 uint64_t faults() { return g_faults.load(std::memory_order_relaxed); }
 uint64_t fault_waits() { return g_waits.load(std::memory_order_relaxed); }

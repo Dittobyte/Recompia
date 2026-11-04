@@ -42,6 +42,8 @@ struct PoolChunk {
     void* view = nullptr;             // private small view of the heap section the import goes through (nullptr: imported at its own address)
     uint64_t off = 0;                 // pool offset (from PoolGpu::base) of byte 0 of the import
     VkDeviceSize size = 0;
+    bool ww_reg = false;              // registered with the write-watch census
+    uint64_t ww_lo = 0;               // guest address of byte 0 (census)
     bool tried = false;               // import attempted
     bool failed = false;
     uint32_t used_at = 0;             // lazy pools: present count of the last bind that resolved to it
@@ -249,6 +251,9 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
         return false;
     }
     counters().pools_imported.fetch_add(1);
+    c.ww_lo = start;
+    c.ww_reg = true;
+    mem::ww::census_import(start, size, c.view != nullptr, true);
     {   // a slow import stalls a vkQueueSubmit2 running beside it (the driver): size and where the time went, to tell page pinning from the rest
         const auto tm3 = std::chrono::steady_clock::now();
         auto msd = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
@@ -266,6 +271,7 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
 
 void destroy_chunk(PoolChunk& c) {
     gfx::Device& dev = device();
+    if (c.ww_reg) mem::ww::census_import(c.ww_lo, c.size, c.view != nullptr, false);
     if (c.buffer) buffer_views_forget(c.buffer);
     if (c.buffer) { vkDestroyBuffer(dev.device(), c.buffer, nullptr); vk_gauge_buffers().sub(1); }
     if (c.mem) {

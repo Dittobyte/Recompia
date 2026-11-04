@@ -22,6 +22,7 @@
 #include <thread>
 
 #include "nxrt/config.h"
+#include "nxrt/write_watch.h"
 #include "nxrt/diag.h"
 #include "nxrt/frame_limiter.h"
 #include "nxrt/ftrace.h"
@@ -301,13 +302,13 @@ void submit_cbs(const std::vector<VkCommandBufferSubmitInfo>& cbi, uint64_t seri
     VkResult r;
     if (worker) {
         std::lock_guard<std::mutex> lk(g->dev->queue_mutex());
-        r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE);
+        { r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE); mem::ww::census_submit(); }
     } else {
         nxrt::HitchTimer ht(nxrt::kHpRenderSubmit);
         const uint64_t tl = nxrt::hitch_ticks();
         std::lock_guard<std::mutex> lk(g->dev->queue_mutex());
         nxrt::hitch_phase_add(nxrt::kHpRenderLockWait, nxrt::hitch_ticks() - tl);
-        r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE);
+        { r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE); mem::ww::census_submit(); }
     }
     if (r != VK_SUCCESS) {
         g->dev->note_result(r, "vkQueueSubmit2 (NVN)");
@@ -768,7 +769,7 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
         const uint64_t tl = nxrt::hitch_ticks();
         std::lock_guard<std::mutex> lk(g->dev->queue_mutex());
         nxrt::hitch_phase_add(nxrt::kHpRenderLockWait, nxrt::hitch_ticks() - tl);
-        r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE);
+        { r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE); mem::ww::census_submit(); }
         if (r == VK_SUCCESS) r = vkQueueWaitIdle(g->dev->queue());   // nothing else tells when it is done
     }
     g->dev->note_result(r, "vkQueueSubmit2 (NVN debug)");

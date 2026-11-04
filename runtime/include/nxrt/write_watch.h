@@ -98,6 +98,11 @@ void unguard(Region* r, uint64_t first, uint64_t count);
 bool all_armed(const Region* r, uint64_t first, uint64_t count);
 uint64_t guard_faults();   // accesses that hit a guarded page (statistics)
 
+// [prof] ww_census (counters only, default off): the pool code reports the guest range of every live host-memory import (view: imported
+// through a private view of the same pages) and every GPU submit; the summary line is written from census_submit.
+void census_import(uint64_t lo, uint64_t size, bool view, bool add);
+void census_submit();
+
 uint64_t faults();     // write faults handled so far (statistics)
 uint64_t fault_waits(); // rounds a fault spent waiting for another thread's release of the same page (statistics; stays 0 for foreign faults)
 
