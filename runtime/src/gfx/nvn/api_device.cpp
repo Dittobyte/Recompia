@@ -381,7 +381,15 @@ NVNsyncWaitResult nvnSyncWait(const NVNsync* sync, uint64_t timeout_ns) {
     const uint64_t serial = s->serial.load();
     const uint8_t k = s->kind.load();
     const be::gpu::SyncKind kind = k == 0 ? be::gpu::SyncKind::Unknown : static_cast<be::gpu::SyncKind>(k);
-    if (be::gpu::serial_done(serial, kind)) return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;   // a serial of 0 is done
+    const bool done = be::gpu::serial_done(serial, kind);   // a serial of 0 is done
+    if (timeout_ns == 0 && be::gpu::poll_backoff_on()) {   // [nvn] poll_backoff: a run of not-done polls waits a little (bounded)
+        if (done) {
+            be::gpu::poll_was_done();
+            return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;
+        }
+        return be::gpu::poll_not_done(serial) ? NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED : NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED;
+    }
+    if (done) return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;
     return be::gpu::wait_serial(serial, timeout_ns, kind) ? NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED
                                                           : NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED;
 }

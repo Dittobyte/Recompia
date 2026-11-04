@@ -25,6 +25,9 @@ uint64_t last_serial() { return g_serial.load(); }
 bool wait_serial(uint64_t, uint64_t, SyncKind) { return true; }
 bool serial_done(uint64_t, SyncKind) { return true; }
 void census_acquire_fallback() {}
+bool poll_backoff_on() { return false; }
+bool poll_not_done(uint64_t) { return false; }
+void poll_was_done() {}
 void present(Window*, int) {}
 void destroy_texture_gpu(TexGpu*) {}
 void destroy_pool_gpu(PoolGpu*) {}

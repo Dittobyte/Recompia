@@ -32,6 +32,7 @@
 #include "nvn_gpu_internal.h"
 #include "nvn_impl.h"
 #include "nvn_pipeline.h"
+#include "nvn_poll_backoff.h"
 #include "nvn_present_pass.h"
 #include "nvn_submit_worker.h"
 #include "extras/output_pass.h"
@@ -385,6 +386,7 @@ struct Census {
 constexpr int kKinds = static_cast<int>(SyncKind::Count);
 Census g_census[kKinds];
 std::atomic<uint64_t> g_census_fallbacks{0};
+std::atomic<uint64_t> g_bo_polls{0}, g_bo_ns{0}, g_bo_done{0};   // [nvn] poll_backoff: back-offs, time in them, back-offs that ended done
 const char* const kKindName[kKinds] = {"none", "queue_fence", "cmd_fence", "acquire", "unknown", "lowlat", "compute_out", "render"};
 
 int census_period_s() {
@@ -454,6 +456,13 @@ void census_report() {
                 kKindName[k], frames, secs, frames / secs, static_cast<double>(d[0]) / f, static_cast<double>(d[1]) / f, static_cast<double>(d[2]) / f,
                 static_cast<double>(d[3]) / f, static_cast<double>(d[4]) / f, static_cast<double>(d[5]) / f, static_cast<double>(d[6]) / f,
                 static_cast<double>(d[7]) / 1e6 / f, static_cast<double>(mx) / 1e6, extra);
+    }
+    if (poll_backoff_on()) {     // [nvn] poll_backoff
+        static uint64_t bl[3] = {};
+        const uint64_t v[3] = {g_bo_polls.load(std::memory_order_relaxed), g_bo_ns.load(std::memory_order_relaxed), g_bo_done.load(std::memory_order_relaxed)};
+        NXLOG_I("prof", "sync census poll_backoff, %.0f frames, per frame: back-offs %.2f (ended done %.2f), %.1f us/frame in them",
+                frames, static_cast<double>(v[0] - bl[0]) / f, static_cast<double>(v[2] - bl[2]) / f, static_cast<double>(v[1] - bl[1]) / 1e3 / f);
+        for (int i = 0; i < 3; ++i) bl[i] = v[i];
     }
     fb_last = fb;
     t_last = now;
@@ -1115,6 +1124,76 @@ bool wait_serial(uint64_t serial, uint64_t timeout_ns, SyncKind kind) {
     if (g->dev->device_lost()) complete_serial(std::max(serial, g->reserved.load()));
     else read_completed();
     return r == VK_SUCCESS;
+}
+
+// ---- [nvn] poll_backoff ------------------------------------------------------------------------------------------------------------
+// The game spin-polls queue fences (nvnSyncWait, timeout 0): on a Legion Go S up to ~150 not-done polls a frame. Each one answers at
+// once, so the thread burns CPU power that the shared CPU/GPU budget then takes from the GPU clock. With the key, after `after` not-done
+// polls in a row on one thread (PollBackoff, nvn_poll_backoff.h) each further not-done poll first waits on the timeline for at most
+// poll_backoff_us (wait: vkWaitSemaphores through wait_serial, so it returns the moment the serial completes; yield: gives up the rest of
+// the time slice once) and then answers. Answers: done only if the timeline reached the serial (as any later poll could have seen it),
+// else not done, as before. The wait is bounded, so nothing can hang; the flush ask of an unflushed serial still happens (serial_done and
+// wait_serial call want_flush first). Blocking waits (timeout > 0) are untouched.
+namespace {
+enum class Backoff { Off, Wait, Yield };
+struct BackoffCfg {
+    Backoff mode = Backoff::Off;
+    uint32_t after = 8;
+    uint64_t wait_ns = 100'000;
+    uint64_t window_ns = 2'000'000;
+};
+const BackoffCfg& backoff_cfg() {
+    static const BackoffCfg c = [] {
+        BackoffCfg r;
+        const std::string v = nxrt::config_get_str("nvn", "poll_backoff", "off");
+        if (v == "wait" || v == "true" || v == "1" || v == "on") r.mode = Backoff::Wait;
+        else if (v == "yield") r.mode = Backoff::Yield;
+        else if (v != "off" && v != "false" && v != "0") NXLOG_W(kTag, "[nvn] poll_backoff = %s is not off, wait or yield: off", v.c_str());
+        r.after = static_cast<uint32_t>(std::clamp<int64_t>(nxrt::config_get_int("nvn", "poll_backoff_after", 8), 0, 1000));
+        r.wait_ns = static_cast<uint64_t>(std::clamp<int64_t>(nxrt::config_get_int("nvn", "poll_backoff_us", 100), 10, 1000)) * 1000;
+        r.window_ns = static_cast<uint64_t>(std::clamp<int64_t>(nxrt::config_get_int("nvn", "poll_backoff_window_us", 2000), 100, 100000)) * 1000;
+        if (r.mode != Backoff::Off)
+            NXLOG_I(kTag, "poll_backoff %s: after %u not-done polls in a row (gap at most %llu us) each further poll %s %llu us at most before it answers",
+                    r.mode == Backoff::Wait ? "wait" : "yield", r.after, static_cast<unsigned long long>(r.window_ns / 1000),
+                    r.mode == Backoff::Wait ? "waits on the timeline" : "yields, within", static_cast<unsigned long long>(r.wait_ns / 1000));
+        return r;
+    }();
+    return c;
+}
+thread_local PollBackoff t_backoff;
+thread_local bool t_backoff_init = false;
+PollBackoff& backoff_state() {
+    if (!t_backoff_init) {
+        t_backoff.after = backoff_cfg().after;
+        t_backoff.window_ns = backoff_cfg().window_ns;
+        t_backoff_init = true;
+    }
+    return t_backoff;
+}
+}  // namespace
+
+bool poll_backoff_on() { return backoff_cfg().mode != Backoff::Off; }
+
+void poll_was_done() { backoff_state().done(); }
+
+bool poll_not_done(uint64_t serial) {
+    PollBackoff& st = backoff_state();
+    const uint64_t t0 = census_now_ns();
+    if (!st.not_done(t0)) return serial_done(serial);     // as before: nvnSyncWait's wait_serial(serial, 0) polls once more
+    bool done = false;
+    if (backoff_cfg().mode == Backoff::Wait) {
+        done = wait_serial(serial, backoff_cfg().wait_ns);
+    } else {
+        std::this_thread::yield();
+        done = serial_done(serial);
+    }
+    const uint64_t t1 = census_now_ns();
+    st.ended(t1);
+    if (done) st.done();
+    g_bo_polls.fetch_add(1, std::memory_order_relaxed);
+    g_bo_ns.fetch_add(t1 - t0, std::memory_order_relaxed);
+    if (done) g_bo_done.fetch_add(1, std::memory_order_relaxed);
+    return done;
 }
 
 namespace {

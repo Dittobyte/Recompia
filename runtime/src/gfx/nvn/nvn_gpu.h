@@ -34,6 +34,11 @@ bool wait_serial(uint64_t serial, uint64_t timeout_ns, SyncKind kind = SyncKind:
 bool serial_done(uint64_t serial, SyncKind kind = SyncKind::None);
 // [nvn] acquire_sync: nvnWindowAcquireTexture could not tell the present that last showed the texture (counted, [prof] sync_census).
 void census_acquire_fallback();
+// [nvn] poll_backoff (off by default): true when it is on; then nvnSyncWait with timeout 0 calls poll_not_done after serial_done said
+// not done (true: it completed during the short back-off) and poll_was_done after it said done.
+bool poll_backoff_on();
+bool poll_not_done(uint64_t serial);
+void poll_was_done();
 
 // Window: texture `index` of the window is shown (after the submissions already made). The call returns when the frame has
 // been handed to the swapchain; it honours the shell's frame limiter.
