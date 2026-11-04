@@ -104,6 +104,7 @@ void gpass_stamp(Frame& f, const char* label, uint32_t arg = 0);
 
 // ---- descriptors ([nvn] dynamic_ubo, set_reuse; read once, nvn_gpu.cpp) ----------------------------------------------------------
 bool dynamic_ubo_on();            // uniform blocks are UNIFORM_BUFFER_DYNAMIC in the program layouts (prog_layout), offsets bound per draw
+constexpr VkDeviceSize kUboWindow = 65536;   // a dynamic uniform block must have this many bytes of its buffer after its offset (build_set)
 bool set_reuse_on();              // a descriptor set whose bindings did not change since the last draw is not resolved again (build_set)
 
 // ---- barriers ---------------------------------------------------------------------------------------------------------------

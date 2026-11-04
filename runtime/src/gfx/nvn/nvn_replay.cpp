@@ -1593,10 +1593,10 @@ VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set, uint32_t*
                                 }
                                 bi = {u.buffer, u.offset, n};
                             }
-                        } else if (br.ok && (br.offset % align) == 0) {
+                        } else if (br.ok && (br.offset % align) == 0 && (d.type != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC || br.avail >= kUboWindow)) {
                             bi = {br.buffer, br.offset, std::min<VkDeviceSize>({bind.size ? bind.size : 65536, br.avail, 65536})};
                         } else if (br.ok) {
-                            // unaligned binding: copy into the upload ring
+                            // unaligned binding, or a dynamic one within 64 KiB of the end of its buffer (kUboWindow): copy into the upload ring
                             const VkDeviceSize n = std::min<VkDeviceSize>(bind.size ? bind.size : 65536, 65536);
                             UploadAlloc u = F->upload(n, std::max<VkDeviceSize>(align, 256));
                             if (u) {
