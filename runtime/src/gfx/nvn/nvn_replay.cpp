@@ -3382,6 +3382,9 @@ void do_clear_color(const P_ClearColor& p) {
             g_dirty = kAllDirty;
             g_topo = VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;   // binding a pipeline without these dynamic states invalidates them
             g_restart_valid = false;
+            // the mask-clear pipelines have no dynamic vertex binding strides: binding one invalidates the stride state, and a later draw
+            // with no vertex attributes (no bind of its own) would run without it (VUID-vkCmdDraw-pStrides-04913)
+            g_vb_bound_in_cb = false;
             shadow_invalidate();
             return;
         }
@@ -3418,6 +3421,9 @@ void do_clear_depth_stencil(const P_ClearDepthStencil& p) {
             g_dirty = kAllDirty;
             g_topo = VK_PRIMITIVE_TOPOLOGY_MAX_ENUM;   // binding a pipeline without these dynamic states invalidates them
             g_restart_valid = false;
+            // the mask-clear pipelines have no dynamic vertex binding strides: binding one invalidates the stride state, and a later draw
+            // with no vertex attributes (no bind of its own) would run without it (VUID-vkCmdDraw-pStrides-04913)
+            g_vb_bound_in_cb = false;
             shadow_invalidate();
             return;
         }
