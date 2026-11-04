@@ -28,6 +28,20 @@ uint64_t last_serial();
 // Waits for `serial` to complete (timeout_ns: 0 poll, UINT64_MAX forever). True when it did.
 bool wait_serial(uint64_t serial, uint64_t timeout_ns);
 bool serial_done(uint64_t serial);
+// [nvn] sync_census: why Vulkan submissions ended. Counters only grow; `presents` is the render thread's present count.
+enum FlushReason : int {
+    kFlushBatchMax,        // the batch reached submit_batch N
+    kFlushRenderIdle,      // render thread ran out of work (submit_batch off / N)
+    kFlushWanted,          // a game thread polled or waited for a serial still in the batch (submit_batch frame/adaptive)
+    kFlushStop,            // shutdown
+    kFlushWaitBlocking,    // the render thread itself waits for a serial (finish, read-back, gpu_done)
+    kFlushDebug,           // unsignalled debug submission
+    kFlushSparseBind,      // sparse bind queue submit
+    kFlushPresentNoBatch,  // present without a merged batch
+    kFlushPresentMerged,   // the batch went with the present's own submission
+    kFlushReasons
+};
+void census_flush_counts(uint64_t out[kFlushReasons], uint64_t* presents);
 
 // Window: texture `index` of the window is shown (after the submissions already made). The call returns when the frame has
 // been handed to the swapchain; it honours the shell's frame limiter.

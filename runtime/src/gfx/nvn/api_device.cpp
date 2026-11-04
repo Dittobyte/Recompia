@@ -24,9 +24,12 @@
 // Layouts and enum values are those of the NVN header (third_party/nvn/nvn.h). Event signal mode WRITE is the header's
 // NVN_EVENT_SIGNAL_MODE_WRITE. Constants used by the device info table: nvn_device_info.inc.
 #include <atomic>
+#include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
+#include "nxrt/config.h"
 #include "nxrt/extras.h"
 #include "nxrt/game.h"
 #include "nvn_cmd.h"
@@ -39,6 +42,47 @@ namespace nxrt::nvn {
 namespace {
 
 constexpr const char* kTag = "nvn";
+// [nvn] sync_census (default off): one Info line every 10 s ("nvn: sync census ...") with the game's sync waits (blocking, polls with
+// timeout 0, already signaled), the CPU time spent inside nvnSyncWait, and why Vulkan submissions ended (be::gpu::FlushReason).
+struct Census {
+    std::atomic<uint64_t> blocking{0}, blocking_ns{0}, polls{0}, poll_ns{0}, done_at_entry{0}, queue_flush{0}, queue_finish{0};
+    std::atomic<int64_t> next_log_ns{0};
+    uint64_t last_flush[be::gpu::kFlushReasons] = {};
+    uint64_t last_presents = 0, last_blocking = 0, last_blocking_ns = 0, last_polls = 0, last_poll_ns = 0, last_done = 0, last_qf = 0, last_qfin = 0;
+};
+Census g_census;
+int64_t census_now_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+bool census_on() {
+    static const bool on = nxrt::config_get_bool("nvn", "sync_census", false);
+    return on;
+}
+void census_maybe_log(int64_t now) {
+    Census& c = g_census;
+    int64_t due = c.next_log_ns.load(std::memory_order_relaxed);
+    if (due == 0) { c.next_log_ns.compare_exchange_strong(due, now + 10000000000LL); return; }
+    if (now < due || !c.next_log_ns.compare_exchange_strong(due, now + 10000000000LL)) return;
+    static const char* const kNames[be::gpu::kFlushReasons] = {"batch_max", "render_idle", "wanted", "stop", "wait_blocking", "debug", "sparse_bind", "present_nobatch", "present_merged"};
+    uint64_t fl[be::gpu::kFlushReasons], presents = 0;
+    be::gpu::census_flush_counts(fl, &presents);
+    const uint64_t blk = c.blocking.load(), blkns = c.blocking_ns.load(), pl = c.polls.load(), plns = c.poll_ns.load(), dn = c.done_at_entry.load(),
+                   qf = c.queue_flush.load(), qfin = c.queue_finish.load();
+    const double frames = static_cast<double>(presents - c.last_presents);
+    char b[640];
+    int n = std::snprintf(b, sizeof b, "sync census (10 s): blocking waits %llu (%.1f ms), polls %llu (%.0f/s, CPU %.1f ms = %.1f ms/s), already-signaled %llu, nvnQueueFlush %llu, nvnQueueFinish %llu, presents %llu; flushes (total, per frame):",
+                          (unsigned long long)(blk - c.last_blocking), (blkns - c.last_blocking_ns) / 1e6, (unsigned long long)(pl - c.last_polls),
+                          (pl - c.last_polls) / 10.0, (plns - c.last_poll_ns) / 1e6, (plns - c.last_poll_ns) / 1e7, (unsigned long long)(dn - c.last_done),
+                          (unsigned long long)(qf - c.last_qf), (unsigned long long)(qfin - c.last_qfin), (unsigned long long)(presents - c.last_presents));
+    for (int i = 0; i < be::gpu::kFlushReasons && n > 0 && n < static_cast<int>(sizeof b); i++) {
+        const uint64_t d = fl[i] - c.last_flush[i];
+        n += std::snprintf(b + n, sizeof b - n, " %s %llu (%.2f)", kNames[i], (unsigned long long)d, frames > 0 ? d / frames : 0.0);
+        c.last_flush[i] = fl[i];
+    }
+    NXLOG_I(kTag, "%s", b);
+    c.last_presents = presents; c.last_blocking = blk; c.last_blocking_ns = blkns; c.last_polls = pl; c.last_poll_ns = plns; c.last_done = dn; c.last_qf = qf; c.last_qfin = qfin;
+}
+
 
 // Live counts (nxrt/gauge.h): an object counts from its Initialize to its Finalize (or to an Initialize over it). A window also holds up to 4
 // swapchain textures, counted in window_textures.
@@ -254,11 +298,13 @@ void nvnQueueSubmitCommands(NVNqueue* queue, int count, const NVNcommandHandle* 
 
 void nvnQueueFlush(NVNqueue* queue) {
     if (!be::host_of<be::Queue>(queue)) return;
+    if (census_on()) g_census.queue_flush.fetch_add(1, std::memory_order_relaxed);
     be::gpu::flush();
 }
 
 void nvnQueueFinish(NVNqueue* queue) {
     if (!be::host_of<be::Queue>(queue)) return;
+    if (census_on()) g_census.queue_finish.fetch_add(1, std::memory_order_relaxed);
     be::gpu::finish();
 }
 
@@ -343,13 +389,29 @@ void nvnSyncFinalize(NVNsync* sync) {
 
 void nvnSyncSetDebugLabel(NVNsync*, const char*) {}
 
-NVNsyncWaitResult nvnSyncWait(const NVNsync* sync, uint64_t timeout_ns) {
+NVNsyncWaitResult sync_wait_impl(const NVNsync* sync, uint64_t timeout_ns, bool census) {
     const be::Sync* s = be::host_of<be::Sync>(sync);
     if (!s || !s->armed.load()) return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;
     const uint64_t serial = s->serial.load();
-    if (serial == 0 || be::gpu::serial_done(serial)) return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;
+    if (serial == 0) return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;
+    if (be::gpu::serial_done(serial)) {
+        if (census) g_census.done_at_entry.fetch_add(1, std::memory_order_relaxed);
+        return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED;
+    }
     return be::gpu::wait_serial(serial, timeout_ns) ? NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED
                                                     : NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED;
+}
+
+NVNsyncWaitResult nvnSyncWait(const NVNsync* sync, uint64_t timeout_ns) {
+    if (!census_on()) return sync_wait_impl(sync, timeout_ns, false);
+    const int64_t t0 = census_now_ns();
+    const NVNsyncWaitResult r = sync_wait_impl(sync, timeout_ns, true);
+    const int64_t t1 = census_now_ns();
+    Census& c = g_census;
+    if (timeout_ns == 0) { c.polls.fetch_add(1, std::memory_order_relaxed); c.poll_ns.fetch_add(static_cast<uint64_t>(t1 - t0), std::memory_order_relaxed); }
+    else { c.blocking.fetch_add(1, std::memory_order_relaxed); c.blocking_ns.fetch_add(static_cast<uint64_t>(t1 - t0), std::memory_order_relaxed); }
+    census_maybe_log(t1);
+    return r;
 }
 
 // ---- event --------------------------------------------------------------------------------------------------------------

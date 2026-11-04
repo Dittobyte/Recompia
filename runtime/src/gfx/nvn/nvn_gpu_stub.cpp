@@ -24,6 +24,7 @@ void finish() {}
 uint64_t last_serial() { return g_serial.load(); }
 bool wait_serial(uint64_t, uint64_t) { return true; }
 bool serial_done(uint64_t) { return true; }
+void census_flush_counts(uint64_t out[kFlushReasons], uint64_t* presents) { for (int i = 0; i < kFlushReasons; i++) out[i] = 0; *presents = 0; }
 void present(Window*, int) {}
 void destroy_texture_gpu(TexGpu*) {}
 void destroy_pool_gpu(PoolGpu*) {}
