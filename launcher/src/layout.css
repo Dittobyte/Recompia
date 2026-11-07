@@ -22,6 +22,10 @@ body {
 #bg { position: fixed; inset: 0; z-index: 0; overflow: hidden; }
 .art, .scrim { position: absolute; inset: 0; transition: opacity var(--dur-slow) var(--ease); }
 .art { background: var(--art-url) var(--art-position) / cover no-repeat; filter: var(--art-filter, none); }
+.sky { position: absolute; inset: 0; background: var(--sky-tint, transparent); mix-blend-mode: soft-light; pointer-events: none; }
+/* the live sky steps once a minute: eased over that minute, but only after its first paint (sky.js), so the launcher opens on the right hour */
+:root[data-sky-ease] .art { transition: opacity var(--dur-slow) var(--ease), filter 60s linear; }
+:root[data-sky-ease] .sky { transition: background-color 60s linear; }
 .art-soft { inset: calc(var(--art-soft-bleed) * -1); background-image: var(--art-soft-url); }   /* pre-blurred; bleed keeps its soft edges off screen */
 .scrim-hero { background: var(--scrim-hero); opacity: 0; }
 .scrim-soft { background: var(--scrim-soft); mix-blend-mode: multiply; }

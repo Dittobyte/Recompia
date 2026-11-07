@@ -13,6 +13,7 @@ import * as linkplay from './pages/linkplay.js';
 import * as news from './pages/news.js';
 import * as settings from './pages/settings.js';
 import * as setup from './pages/setup.js';
+import { liveSky } from './sky.js';
 
 // nav: shown in the sidebar. art: 'sharp' shows the island, otherwise the blurred copy.
 const PAGES = {
@@ -42,15 +43,17 @@ let current = null;
 let token = 0;           // the newest navigation; older ones drop what they rendered
 let leaving = [];        // run when the page goes
 
-// Launcher colours: 'sunrise' (amber to red, the default; reads well with red-green colour blindness) or 'dusk' (the old violet).
+// Launcher colours: 'live' (the default: Sunrise colours, the art follows the clock and the season, sky.js), 'sunrise' (amber to
+// red; reads well with red-green colour blindness) or 'dusk' (the old violet).
 // Per PC, kept in localStorage: nothing else needs it, and losing it just shows the default.
-const THEMES = ['sunrise', 'dusk'];
-const THEME_NAME = { sunrise: 'Sunrise', dusk: 'Dusk' };
+const THEMES = ['live', 'sunrise', 'dusk'];
+const THEME_NAME = { live: 'Live sky', sunrise: 'Sunrise', dusk: 'Dusk' };
 function readTheme() {
-  try { return THEMES.includes(localStorage.getItem('theme')) ? localStorage.getItem('theme') : 'sunrise'; } catch { return 'sunrise'; }
+  try { return THEMES.includes(localStorage.getItem('theme')) ? localStorage.getItem('theme') : 'live'; } catch { return 'live'; }
 }
 function applyTheme(t) {
-  document.documentElement.dataset.theme = t;
+  document.documentElement.dataset.theme = t === 'live' ? 'sunrise' : t;
+  liveSky(t === 'live');
   const b = document.getElementById('theme-btn');
   if (b) b.querySelector('.nav-label').textContent = b.querySelector('.nav-tip').textContent = `Colours: ${THEME_NAME[t]}`;
 }
