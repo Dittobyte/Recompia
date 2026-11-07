@@ -11,6 +11,9 @@ of the game (version 2.0.1a): the download contains no game files.
 - Running jumps now keep your running speed by default. To go back, set `[pkp] jump_momentum = 0` in `pkp.ini`
 
 ### Fixes
+- Guarded against sudden severe slowdowns or GPU freezes on NVIDIA graphics when an item-search or lighting shader gets an invalid work count (#309)
+  - Before: two compute shaders could loop as many times as a number the game writes each frame; a wrong number could keep the GPU busy for seconds
+  - Now: those loops stop at the number of items their tables hold. `[nvn] loop_guard` is `auto` (NVIDIA only) by default; `on` and `off` override it
 - Fixed the story getting stuck above 60 fps in DJ Rotom's mood 100 scene in Rocky Ridges: the dialogue disappeared after "YOOOOOO!" and the game never continued (#297)
   - Before: scripted events could wait forever when the game ran faster than 60 fps. Setting the frame limit to 60 got past it
   - Now: events, dialogue, transitions and menus always run at 60 fps as on the console, and free play keeps your frame limit. `[pkp] event_hold = false` turns this off
