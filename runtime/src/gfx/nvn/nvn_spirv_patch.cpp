@@ -1350,7 +1350,8 @@ bool spirv_limit_count(const std::vector<uint32_t>& in, std::vector<uint32_t>& o
         }
         if (op == oExtInstImport && wc >= 3 && name_is(i, wc, "GLSL.std.450")) glsl = w[1];
         if (op == oCapability && wc == 2 && w[1] == CapImageQuery) query = true;
-        if ((op == oTypePointer || op == oTypeSampledImage || op == oTypeImage) && wc >= 3 && w[1] < bound) def[w[1]] = static_cast<uint32_t>(i);
+        const bool type_def = (op == oTypePointer && wc == 4) || (op == oTypeSampledImage && wc == 3) || (op == oTypeImage && wc >= 9);
+        if (type_def && w[1] < bound) def[w[1]] = static_cast<uint32_t>(i);
         if (op == oVariable && wc >= 4 && w[2] < bound) def[w[2]] = static_cast<uint32_t>(i);
         if (op == oTypeInt && wc == 4 && w[2] == 32 && w[1] < bound) {
             i32[w[1]] = 1;
