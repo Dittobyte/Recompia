@@ -2869,8 +2869,7 @@ struct RbConfig {
     int64_t grace_ms = -1;      // [nvn] readback_grace_ms (-1 auto: 0, flush at once; -2: one frame at the limiter's target, 33 ms when unknown)
     bool check = false;         // [nvn] readback_check
     bool log = false;           // [nvn] readback_log
-    bool defer = false;         // [nvn] readback_defer (off: it froze the game, see CONFIG.md)
-    uint32_t texture = 0;        // [nvn] readback_defer_texture: explicit diagnostic texture id, 0 disables
+    bool defer = true;          // [nvn] readback_defer (test build of PR #404 on 0.9.0: on by default, no texture id)
 };
 const RbConfig& rb_config() {
     static const RbConfig c = [] {
@@ -2879,10 +2878,8 @@ const RbConfig& rb_config() {
         r.grace_ms = nxrt::config_get_int("nvn", "readback_grace_ms", -1);
         r.check = nxrt::config_get_bool("nvn", "readback_check", false);
         r.log = nxrt::config_get_bool("nvn", "readback_log", false);
-        r.defer = nxrt::config_get_bool("nvn", "readback_defer", false);
-        const int64_t texture = nxrt::config_get_int("nvn", "readback_defer_texture", 0);
-        if (texture > 0 && texture <= UINT32_MAX) r.texture = static_cast<uint32_t>(texture);
-        NXLOG_I(kTag, "readback candidate: private buffers, completion-only polling, selected texture %u (0 disables); experimental stale-data semantics", r.texture);
+        r.defer = nxrt::config_get_bool("nvn", "readback_defer", true);
+        NXLOG_I(kTag, "readback: test build of PR #404 on 0.9.0 (deferred readback by shape, no texture id)");
         NXLOG_I(kTag, "readback: async %s, grace %s ms, check %s, log %s, defer %s", r.async ? "on" : "off",
                 r.grace_ms == -1 ? "auto (0)" : r.grace_ms == -2 ? "one frame" : std::to_string(r.grace_ms).c_str(), r.check ? "on" : "off", r.log ? "on" : "off",
                 r.defer ? "on" : "off");
@@ -3217,12 +3214,11 @@ bool download_texture(Texture* t, uint32_t level_first, uint32_t level_count, ui
                         std::equal(range, range + 4, g->rb_last_range);
     g->rb_last = now;
     std::copy(range, range + 4, g->rb_last_range);
-    // Explicit texture-id selection is required in addition to the exact observed format/extent. This does not prove stale-data safety.
+    // Test build of PR #404: the shape alone selects the probe (both 30x16 probes), no texture id.
     constexpr uint64_t kDeferMaxBytes = 64 * 1024;
     const bool exact_texture = g->format == VK_FORMAT_R8G8B8A8_SRGB && g->base.width == 30 && g->base.height == 16 &&
                                g->base.depth == 1 && L.levels == 1 && L.layers == 1 && L.layout.linear_size <= kDeferMaxBytes;
-    const bool may_defer = rbdiag::eligible(cfg.defer, cfg.texture, exact_texture, repeat,
-                                           g->rb_previous_valid, g->rb_previous, request);
+    const bool may_defer = cfg.defer && exact_texture && repeat && g->rb_previous_valid && g->rb_previous == request;
     if (g->rb_pending && !may_defer) {
         g->rb_pending.reset();   // incompatible / CPU-written / expired: retire, never reuse, its private buffer
         g->rb_previous_valid = false;
