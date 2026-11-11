@@ -14,6 +14,8 @@ The package ships no game code. This script
 
 Stamps, one per stage. The library stamp (lib_stamp(): the dump's main build ID and module hashes, the lifter sources,
 the site lists, the module table, the compile flags and the compiler) is everything the module libraries are made from.
+The compile flags include the instruction set the lifted code is compiled for (host_cpu()): with compile_flags.ZIG_CPU = 'host'
+it follows the CPU of the PC that builds, so an install copied to a PC of another level is not current there and is built again.
 state.json holds it for the lift and obj folders of a build in progress, lib/stamp.json for the finished libraries.
 A release that changes none of it (only the runtime or the SDK files) links again from the kept libraries: steps 2-4 are
 skipped. Any other change, a missing or unreadable stamp, or a stamp from an older release (another FORMAT or shape)
@@ -36,6 +38,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -59,7 +62,7 @@ LIFTER = ['nxrecomp', 'include/nxrecomp', 'games/pkp/CMakeLists.txt', 'games/pkp
 SDK_FILES = ['pkp_stub.cpp', 'pkp_rt_api.h', 'pkp.rc', 'pkp.manifest']
 
 # the module table and the compile flags come from the bundled lifter, the same tables the developer build (CMake) reads:
-# recomp/games/pkp/config.py (modules) and recomp/nxrecomp/compile_flags.py (ZIG_MINGW)
+# recomp/games/pkp/config.py (modules) and recomp/nxrecomp/compile_flags.py (zig_mingw)
 sys.path.insert(0, RECOMP)
 from nxrecomp import compile_flags, modheader   # noqa: E402
 from nxrecomp.config import load_game           # noqa: E402
@@ -68,7 +71,6 @@ GAME = load_game('pkp')
 MODULES = [(m.name, m.source, m.base, i, m.shards) for i, m in enumerate(GAME.modules)]
 # site lists per module, as paths under RECOMP (main's main.sites)
 SITES = {m.name: 'games/pkp/' + m.sites for m in GAME.modules if m.sites}
-CXXFLAGS = compile_flags.ZIG_MINGW
 COMPILER = [ZIG, 'c++']                 # the compile command before the flags (tests put a fake one here)
 CACHE_MB = 3072                         # default size cap of <game>/build/objcache
 CREATE_NO_WINDOW = 0x08000000
@@ -121,10 +123,49 @@ def tree_hash(root, rels):
     return h.hexdigest()
 
 
-def tool_stamp():
-    """The part of the build stamp this package decides: a release that changes any of it rebuilds pkp.exe."""
+def zig_env(build):
+    """The environment of every Zig run: its caches stay inside the game's build folder."""
+    env = dict(os.environ)
+    env['ZIG_GLOBAL_CACHE_DIR'] = env['ZIG_LOCAL_CACHE_DIR'] = os.path.join(build, 'zig-cache')
+    return env
+
+
+def host_cpu(build):
+    """The instruction set the lifted code is compiled for on this PC: compile_flags.ZIG_CPU_BASELINE or a ZIG_CPU_LEVELS name.
+    ZIG_CPU (or the environment variable PKP_CPU, for a test build) picks it: 'baseline', a level by name, or 'host' = the best
+    level whose every feature this PC's CPU has. The bundled compiler answers that (the macros it predefines for -mcpu=native,
+    from its own CPUID and OS-support probe: the same on Windows, under Wine and on Linux). No answer means the baseline."""
+    want = os.environ.get('PKP_CPU') or compile_flags.ZIG_CPU
+    if want == 'baseline':
+        return compile_flags.ZIG_CPU_BASELINE
+    if want in compile_flags.ZIG_CPU_LEVELS:
+        return want
+    if want != 'host':
+        raise Fail('Unknown CPU level "%s" (PKP_CPU): use baseline, host or %s.' % (want, ', '.join(compile_flags.ZIG_CPU_LEVELS)))
+    try:
+        p = subprocess.run([ZIG, 'cc', '-target', 'x86_64-windows-gnu', '-mcpu=native', '-dM', '-E', '-x', 'c', '-'],      # an empty source on stdin
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=zig_env(build), timeout=120,
+                           creationflags=CREATE_NO_WINDOW if os.name == 'nt' else 0)
+        have = set(re.findall(r'^#define __(\w+?)__ ', p.stdout.decode('ascii', 'replace'), re.M)) if p.returncode == 0 else set()
+    except (OSError, subprocess.SubprocessError):
+        have = set()
+    for level, needs in compile_flags.ZIG_CPU_LEVELS.items():
+        if have.issuperset(needs):
+            return level
+    return compile_flags.ZIG_CPU_BASELINE
+
+
+def flags_cpu(flags):
+    """The -mcpu value in the flag list of a stamp (None if it has none)."""
+    if not isinstance(flags, list):
+        return None
+    return next((f[6:] for f in flags if isinstance(f, str) and f.startswith('-mcpu=')), None)
+
+
+def tool_stamp(cpu):
+    """The part of the build stamp this package and this PC's CPU level decide: a change of any of it rebuilds pkp.exe."""
     return {'lifter': tree_hash(RECOMP, LIFTER), 'sites': tree_hash(RECOMP, sorted(SITES.values())), 'sdk': tree_hash(SDK, SDK_FILES),
-            'runtime': sha256(os.path.join(SDK, 'pkp_rt.lib')), 'cxxflags': CXXFLAGS, 'modules': [list(m) for m in MODULES],
+            'runtime': sha256(os.path.join(SDK, 'pkp_rt.lib')), 'cxxflags': compile_flags.zig_mingw(cpu), 'modules': [list(m) for m in MODULES],
             'modheader': hashlib.sha256(modheader.render(GAME.modules).encode()).hexdigest()}
 
 
@@ -156,8 +197,11 @@ def check(game):
         return False, 'pkp.exe has no finished build record'
     if done.get('format') != FORMAT or not isinstance(done.get('tools'), dict):
         return False, 'pkp.exe was built by an older release'
-    want = tool_stamp()
+    want = tool_stamp(host_cpu(os.path.join(game, 'build')))
     changed = [k for k in want if done['tools'].get(k) != want[k]]
+    built_for, cpu = flags_cpu(done['tools'].get('cxxflags')), flags_cpu(want['cxxflags'])
+    if built_for and built_for != cpu:
+        return False, 'pkp.exe was built for another CPU level (%s; this PC builds for %s)' % (built_for, cpu)
     if changed:
         return False, 'this release changes ' + ', '.join(changed)
     return True, 'pkp.exe matches this release'
@@ -430,17 +474,17 @@ class ObjCache:
             pass
 
 
-def make_cache(folder, cap_mb, compiler):
-    """The object cache for this package's compiler (compiler_id()) and flags, or None when cap_mb is 0."""
+def make_cache(folder, cap_mb, compiler, flags):
+    """The object cache for this package's compiler (compiler_id()) and the compile flags, or None when cap_mb is 0."""
     if cap_mb <= 0:
         return None
     try:
-        return ObjCache(folder, cap_mb << 20, compiler, ' '.join(CXXFLAGS), tree_hash(RECOMP, ['include']))
+        return ObjCache(folder, cap_mb << 20, compiler, ' '.join(flags), tree_hash(RECOMP, ['include']))
     except OSError:
         return None
 
 
-def compile_all(runner, gen, obj, jobs, env, cache=None):
+def compile_all(runner, gen, obj, jobs, env, flags, cache=None):
     units = []
     for name, _, _, _, shards in MODULES:
         d = os.path.join(gen, name)
@@ -473,7 +517,7 @@ def compile_all(runner, gen, obj, jobs, env, cache=None):
     def one(t):
         name, src, o = t
         tmp = o + '.tmp'
-        cmd = COMPILER + CXXFLAGS + ['-I', os.path.join(RECOMP, 'include'), '-I', os.path.dirname(src), '-c', src, '-o', tmp]
+        cmd = COMPILER + flags + ['-I', os.path.join(RECOMP, 'include'), '-I', os.path.dirname(src), '-c', src, '-o', tmp]
         rc, tail = runner.run(cmd, env=env)
         if rc != 0:
             return 'Compiling %s/%s failed (exit %d):\n%s' % (name, os.path.basename(src), rc, tail)
@@ -554,12 +598,16 @@ def archive(runner, obj, lib, stamp, env):
     write_json(stamp_p, stamp)
 
 
-def link(runner, lib, game, env):
+def link(runner, lib, game, env, cpu):
     libs = [os.path.join(lib, 'pkp_%s.a' % m[0]) for m in MODULES]
     tmp = os.path.join(lib, 'pkp.exe')
     modheader.write(GAME.modules, os.path.join(lib, 'gen', 'nx_modules.gen.h'))     # the module list pkp_stub.cpp includes
-    cmd = [ZIG, 'c++', '-target', 'x86_64-windows-gnu', '-mcpu=x86_64+cx16', '-O1', '-fno-exceptions', '-fno-rtti', '-I', SDK, '-I', os.path.join(lib, 'gen'),
-           os.path.join(SDK, 'pkp_stub.cpp'), os.path.join(SDK, 'pkp.rc')] + libs + [os.path.join(SDK, 'pkp_rt.lib'),
+    # pkp_stub.cpp is compiled for the baseline whatever the libraries use: it runs first and tests the CPU for the features of
+    # their level (PKP_CPU: the level's name, PKP_CPU_NEEDS: its features), so a PC without them gets a message, not a crash
+    needs = compile_flags.ZIG_CPU_LEVELS.get(cpu)
+    defs = ['-DPKP_CPU=' + cpu, '-DPKP_CPU_NEEDS(X)=' + ''.join('X(%s)' % n for n in needs)] if needs else []
+    cmd = [ZIG, 'c++', '-target', 'x86_64-windows-gnu', '-mcpu=' + compile_flags.ZIG_CPU_BASELINE, '-O1', '-fno-exceptions', '-fno-rtti'] + defs + [
+           '-I', SDK, '-I', os.path.join(lib, 'gen'), os.path.join(SDK, 'pkp_stub.cpp'), os.path.join(SDK, 'pkp.rc')] + libs + [os.path.join(SDK, 'pkp_rt.lib'),
            '-o', tmp, '-Wl,--stack,134217728', '-Wl,--subsystem,windows']
     rc, tail = runner.run(cmd, env=env, cwd=SDK)
     if rc != 0:
@@ -591,6 +639,8 @@ def main():
             current, reason = check(os.path.abspath(a.game))
         except OSError as e:                 # a tool file that cannot be read: Set up then runs and names it
             current, reason = False, 'cannot read the build tools: %s' % e
+        except Fail as e:
+            current, reason = False, str(e)
         print(json.dumps({'current': current, 'reason': reason}), flush=True)
         return 0 if current else 3
     if not a.exefs or not a.game:
@@ -607,7 +657,9 @@ def main():
         if not os.path.isfile(ZIG):
             raise Fail('The bundled compiler is missing (%s). Extract the release zip again.' % ZIG)
         want = verify(a.exefs)
-        tools = tool_stamp()
+        cpu = host_cpu(build)
+        flags = compile_flags.zig_mingw(cpu)
+        tools = tool_stamp(cpu)
         stamp = {'format': FORMAT, 'main_build_id': want['main_build_id'], 'sha256': want['sha256'], 'tools': tools}
         compiler = compiler_id()
         libstamp = lib_stamp(want, tools, compiler)
@@ -621,9 +673,7 @@ def main():
             write_json(state_p, libstamp)
         times['verify'] = round(time.time() - t0, 1)
         runner = Runner(cancel_file)
-        env = dict(os.environ)
-        env['ZIG_GLOBAL_CACHE_DIR'] = os.path.join(build, 'zig-cache')
-        env['ZIG_LOCAL_CACHE_DIR'] = os.path.join(build, 'zig-cache')
+        env = zig_env(build)
         gen, obj, lib = os.path.join(build, 'lift'), os.path.join(build, 'obj'), os.path.join(build, 'lib')
         reuse = libs_current(lib, libstamp)
         if reuse:                        # only the runtime or the SDK files changed: link the kept libraries again
@@ -634,14 +684,14 @@ def main():
             lift(runner, a.exefs, gen, a.jobs)
             times['lift'] = round(time.time() - t, 1)
             t = time.time()
-            compile_all(runner, gen, obj, a.jobs, env, make_cache(os.path.join(build, 'objcache'), a.cache_mb, compiler))
+            compile_all(runner, gen, obj, a.jobs, env, flags, make_cache(os.path.join(build, 'objcache'), a.cache_mb, compiler, flags))
             times['compile'] = round(time.time() - t, 1)
         t = time.time()
         progress('link', 0, 1, 'Linking pkp.exe')
         if not reuse:
             archive(runner, obj, lib, libstamp, env)
         try:
-            exe = link(runner, lib, game, env)
+            exe = link(runner, lib, game, env, cpu)
         except Fail:
             if reuse:                    # a kept library may be damaged: the next Set up builds them again
                 try:
