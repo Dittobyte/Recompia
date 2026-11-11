@@ -353,10 +353,11 @@ VkDescriptorPool new_dpool() {
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1u << 12},
         {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 1u << 10},
         {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 1u << 10},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1u << 16},   // last: only with [nvn] ubo_dynamic
     };
     VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     ci.maxSets = 1u << 14;
-    ci.poolSizeCount = sizeof(sizes) / sizeof(sizes[0]);
+    ci.poolSizeCount = sizeof(sizes) / sizeof(sizes[0]) - (ubo_dynamic_max() ? 0 : 1);
     ci.pPoolSizes = sizes;
     VkDescriptorPool p = VK_NULL_HANDLE;
     if (vkCreateDescriptorPool(g->dev->device(), &ci, nullptr, &p) != VK_SUCCESS) return VK_NULL_HANDLE;
@@ -1157,6 +1158,20 @@ std::atomic<uint64_t> g_idle_serial{0};   // without a back end submissions stil
 bool set_reuse_on() {
     static const bool on = nxrt::config_get_bool("nvn", "set_reuse", true);
     return on;
+}
+
+// [nvn] ubo_dynamic (default off): the uniform buffers of a program are declared VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, so a draw
+// whose uniform blocks moved inside the same buffers binds the set of the draw before with other offsets instead of a new set. Off by
+// default because the descriptor type is part of the pipeline layout, and the driver's cache keys every compiled shader part by its
+// layout: the parts a finished shader preparation left in that cache are not found under the other layout and are compiled again.
+uint32_t ubo_dynamic_max() {
+    static const uint32_t n = [] {
+        if (!nxrt::config_get_bool("nvn", "ubo_dynamic", false)) return 0u;
+        const uint32_t v = std::min(device().properties().limits.maxDescriptorSetUniformBuffersDynamic, kMaxDynamicUbos);
+        NXLOG_I(kTag, "uniform buffers: up to %u per program are dynamic, their offsets are passed at the bind ([nvn] ubo_dynamic)", v);
+        return v;
+    }();
+    return n;
 }
 
 // [nvn] async_submit (default on): the game thread queues its command lists and goes on; the render thread records and submits them in

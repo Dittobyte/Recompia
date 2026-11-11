@@ -30,6 +30,9 @@ struct BindingDesc {
     const ShaderInfo* shader = nullptr;         // the stage module that declares it
     int index = -1;                             // into shader->refl.bindings
     int nvn_stage = 0;                          // NVNshaderStage of that module (0 vertex, 1 fragment, 2 geometry, 5 compute)
+    bool dynamic = false;                       // a uniform buffer the layout declares as VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC ([nvn] ubo_dynamic):
+                                                // a bind passes one offset for each, in `bindings` order; kMaxDynamicUbos per program at most
+    VkDescriptorType layout_type() const { return dynamic ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : type; }   // `type` stays the shader's
 };
 
 struct ProgLayout {

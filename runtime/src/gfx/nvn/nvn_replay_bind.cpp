@@ -283,12 +283,22 @@ static bool storage_ro_on() {
 }
 static nxrt::GaugeCounter g_gauge_storage_ro("nvn.cnt.storage_ro_binds");   // storage buffer bindings not recorded as writes (cumulative)
 
-static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set);
-static VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set) {
+// [nvn] ubo_dynamic: the offsets of the dynamic uniform buffers (BindingDesc::dynamic) of the sets one vkCmdBindDescriptorSets binds, in
+// binding order. Such a buffer's descriptor holds the buffer and the range only, so the set of an earlier draw of this submission
+// (g_sets.cache) serves every draw whose uniform blocks lie elsewhere in the same buffers: no new set, no descriptor write.
+struct DynOffsets {
+    uint32_t n = 0;
+    uint32_t v[kMaxDynamicUbos];
+};
+static nxrt::GaugeCounter g_gauge_ubo_dynamic("nvn.cnt.ubo_dynamic_reuse");   // sets with dynamic uniform buffers taken from the submission's cache (cumulative)
+
+static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set, DynOffsets& dyn);
+// Appends the set's dynamic offsets to dyn (a set the memo serves has none: it is made of sampled textures).
+static VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, DynOffsets& dyn) {
     static const bool reuse_on = set_reuse_on();
-    if (!reuse_on || g_trace || g_shadowing) return build_set_resolved(pl, set);
+    if (!reuse_on || g_trace || g_shadowing) return build_set_resolved(pl, set, dyn);
     SetMemo now;
-    if (!set_memo_inputs(pl, set, now)) return build_set_resolved(pl, set);
+    if (!set_memo_inputs(pl, set, now)) return build_set_resolved(pl, set, dyn);
     SetMemo& last = g_set_memo[set & 3];
     if (last.ds && set_memo_same(now, last)) {
         rp_count(kRpReuse);
@@ -296,13 +306,13 @@ static VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set) {
         return last.ds;
     }
     ft::split_count(ft::kCntSetMiss);
-    now.ds = build_set_resolved(pl, set);
+    now.ds = build_set_resolved(pl, set, dyn);
     last = now;
     return now.ds;
 }
 
 // The set resolved from the current state: a set of this submission with the same contents (g_sets.cache), or a new one.
-static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
+static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set, DynOffsets& dyn) {
     RpScope rp_(kRpSetBuild);
     RpScope rps_(kRpSet0 + static_cast<int>(set & 3));
     // reused across calls (no heap allocation per draw); the pointers the writes keep stay valid: capacity is reserved for every binding
@@ -320,6 +330,7 @@ static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
     iinfo.reserve(nb);
     tinfo.reserve(nb);
     uint64_t key = kFnvBasisShort + set;
+    const uint32_t dyn_before = dyn.n;
     auto mix = [&](uint64_t v) { key = fnv_step(key, v); };
     mix(reinterpret_cast<uint64_t>(pl.layout));
     for (const BindingDesc& d : pl.bindings) {
@@ -328,7 +339,7 @@ static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
         VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w.dstBinding = d.binding;
         w.descriptorCount = 1;
-        w.descriptorType = d.type;
+        w.descriptorType = d.layout_type();
         PoolReasonScope pr_(d.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ? kReasonUniform : d.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ? kReasonStorage :
                             d.type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER || d.type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER ? kReasonTexel : pool_reason());
         if (d.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || d.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
@@ -436,6 +447,10 @@ static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
                     note_unsupported("shader buffer binding of an unknown NVN source");
                     break;
             }
+            if (d.dynamic) {   // the bind passes the low 32 bits of the offset (all of it in a buffer under 4 GiB); the set and its key keep the rest
+                dyn.v[dyn.n++] = static_cast<uint32_t>(bi.offset);
+                bi.offset &= ~static_cast<VkDeviceSize>(UINT32_MAX);
+            }
             binfo.push_back(bi);
             w.pBufferInfo = &binfo.back();
             mix(reinterpret_cast<uint64_t>(bi.buffer)); mix(bi.offset); mix(bi.range);
@@ -526,11 +541,17 @@ static VkDescriptorSet build_set_resolved(const ProgLayout& pl, uint32_t set) {
         last[set & 3] = key;
     }
     auto it = g_sets.cache.find(key);
-    if (it != g_sets.cache.end()) return it->second;
+    if (it != g_sets.cache.end()) {
+        if (dyn.n != dyn_before) g_gauge_ubo_dynamic.add(1);
+        return it->second;
+    }
     RpScope rpw_(kRpSetWrite);
     rp_count(kRpMiss0 + static_cast<int>(set & 3));
     VkDescriptorSet ds = F->alloc_set(pl.sets[set]);
-    if (!ds) return VK_NULL_HANDLE;
+    if (!ds) {
+        dyn.n = dyn_before;   // the set is not bound
+        return VK_NULL_HANDLE;
+    }
     for (auto& w : writes) w.dstSet = ds;
     vkUpdateDescriptorSets(vkdev(), static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
     g_sets.cache[key] = ds;
@@ -608,25 +629,28 @@ void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp) {
     if (!bind_coalesce_on()) {
         for (uint32_t set = 0; set < 4; ++set) {
             if (!pl.has_set[set]) continue;
-            VkDescriptorSet ds = build_set(pl, set);
+            DynOffsets dyn;
+            VkDescriptorSet ds = build_set(pl, set, dyn);
             RpScope rp_(kRpSetBind);
-            if (ds) vkCmdBindDescriptorSets(F->cb, bp, pl.layout, set, 1, &ds, 0, nullptr);
+            if (ds) vkCmdBindDescriptorSets(F->cb, bp, pl.layout, set, 1, &ds, dyn.n, dyn.v);
         }
         return;
     }
-    // one call per run of consecutive sets
+    // one call per run of consecutive sets, with the run's dynamic offsets
     VkDescriptorSet run[4];
+    DynOffsets dyn;
     uint32_t first = 0, n = 0;
     auto flush = [&] {
         if (!n) return;
         RpScope rp_(kRpSetBind);
-        vkCmdBindDescriptorSets(F->cb, bp, pl.layout, first, n, run, 0, nullptr);
+        vkCmdBindDescriptorSets(F->cb, bp, pl.layout, first, n, run, dyn.n, dyn.v);
         if (n > 1) ft::split_count(ft::kCntMerged, n - 1);
         n = 0;
+        dyn.n = 0;
     };
     for (uint32_t set = 0; set < 4; ++set) {
         if (!pl.has_set[set]) { flush(); continue; }
-        VkDescriptorSet ds = build_set(pl, set);
+        VkDescriptorSet ds = build_set(pl, set, dyn);
         if (!ds) { flush(); continue; }
         if (!n) first = set;
         run[n++] = ds;

@@ -616,6 +616,16 @@ const ProgLayout* prog_layout(const ShaderInfo* const stages[6]) {
     std::sort(pl.bindings.begin(), pl.bindings.end(), [](const BindingDesc& a, const BindingDesc& b) {
         return a.set != b.set ? a.set < b.set : a.binding < b.binding;
     });
+    // [nvn] ubo_dynamic: single uniform buffers become dynamic ones while the device's count per pipeline layout lasts
+    // (maxDescriptorSetUniformBuffersDynamic, 8 at least); the game's uniform blocks first, they are what moves between two draws
+    uint32_t dynamic_left = ubo_dynamic_max();
+    for (const bool blocks : {true, false})
+        for (BindingDesc& d : pl.bindings) {
+            const DescriptorBinding& b = d.shader->refl.bindings[d.index];
+            if (!dynamic_left || d.dynamic || d.type != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || b.count > 1 || (b.nvn.source == NvnSource::UniformBlock) != blocks) continue;
+            d.dynamic = true;
+            --dynamic_left;
+        }
     std::vector<VkDescriptorSetLayoutBinding> lbs[4];
     std::string sig;                                   // the descriptors of the program, as bytes: the key of the shared layout
     for (int set = 0; set < 4; ++set) {
@@ -623,7 +633,7 @@ const ProgLayout* prog_layout(const ShaderInfo* const stages[6]) {
             if (d.set != static_cast<uint32_t>(set)) continue;
             VkDescriptorSetLayoutBinding b = {};
             b.binding = d.binding;
-            b.descriptorType = d.type;
+            b.descriptorType = d.layout_type();
             b.descriptorCount = std::max<uint32_t>(1, d.shader->refl.bindings[d.index].count);
             b.stageFlags = d.stages;
             lbs[set].push_back(b);

@@ -106,8 +106,12 @@ uint64_t current_serial();        // the serial of the submission being recorded
 bool gpass_on();
 void gpass_stamp(Frame& f, const char* label, uint32_t arg = 0);
 
-// ---- descriptors ([nvn] set_reuse; read once, nvn_gpu.cpp) ---------------------------------------------------------------------
+// ---- descriptors ([nvn] set_reuse, ubo_dynamic; read once, nvn_gpu.cpp) ----------------------------------------------------------
 bool set_reuse_on();              // a descriptor set whose bindings did not change since the last draw is not resolved again (build_set)
+// How many uniform buffers of one program are bound as dynamic uniform buffers (prog_layout chooses them, build_set_resolved passes their
+// offsets at the bind); 0 = none, every uniform buffer's offset is part of its descriptor set.
+constexpr uint32_t kMaxDynamicUbos = 64;
+uint32_t ubo_dynamic_max();
 
 // ---- barriers ---------------------------------------------------------------------------------------------------------------
 void image_barrier(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImageLayout to, VkImageAspectFlags aspect,
