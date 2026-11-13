@@ -75,7 +75,7 @@ struct Call {
 
 struct State {
     std::mutex mu;
-    bool installed = false;
+    bool installed = false, wanted = false;
     GuestFn orig_create = nullptr, orig_batch = nullptr;
     uint64_t create_addr = 0, batch_addr = 0;
     uint64_t codegen = 0;           // CoreCodegen* seen at the first served batch
@@ -366,7 +366,7 @@ void host_batch(::Ctx* c) {
 void install(const FeatureInstall& in) {
     State& s = st();
     const char* on = std::getenv("NXRT_PKP_NPLN_PROBE");
-    if (s.installed || !on || std::strcmp(on, "1") != 0) return;
+    if (s.installed || s.wanted || !on || std::strcmp(on, "1") != 0) return;
     const char* d = std::getenv("NXRT_PKP_NPLN_DIR");
     const std::string dir = d && *d ? d : "npln_capture";
     std::error_code ec;
@@ -374,22 +374,31 @@ void install(const FeatureInstall& in) {
     npln::init(dir);
     s.create_addr = in.base + kCreateCall;
     s.batch_addr = in.base + kStartBatch;
+    s.wanted = true;
+    NXLOG_I(kTag, "npln probe: wanted, capture in %s (armed at the first game frame)", dir.c_str());
+}
+
+// At install the game's module has not registered its functions yet; the first game frame is early enough (no NPLN call before it).
+void arm() {
+    State& s = st();
+    s.wanted = false;
     s.orig_create = fn_lookup(s.create_addr);
     s.orig_batch = fn_lookup(s.batch_addr);
-    if (!s.orig_create || !s.orig_batch || s.orig_create == &host_create || s.orig_batch == &host_batch) {
+    if (!s.orig_create || !s.orig_batch) {
         NXLOG_E(kTag, "npln probe: CreateCall / start_batch not found as lifted functions; probe off");
         return;
     }
     fn_register(s.create_addr, &host_create);
     fn_register(s.batch_addr, &host_batch);
     s.installed = true;
-    NXLOG_I(kTag, "npln probe: on, capture in %s", dir.c_str());
-    npln::log_line("probe installed: CreateCall %llx, start_batch %llx", static_cast<unsigned long long>(s.create_addr),
+    NXLOG_I(kTag, "npln probe: on");
+    npln::log_line("probe armed: CreateCall %llx, start_batch %llx", static_cast<unsigned long long>(s.create_addr),
                    static_cast<unsigned long long>(s.batch_addr));
 }
 
 void remove() {
     State& s = st();
+    s.wanted = false;
     if (!s.installed) return;
     fn_register(s.create_addr, s.orig_create);
     fn_register(s.batch_addr, s.orig_batch);
@@ -400,6 +409,7 @@ void remove() {
 }
 
 void game_frame(::Ctx* c) {
+    if (st().wanted) arm();
     if (st().installed) flush(c);
 }
 
