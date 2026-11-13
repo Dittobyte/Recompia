@@ -102,6 +102,18 @@ void echo_in_to_out(const ipc::Request& req);
 // Copy handles belong to the client (see network_common.cpp).
 void close_copied(const ipc::Request&);
 
+// bsd EventFd objects (network_eventfd.cpp): local 64-bit counters behind descriptors 0x200..0x2FF, as Linux eventfd(2). Answers are
+// (ret, errno) in Linux numbers like vsock. poll: every descriptor >= 0 in the set must be one of these (else its revents is POLLNVAL).
+namespace eventfd {
+bool is(int fd);
+vsock::Ret create(uint64_t initial, int flags);
+vsock::Ret close(int fd);
+vsock::Ret read(int fd, void* out, size_t n);
+vsock::Ret write(int fd, const void* in, size_t n);
+vsock::Ret fcntl(int fd, int cmd, int arg);
+vsock::Ret poll(coop_pollfd* fds, size_t n, int timeout_ms);
+}  // namespace eventfd
+
 // Service factories, one per network_*.cpp; register_network() (network.cpp) registers them.
 std::shared_ptr<ipc::Service> make_nifm_static();
 std::shared_ptr<ipc::Service> make_bsd();

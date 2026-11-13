@@ -132,12 +132,18 @@ uint32_t bsd_poll(ipc::Request& req, ipc::Response& rsp) {
     coop_node* n = ldn_native_node();
     std::vector<coop_pollfd> fds(nfds <= 4096 ? nfds : 0);
     const uint64_t want = fds.size() * sizeof(coop_pollfd);
-    bool virt = n && !fds.empty() && buf_read(req.in_buf(0), fds.data(), want) == want;
-    bool any = false;
+    const bool got = !fds.empty() && buf_read(req.in_buf(0), fds.data(), want) == want;
+    bool virt = n && got, any = false, events = got;
     for (const coop_pollfd& p : fds) {
         if (p.fd < 0) continue;
         any = true;
         if (!virt || !coop_fd(p.fd)) virt = false;
+        if (!eventfd::is(p.fd)) events = false;
+    }
+    if (events && any) {   // a set of EventFd descriptors only (a library's own wakeup descriptor)
+        const vsock::Ret r = eventfd::poll(fds.data(), fds.size(), timeout);
+        if (!r.err) buf_write(req.out_buf(0), fds.data(), want);
+        return bsd_ret(rsp, r);
     }
     if (!virt || !any) return bsd_ret(rsp, {-1, kBsdNetDown});
     const vsock::Ret r = coop_r(coop_vnet_poll(n, fds.data(), fds.size(), timeout));
@@ -280,6 +286,7 @@ void add_bsd_udp(ipc::Service& s) {
         return 0;
     });
     cmd(s, "bsd", 20, "Fcntl", [](ipc::Request& req, ipc::Response& rsp) -> uint32_t {
+        if (eventfd::is(req.arg<int32_t>(0))) return bsd_ret(rsp, eventfd::fcntl(req.arg<int32_t>(0), req.arg<int32_t>(4), req.arg<int32_t>(8)));
         if (coop_node* n = coop_fd(req.arg<int32_t>(0))) {
             const int c = req.arg<int32_t>(4);
             int v = req.arg<int32_t>(8);
@@ -303,17 +310,28 @@ void add_bsd_udp(ipc::Service& s) {
         return bsd_ret(rsp, vsock::stack().shutdown(req.arg<int32_t>(0), req.arg<int32_t>(4)));
     });
     cmd(s, "bsd", 24, "Write", [](ipc::Request& req, ipc::Response& rsp) -> uint32_t {
+        if (eventfd::is(req.arg<int32_t>(0)))
+            return bsd_ret(rsp, eventfd::write(req.arg<int32_t>(0), buf_ptr(req.in_buf(0)), static_cast<size_t>(req.in_buf(0).size)));
         if (coop_node* n = coop_fd(req.arg<int32_t>(0))) return coop_send(rsp, n, req.arg<int32_t>(0), 0, req.in_buf(0), nullptr);
         return bsd_send(rsp, req.arg<int32_t>(0), 0, req.in_buf(0), nullptr);
     });
     cmd(s, "bsd", 25, "Read", [](ipc::Request& req, ipc::Response& rsp) -> uint32_t {
+        if (eventfd::is(req.arg<int32_t>(0)))
+            return bsd_ret(rsp, eventfd::read(req.arg<int32_t>(0), buf_mut(req.out_buf(0)), static_cast<size_t>(req.out_buf(0).size)));
         if (coop_node* n = coop_fd(req.arg<int32_t>(0))) return coop_recv(rsp, n, req.arg<int32_t>(0), 0, req.out_buf(0), nullptr);
         return bsd_recv(rsp, req.arg<int32_t>(0), 0, req.out_buf(0), nullptr);
     });
     cmd(s, "bsd", 26, "Close", [](ipc::Request& req, ipc::Response& rsp) -> uint32_t {
+        if (eventfd::is(req.arg<int32_t>(0))) return bsd_ret(rsp, eventfd::close(req.arg<int32_t>(0)));
         if (coop_node* n = coop_fd(req.arg<int32_t>(0))) return bsd_ret(rsp, coop_r(coop_vnet_close(n, req.arg<int32_t>(0))));
         return bsd_ret(rsp, vsock::stack().close(req.arg<int32_t>(0)));
     });
+    // EventFd (Switchbrew: u64 initial value, i32 flags) and its NoSf twin: a local counter descriptor (network_eventfd.cpp).
+    auto event_fd = [](ipc::Request& req, ipc::Response& rsp) -> uint32_t {
+        return bsd_ret(rsp, eventfd::create(req.arg<uint64_t>(0), req.arg<int32_t>(8)));
+    };
+    cmd(s, "bsd", 31, "EventFd", event_fd);
+    cmd(s, "bsd", 39, "NoSfEventFd", event_fd);
     cmd(s, "bsd", 5, "Select", bsd_select);
     cmd(s, "bsd", 6, "Poll", bsd_poll);
 }
@@ -340,7 +358,6 @@ std::shared_ptr<ipc::Service> make_bsd() {
             {28, "GetResourceStatistics", K::Zeros, 0, 8},
             {29, "RecvMMsg", K::Errno},
             {30, "SendMMsg", K::Errno},
-            {31, "EventFd", K::Errno},
             {32, "RegisterResourceStatisticsName", K::U32, 0},
             {33, "RegisterClientShared", K::U32, 0},
             {34, "GetSocketStatistics", K::Errno},
@@ -348,7 +365,6 @@ std::shared_ptr<ipc::Service> make_bsd() {
             {36, "Cmd36", K::U32, 0},            // Switchbrew: 4 bytes out, stubbed to 0 on NX
             {37, "SetSocketBufferAttribute", K::Errno},
             {38, "Cmd38", K::Errno},            // no name in Switchbrew's table
-            {39, "NoSfEventFd", K::Errno},
             {40, "ShutdownAllSockets", K::Errno},
             {41, "Cmd41", K::Errno},
             {42, "SendMMsgNoMem", K::Errno},
