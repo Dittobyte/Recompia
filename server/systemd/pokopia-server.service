@@ -1,0 +1,26 @@
+# Pokopia Recomp dedicated server: the game hosting Link Play with nobody at it (docs/server.md).
+# install.sh fills in @USER@, @GAME_DIR@ and @SERVER_DIR@.
+[Unit]
+Description=Pokopia Recomp dedicated server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@GAME_DIR@
+EnvironmentFile=@SERVER_DIR@/server.env
+ExecStart=@SERVER_DIR@/run-server.sh
+# The game ends itself with exit code 3 (not hosting for server_stuck_minutes) or 4 (no game frame for two minutes); a crash ends it
+# with another code. Every one of them is a restart.
+Restart=always
+RestartSec=15
+# Do not give up after a run of quick failures (a relay that is down for a while): keep trying every RestartSec.
+StartLimitIntervalSec=0
+# The game shuts down slowly and has nothing to save on the way out that it has not saved already.
+TimeoutStopSec=30
+KillMode=mixed
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

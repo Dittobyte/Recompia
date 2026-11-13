@@ -1,0 +1,9 @@
+# Pokopia Recomp dedicated server: restarts the server when its health file has gone stale (a game frozen past what it notices itself).
+# Run by pokopia-server-watchdog.timer. install.sh fills in @SERVER_DIR@.
+[Unit]
+Description=Pokopia Recomp dedicated server health check
+
+[Service]
+Type=oneshot
+EnvironmentFile=@SERVER_DIR@/server.env
+ExecStart=@SERVER_DIR@/check-health.sh
