@@ -301,6 +301,64 @@ Pb apply_write_locked(State& s, std::string_view op) {
     return result;
 }
 
+// Ugcstore CommitDocuments {1 tenant, 2 write_operations*}: WriteOperation {1 update_document {1 Document, 2 update_mask}, 2 delete_document
+// {1 name}, 6 transform_document, 3 set_attachment {1 parent, 2 body, 4 mime_type}, 4 unset_attachment {1 parent}, 5 import_attachment
+// {1 parent, 2 uri}}; WriteResult {1 update_time, 2 transform_results*}. Attachments are kept as the document "<parent>@attachment" with
+// one bytes value "body", so a later run can see what the game uploaded.
+Pb ugc_commit_locked(State& s, std::string_view request) {
+    Pb resp;
+    const int64_t t = now_s();
+    for (std::string_view op : all(request, 2)) {
+        std::vector<Field> fs;
+        parse(op, fs);
+        for (const Field& f : fs) {
+            if (f.num == 1) {
+                const std::string_view document = first(f.data, 1), mask = first(f.data, 2);
+                const std::string name(first(document, 1));
+                Doc& d = s.store[name];
+                if (!d.create) d.create = t;
+                d.update = t;
+                const std::vector<std::string_view> paths = all(mask, 1);
+                if (!paths.empty() && !(paths.size() == 1 && paths[0] == "*")) {
+                    Doc in;
+                    read_doc_fields(document, in, true);
+                    for (std::string_view path : paths) {
+                        auto it = in.fields.find(std::string(path));
+                        if (it == in.fields.end()) d.fields.erase(std::string(path)); else d.fields[it->first] = it->second;
+                    }
+                } else {
+                    read_doc_fields(document, d, true);
+                }
+                log_line("  ugcstore: update %s (%zu fields)", name.c_str(), d.fields.size());
+            } else if (f.num == 2) {
+                const std::string name(first(f.data, 1));
+                s.store.erase(name);
+                log_line("  ugcstore: delete %s", name.c_str());
+            } else if (f.num == 3) {
+                const std::string name = std::string(first(f.data, 1)) + "@attachment";
+                Doc& d = s.store[name];
+                if (!d.create) d.create = t;
+                d.update = t;
+                Pb v;
+                v.bytes(8, first(f.data, 2));   // common.Value bytes_value
+                d.fields["body"] = v.b;
+                log_line("  ugcstore: attachment %s, %zu bytes, mime '%s'", name.c_str(), first(f.data, 2).size(),
+                         std::string(first(f.data, 4)).c_str());
+            } else if (f.num == 4) {
+                s.store.erase(std::string(first(f.data, 1)) + "@attachment");
+            } else {
+                log_line("  ugcstore: write operation %u not applied", f.num);
+            }
+            Pb wr;
+            wr.msg(1, timestamp(t));
+            resp.msg(1, wr);
+        }
+    }
+    resp.msg(2, timestamp(t));
+    save_store_locked(s);
+    return resp;
+}
+
 Pb write_ops_locked(State& s, std::string_view request) {
     Pb resp;
     for (std::string_view op : all(request, 1)) resp.msg(1, apply_write_locked(s, op));
@@ -385,6 +443,44 @@ Reply builtin_locked(State& s, const std::string& name, const std::string& req) 
         }
         save_store_locked(s);
         m.msg(1, timestamp(now_s()));
+    } else if (name == "Ugcstore.GetDocument") {
+        const std::string doc(first(req, 1));
+        auto it = s.store.find(doc);
+        if (it == s.store.end()) { r.status = 5; r.details = "NotFound. reason: document not found"; return r; }
+        m = encode_doc(doc, it->second);
+    } else if (name == "Ugcstore.CommitDocuments") {
+        m = ugc_commit_locked(s, req);
+    } else if (name == "Ugcstore.CreateDocumentShortAlias") {   // {1 parent, 2 DocumentShortAlias {1 name, 2 document, 3 scope}}
+        const std::string_view alias = first(req, 2);
+        std::string an(first(alias, 1));
+        if (an.empty()) an = std::string(first(req, 1)) + "/documentShortAliases/STANDN01";
+        Doc& d = s.store["@alias/" + an];
+        d.create = d.update = now_s();
+        Pb doc, scope;
+        doc.bytes(7, first(alias, 2));
+        scope.bytes(7, first(alias, 3));
+        d.fields["document"] = doc.b;
+        d.fields["scope"] = scope.b;
+        save_store_locked(s);
+        m.bytes(1, an).bytes(2, first(alias, 2)).bytes(3, first(alias, 3));
+    } else if (name == "Ugcstore.GetDocumentShortAlias") {
+        auto it = s.store.find("@alias/" + std::string(first(req, 1)));
+        if (it == s.store.end()) { r.status = 5; r.details = "NotFound. reason: alias not found"; return r; }
+        m.bytes(1, first(req, 1)).bytes(2, first(it->second.fields["document"], 7)).bytes(3, first(it->second.fields["scope"], 7));
+    } else if (name == "Ugcstore.BulkGetDocumentShortAliases") {
+        for (std::string_view q : all(req, 1)) {
+            Pb res;
+            auto it = s.store.find("@alias/" + std::string(first(q, 1)));
+            if (it == s.store.end()) res.bytes(2, first(q, 1));
+            else {
+                Pb a;
+                a.bytes(1, first(q, 1)).bytes(2, first(it->second.fields["document"], 7)).bytes(3, first(it->second.fields["scope"], 7));
+                res.msg(1, a);
+            }
+            m.msg(1, res);
+        }
+    } else if (name == "Ugcstore.IssueUploadUri" || name == "Ugcstore.IssueAttachmentUri") {
+        m.bytes(1, "https://standin.invalid/ugc/" + std::to_string(s.next_tx++));
     } else if (name == "Gamesync.BeginTransaction") {
         m.bytes(1, "standin-tx-" + std::to_string(s.next_tx++));
     }
@@ -457,10 +553,25 @@ void stream_open(const std::string& path, std::deque<std::string>& out) {
     }
 }
 
-void stream_write(const std::string& path, const std::string& request, std::deque<std::string>& out) {
-    if (short_name(path) != "Gamesync.KeepUserSession") return;
+bool stream_write(const std::string& path, const std::string& request, std::deque<std::string>& out) {
+    const std::string name = short_name(path);
     State& s = st();
     std::lock_guard<std::mutex> lk(s.mu);
+    if (name == "Ugcstore.BulkGetDocuments") {   // {1 parent, 2 names*}: one {1 found | 2 missing, 4 read_time} per name, then the end
+        for (std::string_view n : all(request, 2)) {
+            Pb r;
+            auto it = s.store.find(std::string(n));
+            if (it == s.store.end()) r.bytes(2, n); else r.msg(1, encode_doc(it->first, it->second));
+            r.msg(4, timestamp(now_s()));
+            out.push_back(r.b);
+        }
+        return true;
+    }
+    if (name == "Ugcstore.RunQuery") {           // no query engine: no results, and the capture shows the query
+        log_line("  ugcstore: RunQuery answered with no results");
+        return true;
+    }
+    if (name != "Gamesync.KeepUserSession") return false;
     std::vector<Field> fs;
     parse(request, fs);
     for (const Field& f : fs) {
@@ -499,6 +610,7 @@ void stream_write(const std::string& path, const std::string& request, std::dequ
             out.push_back(r.b);
         }
     }
+    return false;
 }
 
 void stream_poll(const std::string& path, std::deque<std::string>& out) {

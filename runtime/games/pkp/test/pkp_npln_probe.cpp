@@ -304,7 +304,7 @@ void host_batch(::Ctx* c) {
 
     std::deque<std::string> out;
     if (first_batch && type != kUnary) npln::stream_open(path, out);
-    bool client_closed = false, have_request = false;
+    bool client_closed = false, have_request = false, answered_in_full = false;
     npln::Reply reply;
     // pass 1: what the client sends
     for (uint64_t i = 0; i < nops; ++i) {
@@ -317,7 +317,7 @@ void host_batch(::Ctx* c) {
             read_byte_buffer(rd<uint64_t>(op + kOpData), req);
             npln::log_message("request", path, req);
             if (type == kUnary) { reply = npln::unary(path, req); have_request = true; }
-            else npln::stream_write(path, req, out);
+            else answered_in_full = npln::stream_write(path, req, out) || answered_in_full;
         }
     }
     Held h;
@@ -329,6 +329,10 @@ void host_batch(::Ctx* c) {
         if (have_request) { cl.reply = reply; cl.replied = true; }
         if (first_batch && type == kServerStream && !out.empty()) cl.end_when_drained = true;
         for (std::string& m : out) cl.outbox.push_back(std::move(m));
+        if (answered_in_full) {
+            cl.end_when_drained = true;
+            if (cl.outbox.empty()) cl.ended = true;
+        }
         if (client_closed && type == kBidi) cl.ended = true;   // WritesDone on a bidi stream: finish it
         reply = cl.reply;
         // pass 2: what the client waits for

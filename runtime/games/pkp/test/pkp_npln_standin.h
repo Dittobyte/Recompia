@@ -33,9 +33,9 @@ void log_message(const char* what, const std::string& path, const std::string& b
 Reply unary(const std::string& path, const std::string& request);
 
 // A stream call. open() runs once, at the first batch of the call; write() once per client message. Both append the server messages to
-// send, in order, to `out`.
+// send, in order, to `out`. write() returns true when the stream ends after those messages (a server stream answered in full).
 void stream_open(const std::string& path, std::deque<std::string>& out);
-void stream_write(const std::string& path, const std::string& request, std::deque<std::string>& out);
+bool stream_write(const std::string& path, const std::string& request, std::deque<std::string>& out);
 // Server-initiated messages since the last poll (KeepUserSession: document changes after a write to a watched document).
 void stream_poll(const std::string& path, std::deque<std::string>& out);
 
