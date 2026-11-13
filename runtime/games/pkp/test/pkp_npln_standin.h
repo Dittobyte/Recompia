@@ -23,6 +23,7 @@ struct Reply {
     uint32_t status = 0;      // grpc status code; nonzero: no message is sent
     std::string message;      // serialized protobuf (may be empty = all defaults)
     std::string details;      // status details text
+    std::string details_bin;  // trailing metadata grpc-status-details-bin: a google.rpc.Status with an NError (filled by unary())
 };
 
 void init(const std::string& dir);                  // opens the capture log, loads the store

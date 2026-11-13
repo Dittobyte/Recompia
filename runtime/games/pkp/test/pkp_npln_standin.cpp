@@ -446,7 +446,11 @@ Reply builtin_locked(State& s, const std::string& name, const std::string& req) 
     } else if (name == "Ugcstore.GetDocument") {
         const std::string doc(first(req, 1));
         auto it = s.store.find(doc);
-        if (it == s.store.end()) { r.status = 5; r.details = "NotFound. reason: document not found"; return r; }
+        if (it == s.store.end()) {
+            r.status = 5;
+            r.details = "NotFound. reason: \"Document:\"" + doc + "\" Not Found\"";
+            return r;
+        }
         m = encode_doc(doc, it->second);
     } else if (name == "Ugcstore.CommitDocuments") {
         m = ugc_commit_locked(s, req);
@@ -524,6 +528,20 @@ void log_message(const char* what, const std::string& path, const std::string& b
     std::fflush(s.log);
 }
 
+// What NPLN's services attach to an error (seen by the open servers on a console capture; a bare NOT_FOUND made a client retry without
+// end): trailing metadata grpc-status-details-bin = google.rpc.Status {1 code, 2 message, 3 details: Any {1 type_url, 2 value}} with an
+// nn.npln.errdetails.NError {1 trace_id (32 hex), <code's detail field> = 0 (GENERIC), 19 a 16-hex id}. The NError detail field number is
+// the grpc status code + 1 (CANCELLED 1 -> field 2 ... UNAUTHENTICATED 16 -> field 17).
+std::string status_details(uint32_t code, const std::string& message) {
+    Pb ne, any, st;
+    ne.bytes(1, "5374616e64696e000000000000000001");
+    if (code >= 1 && code <= 16) ne.u(code + 1, 0);
+    ne.bytes(19, "5374616e64696e01");
+    any.bytes(1, "type.googleapis.com/nn.npln.errdetails.NError").bytes(2, ne.b);
+    st.u(1, code).bytes(2, message).msg(3, any);
+    return st.b;
+}
+
 Reply unary(const std::string& path, const std::string& request) {
     State& s = st();
     const std::string name = short_name(path);
@@ -539,6 +557,7 @@ Reply unary(const std::string& path, const std::string& request) {
         std::lock_guard<std::mutex> lk(s.mu);
         r = builtin_locked(s, name, request);
     }
+    if (r.status != 0) r.details_bin = status_details(r.status, r.details);
     return r;
 }
 

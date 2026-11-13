@@ -59,6 +59,7 @@ struct Held {                       // a batch whose completion waits for a serv
     uint64_t tag = 0;
     uint64_t recv_dst = 0;          // grpc_byte_buffer** of a RECV_MESSAGE, or 0
     uint64_t status = 0, details = 0, errstr = 0;   // RECV_STATUS_ON_CLIENT pointers, status == 0 if none
+    uint64_t trailing = 0;          // its trailing grpc_metadata_array*
 };
 
 struct Call {
@@ -181,6 +182,31 @@ uint64_t make_byte_buffer(::Ctx* c, uint64_t codegen, const std::string& bytes) 
     const uint64_t bb = run(c, nullptr, codegen_fn(codegen, kSlotRawBufferCreate), {codegen, slice, 1}, 0, sp);
     run(c, nullptr, codegen_fn(codegen, kSlotFree), {codegen, mem}, 0, sp);
     return bb;
+}
+
+// A slice holding a copy of `bytes`, made by gRPC (CoreCodegen slot 49), written to guest memory at `dst` (0x20 bytes).
+void make_slice(::Ctx* c, uint64_t codegen, uint64_t dst, const std::string& bytes) {
+    const uint64_t sp = scratch(c), mem = run(c, nullptr, codegen_fn(codegen, kSlotMalloc), {codegen, bytes.size() ? bytes.size() : 1}, 0, sp);
+    std::memset(reinterpret_cast<void*>(dst), 0, 0x20);
+    if (!ok(mem, 1)) return;
+    if (!bytes.empty()) std::memcpy(reinterpret_cast<void*>(mem), bytes.data(), bytes.size());
+    run(c, nullptr, codegen_fn(codegen, kSlotSliceFromCopied), {codegen, mem, bytes.size()}, dst, sp);
+    run(c, nullptr, codegen_fn(codegen, kSlotFree), {codegen, mem}, 0, sp);
+}
+
+// Trailing metadata: one grpc-status-details-bin entry. grpc_metadata_array is {count, capacity, grpc_metadata*}; a grpc_metadata is
+// 0x68 bytes {grpc_slice key, grpc_slice value, ...} (the stride log_metadata found in the game's own arrays). The entry array comes from
+// gpr_malloc, which is what grpc_metadata_array_destroy frees; the two slices are not released by anyone (a probe-only leak).
+void write_trailing(::Ctx* c, uint64_t codegen, uint64_t array, const std::string& details_bin) {
+    if (details_bin.empty() || !ok(array, 0x18)) return;
+    const uint64_t md = run(c, nullptr, codegen_fn(codegen, kSlotMalloc), {codegen, 0x68}, 0, scratch(c));
+    if (!ok(md, 0x68)) return;
+    std::memset(reinterpret_cast<void*>(md), 0, 0x68);
+    make_slice(c, codegen, md, "grpc-status-details-bin");
+    make_slice(c, codegen, md + 0x20, details_bin);
+    wr<uint64_t>(array, 1);
+    wr<uint64_t>(array + 8, 1);
+    wr<uint64_t>(array + 0x10, md);
 }
 
 void write_status(::Ctx* c, uint64_t codegen, const Held& h, uint32_t code, const std::string& details) {
@@ -341,6 +367,7 @@ void host_batch(::Ctx* c) {
             const uint32_t kind = rd<uint32_t>(op);
             if (kind == kOpRecvMsg) { h.recv_dst = rd<uint64_t>(data); hold = hold || type != kUnary; }
             else if (kind == kOpRecvStatus) {
+                h.trailing = rd<uint64_t>(data);
                 h.status = rd<uint64_t>(data + 8);
                 h.details = rd<uint64_t>(data + 0x10);
                 h.errstr = rd<uint64_t>(data + 0x18);
@@ -356,7 +383,10 @@ void host_batch(::Ctx* c) {
             else npln::log_line("reply   %s status %u %s", path.c_str(), reply.status, reply.details.c_str());
             wr<uint64_t>(h.recv_dst, reply.status == 0 ? make_byte_buffer(c, codegen, reply.message) : 0);
         }
-        if (h.status) write_status(c, codegen, h, reply.status, reply.details);
+        if (h.status) {
+            write_status(c, codegen, h, reply.status, reply.details);
+            write_trailing(c, codegen, h.trailing, reply.details_bin);
+        }
     }
     if (!hold) {
         const ::Ctx saved = *c;
