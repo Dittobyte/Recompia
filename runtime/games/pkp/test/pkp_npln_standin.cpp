@@ -375,7 +375,9 @@ std::string fake_jwt(std::string_view tag) {
 }
 
 // The game parses resource names: a user is "tenants/<tenant>/users/<id>" (0x710133e1c0 aborts on anything else).
-std::string user_name(const State& s) { return s.tenant + "/users/standin0000000001"; }
+// The id itself must be "u-" + lower-case base32 (a-z2-7), under 29 characters: the game decodes it to its 17-byte user id (0x7101633460)
+// and raises KTGL_ONLINE_E_APPLICATION_FAILED_TO_GET_NPLN_USER_ID (application error 9024) when it does not parse. Real ids have 26.
+std::string user_name(const State& s) { return s.tenant + "/users/u-standinaaaaaaaaaaaaaaaaaaa"; }
 
 // "tenants/<id>" out of a resource name that starts with it, kept for the names this stand-in makes.
 void note_tenant(State& s, std::string_view name) {
