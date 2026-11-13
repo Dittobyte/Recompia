@@ -20,6 +20,7 @@
 #include "nxrt/log.h"
 #include "core/pkp_layout.h"
 #include "tt_internal.h"
+#include "pkp_session_trap.inc"
 
 namespace nxrt::tt::pkp {
 namespace {
@@ -52,6 +53,7 @@ uint64_t rd64(uint64_t a) { uint64_t v = 0; rd(a, &v); return v; }
 bool read_state(GameState* out) {
     GameState g;
     const uint64_t base = game_base();
+    sess_trap::frame(base);
     const uint64_t mgr = rd64(base + kPlayerManager);
     const uint64_t player = mgr ? rd64(mgr + kManagerPlayer) : 0;
     const uint64_t save = rd64(base + kSaveRoot);

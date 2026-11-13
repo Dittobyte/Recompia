@@ -102,6 +102,13 @@ inline constexpr Spec kSpecs[] = {
                         "With pokemon_cap_50: how many Pokemon can live in the town; visitors and spawns share the game's 64 actor slots.")),
     b(OptionsMenu, "options_menu", true, "The PC settings as tabs and rows of the game's own Settings screen."),
     s(EventsFile, "events_file", "pokopia_events.tsv", "", "The Events tab's list: one event per line, start date, end date and name, separated by tabs."),
+    b(Server, "server", false, "Dedicated server: with nobody at the game, load the save, host Link Play (Invite Others to Visit, Local connection, no Link Code) and keep hosting."),
+    s(ServerName, "server_name", "Recompia Official Server", "", "Dedicated server: the host name visitors see in Visit a Friend (at most 32 bytes)."),
+    s(ServerLog, "server_log", "server.log", "", "Dedicated server: its own log file (joins, refusals, session changes, stats); empty: pkp.log only."),
+    s(ServerHealthFile, "server_health_file", "server-health.txt", "", "Dedicated server: a file rewritten every 10 s while the game runs, for a watchdog; empty: none."),
+    i(ServerStatsSeconds, "server_stats_s", 60, 0, 3600, "Dedicated server: a stats line in its log every so many seconds (0: none)."),
+    i(ServerStuckMinutes, "server_stuck_minutes", 10, 1, 1440, "Dedicated server: not hosting for this long, the process ends with exit code 3 so its supervisor restarts it."),
+    s(ServerPcSpot, "server_pc_spot", "", "", "Dedicated server: where to stand to use the house PC, \"x z heading\" (the log prints the position at start); empty: it already does."),
 };
 static_assert(sizeof(kSpecs) / sizeof(kSpecs[0]) == static_cast<size_t>(Count), "one Spec per Key");
 

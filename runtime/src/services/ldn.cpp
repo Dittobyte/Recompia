@@ -11,6 +11,7 @@
 #include "nxrt/log.h"
 #include "nxrt/services.h"
 #include "nxrt/services_api.h"
+#include "nxrt/text.h"
 #include "ldn_backend.h"
 #include "ldn_native.h"
 #include "services_internal.h"
@@ -85,6 +86,22 @@ std::vector<std::string> coop_mods() {
     return m;
 }
 bool native_protocol() { return services::native_protocol(); }
+void set_host_name(const std::string& name) {
+    ServerHooks& h = server_hooks();
+    std::lock_guard<std::mutex> lk(h.mu);
+    h.host_name = name.substr(0, text::utf8_cut(name, 32));
+}
+std::string host_name() {
+    ServerHooks& h = server_hooks();
+    std::lock_guard<std::mutex> lk(h.mu);
+    return h.host_name;
+}
+void set_link_listener(LinkListener fn, void* user) {
+    ServerHooks& h = server_hooks();
+    std::lock_guard<std::mutex> lk(h.mu);
+    h.listener = fn;
+    h.user = user;
+}
 }  // namespace ldnapi
 
 }  // namespace nxrt::services

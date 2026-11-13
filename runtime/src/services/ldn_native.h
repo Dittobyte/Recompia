@@ -3,6 +3,8 @@
 #pragma once
 #include <array>
 #include <atomic>
+#include <cstdio>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -132,8 +134,13 @@ private:
     uint32_t close_access_point(ipc::Request&, ipc::Response&) { return left(coop_ldn_close_ap(n_)); }
     uint32_t create_network(ipc::Request& req, ipc::Response&) {
         const SecurityConfig sec = arg_at<SecurityConfig>(req, 0);
-        const UserConfig user = arg_at<UserConfig>(req, kCreateUser);
+        UserConfig user = arg_at<UserConfig>(req, kCreateUser);
         const NetworkConfig cfg = arg_at<NetworkConfig>(req, kCreateNetCfg);
+        const std::string game_name(user.user_name, strnlen(user.user_name, 32));
+        if (const std::string name = host_name_or(game_name); name != game_name) {   // a dedicated server's name (ldnapi::set_host_name)
+            copy_name(user.user_name, name);
+            NXLOG_I("net", "ldn: CreateNetwork: this host is \"%s\" in the network (the game's name \"%s\")", name.c_str(), game_name.c_str());
+        }
         forget();
         return coop_ldn_create_network(n_, &cfg, &sec, &user);
     }
@@ -142,7 +149,28 @@ private:
         return kDeviceNotAvailable;
     }
     uint32_t destroy_network(ipc::Request&, ipc::Response&) { return left(coop_ldn_destroy_network(n_)); }
-    uint32_t reject(ipc::Request& req, ipc::Response&) { return coop_ldn_reject(n_, req.arg<uint32_t>(0)); }
+    uint32_t reject(ipc::Request& req, ipc::Response&) {
+        const uint32_t ip = req.arg<uint32_t>(0);
+        rejected(ip);
+        return coop_ldn_reject(n_, ip);
+    }
+    // The game removes a station (nn::ldn Reject by its address): a link event with the node and the name it had (ldnapi::LinkEvent).
+    void rejected(uint32_t ip) {
+        ldnapi::LinkEvent e;
+        e.kind = ldnapi::LinkEvent::Kind::GameRejected;
+        NetworkInfo ni{};
+        if (coop_ldn_network_info(n_, &ni) == 0)
+            for (const NodeInfo& nd : ni.ldn.nodes)
+                if (nd.is_connected && nd.ipv4 == ip) {
+                    e.node = nd.node_id;
+                    e.name.assign(nd.user_name, strnlen(nd.user_name, 32));
+                }
+        char a[24];
+        std::snprintf(a, sizeof a, "169.254.%u.%u", (ip >> 8) & 0xff, ip & 0xff);
+        e.address = a;
+        e.reason = "the game removed this player from its session";
+        link_event(e);
+    }
     uint32_t set_advertise_data(ipc::Request& req, ipc::Response&) {
         const ipc::Buffer b = req.in_buf(0);
         if (b.size > vnet::kMaxAdvertise) return kInvalidArgument;

@@ -43,6 +43,18 @@ int16_t wire_version(int16_t game);
 int16_t game_version(int16_t wire);
 uint8_t variant_of(int16_t wire);
 
+// ---- a dedicated server (services_api.h ldnapi set_host_name, set_link_listener) ---------------------------------------------------
+struct ServerHooks {
+    std::mutex mu;
+    std::string host_name;
+    ldnapi::LinkListener listener = nullptr;
+    void* user = nullptr;
+};
+ServerHooks& server_hooks();
+// The name to put in node 0's entry of a network this node creates: the host name when one is set, else the game's UserConfig name.
+std::string host_name_or(const std::string& game_name);
+void link_event(const ldnapi::LinkEvent& e);   // to the listener, when there is one
+
 // ---- ldn_auto_relay.cpp ------------------------------------------------------------------------------------------------
 struct AutoRelay {                // auto mode: one client per relay address, kept across scans
     std::shared_ptr<vnet::Lobby> client;

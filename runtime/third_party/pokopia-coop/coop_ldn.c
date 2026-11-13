@@ -1,4 +1,4 @@
-// From pokopia-native (MIT) windows/src/coop/coop_ldn.c @035bd9c, modified (marked "pokopia-recomp extension: LAN sweep" and "room list")
+// From pokopia-native (MIT) windows/src/coop/coop_ldn.c @035bd9c, modified (marked "pokopia-recomp extension: LAN sweep", "room list" and "peer events")
 // coop ldn (MIT, our own code): the nn::ldn state machine (None 0, Initialized 1, AccessPoint 2, AccessPointCreated 3, Station 4,
 // StationConnected 5), the 0x480 NetworkInfo the host builds, scan and connect over the transport, configuration and address classes. Layouts and
 // result codes follow switchbrew and research/06 §3.1, §4. The host is node 0 at 169.254.S.1; a station with node id k is 169.254.S.(k+1).
@@ -320,23 +320,32 @@ static void host_teardown(coop_node *n, int reason) {   // the network ends: eve
     cmp_host_close(n);
     n->have_info = 0; n->subnet = 0;
 }
-uint32_t cldn_host_join(coop_node *n, conn *c, const uint8_t *netid, const uint8_t *user, uint16_t lcv, uint64_t sec_hash, const char *build, uint64_t mods) {
-    if (n->ls != COOP_LS_AP_CREATED || memcmp(netid, n->info, 0x20)) return COOP_LDN_CONNECT_NOT_FOUND;
-    if (sec_hash != n->sec_hash || n->policy == 1) return COOP_LDN_CONNECT_REJECTED;
-    if (lcv < n->self_lcv) return COOP_LDN_VERSION_TOO_LOW;
-    if (lcv > n->self_lcv) return COOP_LDN_VERSION_TOO_HIGH;
+uint32_t cldn_host_join(coop_node *n, conn *c, const uint8_t *netid, const uint8_t *user, uint16_t lcv, uint64_t sec_hash, const char *build, uint64_t mods,
+                        char *why, size_t whyn) {
+    // pokopia-recomp extension: peer events: each refusal says why in `why`
+    if (n->ls != COOP_LS_AP_CREATED || memcmp(netid, n->info, 0x20)) { snprintf(why, whyn, "not this host's network (it ended or was made again)"); return COOP_LDN_CONNECT_NOT_FOUND; }
+    if (sec_hash != n->sec_hash) { snprintf(why, whyn, "another passphrase (another game)"); return COOP_LDN_CONNECT_REJECTED; }
+    if (n->policy == 1) { snprintf(why, whyn, "the host takes no new players now"); return COOP_LDN_CONNECT_REJECTED; }
+    if (lcv < n->self_lcv) { snprintf(why, whyn, "older game version (LocalCommunicationVersion %u, host %u)", lcv, n->self_lcv); return COOP_LDN_VERSION_TOO_LOW; }
+    if (lcv > n->self_lcv) { snprintf(why, whyn, "newer game version (LocalCommunicationVersion %u, host %u)", lcv, n->self_lcv); return COOP_LDN_VERSION_TOO_HIGH; }
     if (n->build[0] && build[0] && strncmp(n->build, build, 16)) {
         coop_logf(n, "compat: a station runs another game build (%s; this host %s)", build, n->build);
+        snprintf(why, whyn, "another game build (%s, host %s)", build, n->build);
         return COOP_LDN_CONNECT_REJECTED;
     }
     if (mods != n->mods) {
         coop_logf(n, "compat: a station's mods or cheats differ (fingerprint %016llx; this host %016llx%s%s)", (unsigned long long)mods, (unsigned long long)n->mods,
                   n->mods_what[0] ? ": " : "", n->mods_what);
+        snprintf(why, whyn, "other gameplay mods (fingerprint %016llx, host %016llx%s%s)", (unsigned long long)mods, (unsigned long long)n->mods,
+                 n->mods_what[0] ? ": " : "", n->mods_what);
         return COOP_LDN_CONNECT_REJECTED;
     }
     int used = 1, taken[LDN_NODES] = {1};
     for (int i = 0; i < HOST_CONNS; i++) if (n->hc[i].state == CONN_READY && n->hc[i].node > 0) { used++; taken[n->hc[i].node] = 1; }
-    if (used >= n->netcfg[0x12] || used >= LDN_NODES) return COOP_LDN_TOO_MANY_PLAYERS;
+    if (used >= n->netcfg[0x12] || used >= LDN_NODES) {
+        snprintf(why, whyn, "the room is full (%d of %d players)", used, n->netcfg[0x12] < LDN_NODES ? n->netcfg[0x12] : LDN_NODES);
+        return COOP_LDN_TOO_MANY_PLAYERS;
+    }
     int id = 1; while (taken[id]) id++;
     c->node = id; c->lcv = lcv; memcpy(c->user, user, 0x30); c->user[0x20] = 0;
     cplat_random(&c->token, sizeof c->token);

@@ -423,6 +423,13 @@ Pokopia's own keys, in the `[pkp]` section of the game ini (`pkp.ini`; `nxrt.ini
 | `pkp` | `pokemon_cap_limit` | `31` | `25` to `64` (clamped into it) | `NXRT_PKP_POKEMON_CAP_LIMIT` | With pokemon_cap_50: how many Pokemon can live in the town; visitors and spawns share the game's 64 actor slots. Next start. |
 | `pkp` | `options_menu` | `1` | `1` `0` | `NXRT_PKP_OPTIONS_MENU` | The PC settings as tabs and rows of the game's own Settings screen. Next start. |
 | `pkp` | `events_file` | `pokopia_events.tsv` | text | `NXRT_PKP_EVENTS_FILE` | The Events tab's list: one event per line, start date, end date and name, separated by tabs. Next start. |
+| `pkp` | `server` | `0` | `1` `0` | `NXRT_PKP_SERVER` | Dedicated server: with nobody at the game, load the save, host Link Play (Invite Others to Visit, Local connection, no Link Code) and keep hosting. Next start. |
+| `pkp` | `server_name` | `Recompia Official Server` | text | `NXRT_PKP_SERVER_NAME` | Dedicated server: the host name visitors see in Visit a Friend (at most 32 bytes). Next start. |
+| `pkp` | `server_log` | `server.log` | text | `NXRT_PKP_SERVER_LOG` | Dedicated server: its own log file (joins, refusals, session changes, stats); empty: pkp.log only. Next start. |
+| `pkp` | `server_health_file` | `server-health.txt` | text | `NXRT_PKP_SERVER_HEALTH_FILE` | Dedicated server: a file rewritten every 10 s while the game runs, for a watchdog; empty: none. Next start. |
+| `pkp` | `server_stats_s` | `60` | `0` to `3600` (clamped into it) | `NXRT_PKP_SERVER_STATS_S` | Dedicated server: a stats line in its log every so many seconds (0: none). Next start. |
+| `pkp` | `server_stuck_minutes` | `10` | `1` to `1440` (clamped into it) | `NXRT_PKP_SERVER_STUCK_MINUTES` | Dedicated server: not hosting for this long, the process ends with exit code 3 so its supervisor restarts it. Next start. |
+| `pkp` | `server_pc_spot` |  | text | `NXRT_PKP_SERVER_PC_SPOT` | Dedicated server: where to stand to use the house PC, "x z heading" (the log prints the position at start); empty: it already does. Next start. |
 
 <!-- end of the generated game ini keys -->
 

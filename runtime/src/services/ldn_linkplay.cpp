@@ -523,7 +523,7 @@ uint32_t Ldn::create(const SecurityConfig& sec, const UserConfig& user, const Ne
         rc.security_mode = static_cast<uint8_t>(sec.mode);
         rc.pass_hash = vnet::passphrase_hash(sec.passphrase, sec.passphrase_size);
         rc.adv = adv_;
-        user_name_.assign(user.user_name, strnlen(user.user_name, 32));
+        user_name_ = host_name_or(std::string(user.user_name, strnlen(user.user_name, 32)));   // a dedicated server's name (ldnapi)
     }
     vnet::Joined j;
     const int e = lobby->create(rc, &j);

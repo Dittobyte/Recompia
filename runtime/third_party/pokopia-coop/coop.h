@@ -1,4 +1,4 @@
-// From pokopia-native (MIT) windows/src/coop/coop.h @035bd9c, modified (marked "pokopia-recomp extension: LAN sweep" and "room list")
+// From pokopia-native (MIT) windows/src/coop/coop.h @035bd9c, modified (marked "pokopia-recomp extension: LAN sweep", "room list" and "peer events")
 // coop: Pokopia's Link Play "Local Connection" between our native builds (research/06 §5, docs/coop-step1.md, docs/coop-step1c.md). MIT, our own code.
 // One portable C11 module every port's HLE layer calls: `ldn` (the nn::ldn state machine and the 0x480 NetworkInfo), `vnet` (the game's UDP
 // sockets on a virtual 169.254.S.0/24), `mpnet` (the real transport: a star of TCP control links around the host plus UDP for game datagrams)
@@ -16,6 +16,30 @@ extern "C" {
 #endif
 
 typedef struct coop_node coop_node;
+
+// pokopia-recomp extension: peer events: what happens to the stations of a network this node hosts and to its relay room, for a dedicated
+// server's log (coop_hooks.x_peer)
+enum {
+    COOP_XP_JOINING = 1,   // a station asks to join and gets node `node` (name, link)
+    COOP_XP_REFUSED,       // a station's join is refused: code (the nn::ldn result) and why
+    COOP_XP_JOINED,        // the station's ACCEPT went out: it is in the network
+    COOP_XP_REMOVED,       // the host removed the station (code: the disconnect reason; the network ended, or the game's Reject)
+    COOP_XP_LEFT,          // the station left or its link closed
+    COOP_XP_ROOM_OPEN,     // the relay opened this host's room
+    COOP_XP_ROOM_REFUSED,  // the relay refused the room (code: the relay's error, why)
+    COOP_XP_RELAY_DOWN,    // the link to the relay closed while the room was open (why); it is dialled again
+};
+typedef struct coop_peer_event {
+    int kind;              // COOP_XP_*
+    int node;              // the station's node id (1..7), -1 when it has none
+    int link;              // the host's link slot, -1 for the relay events
+    char name[40];         // the station's UserConfig name ("" when unknown)
+    uint32_t ip;           // the link's other end, host order (for a visitor through the relay: the relay); 0: none
+    uint16_t port;
+    uint32_t relay_visitor;   // the relay's id of the visitor (0: a direct link)
+    uint32_t code;
+    char why[160];
+} coop_peer_event;
 
 // HOST: listens on 127.0.0.1 while the game hosts (step 1; an SSH tunnel's end). JOIN: dials one configured host. AUTO: hosts on the LAN while the
 // game hosts and finds LAN hosts with DNS-SD while it scans
@@ -39,6 +63,9 @@ typedef struct coop_hooks {
     // What peers compare before a join (docs/coop-step1c.md), read at Initialize, CreateNetwork, Connect and each join. NULL: unknown, not compared
     const char *(*build)(void *user);                   // main's build ID in hex; the first 16 digits are compared
     uint64_t (*mods)(void *user, char *what, size_t n); // a fingerprint of the active gameplay mods or cheats, 0 = none; what: a short text for logs
+    // pokopia-recomp extension: peer events (coop_peer_event): on the I/O thread with the node lock held, so it must not call into the module.
+    // NULL: none
+    void (*x_peer)(void *user, const coop_peer_event *e);
 } coop_hooks;
 
 typedef struct coop_cfg {
@@ -94,6 +121,7 @@ typedef struct coop_stats {
     int links;              // host: station links up; station: links to hosts up
     int udp_links;          // links whose game datagrams travel over UDP
     uint64_t udp_tx, udp_rx, tcp_tx, tcp_rx;   // game datagrams sent and received per path
+    uint64_t bytes_tx, bytes_rx;               // pokopia-recomp extension: their payload bytes (the game's, every path)
     uint64_t refused_src;   // connections and UDP packets from addresses the scope refuses
     uint64_t refused_join;  // joins refused (network, passphrase, version, build, mods, room)
     uint64_t bad_input;     // malformed frames, packets and records (each closes its link or is dropped)

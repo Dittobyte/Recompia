@@ -29,6 +29,7 @@
 #include "core/pkp_story_hold.h"
 #include "core/pkp_story_pickups.h"
 #include "render/pkp_shoulder_camera.h"
+#include "server/pkp_server.h"
 #include "ui/pkp_sort.h"
 #include "render/pkp_taa.h"
 #include "ui/pkp_title.h"
@@ -56,6 +57,8 @@ constexpr uint64_t kFrameUpdate = 0x1fdcde4;
 // reverse. Before any of them the registry adds its game-frame tick at layout::kFrameStep, so the game-frame callbacks run before play's
 // frame-rate hook at that site, as they did when that hook called them. Where the order matters:
 //   save_uuid           first: its install repairs the save before the game is loaded (pkp_save_uuid.h)
+//   server              after save_uuid, before story_guard: its install gives the save its own player UUID (pkp_server.h) before the game
+//                       or story_guard's copy reads it; its game-frame callback only reads the game (its presses go through the pad)
 //   linkplay            before play: its frame callback (the one-time check of main) runs first in play mode's frame
 //   story_guard         after save_uuid: its install copies the save, which is then the repaired one (pkp_story_guard.h)
 //   story_hold          after story_guard, whose journal it writes to (pkp_story_hold.h)
@@ -87,7 +90,7 @@ constexpr Entry port(const Feature* f) { return {f, {settings::Key::Count, setti
 
 using enum settings::Key;
 constexpr Entry kEntries[] = {
-    port(&kSaveUuidFeature), port(&kLinkplayFeature), port(&kStoryGuardFeature), port(&kStoryHoldFeature), port(&kStoryPickupsFeature), port(&kLinkTripsFeature), port(&kLinkDigSpotsFeature), port(&kModsFeature), port(&kPlayFeature), port(&kKbmFeature),
+    port(&kSaveUuidFeature), port(&kServerFeature), port(&kLinkplayFeature), port(&kStoryGuardFeature), port(&kStoryHoldFeature), port(&kStoryPickupsFeature), port(&kLinkTripsFeature), port(&kLinkDigSpotsFeature), port(&kModsFeature), port(&kPlayFeature), port(&kKbmFeature),
 #if NXRT_TESTTOOLS
     port(&kMovieTestFeature),
 #endif

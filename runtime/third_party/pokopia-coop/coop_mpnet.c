@@ -1,4 +1,4 @@
-// From pokopia-native (MIT) windows/src/coop/coop_mpnet.c @035bd9c, modified (marked "pokopia-recomp extension: relay UDP" and "room list")
+// From pokopia-native (MIT) windows/src/coop/coop_mpnet.c @035bd9c, modified (marked "pokopia-recomp extension: relay UDP", "room list" and "peer events")
 // coop mpnet (MIT, our own code): the real transport, a star around the host (the LDN access point).
 // - Control: one TCP link per station and host, framed messages (u32 length, u8 type, body): HELLO / WELCOME (the coop protocol; the host's build and
 //   mods fingerprint), SCAN_REQ / SCAN_RESP (the host's NetworkInfo and identity), JOIN / ACCEPT / REFUSE (the host checks the network, passphrase,
@@ -258,6 +258,7 @@ void cmp_route(coop_node *n, int from_node, uint32_t src_ip, uint16_t src_port, 
             conn *c = &n->hc[i];
             if (c->state != CONN_READY || c->node <= 0 || c->accept_pending || c->closing || c->node == from_node || !(bc || dst_ip == vip_of(n, c->node))) continue;
             if (!bl) bl = dg_build(n, src_ip, src_port, dst_ip, dst_port, p, len);
+            n->st_bytes_tx += len;   // pokopia-recomp extension: payload bytes
             if (!n->cfg.tcp_only && c->udp_port && n->husock != CSOCK_BAD) { send_udp(n, n->husock, c, U_DGRAM, c->token, c->udp_ip, c->udp_port, bl); n->st_udp_tx++; }
             else if (c->x_on) { x_send(n, c, c->token, bl); n->st_udp_tx++; }   // pokopia-recomp extension: relay UDP
             else { cmp_send_frame(n, c, M_DGRAM, n->scratch + n->uhdr, bl); n->st_tcp_tx++; }
@@ -267,6 +268,7 @@ void cmp_route(coop_node *n, int from_node, uint32_t src_ip, uint16_t src_port, 
         peer *up = cmp_up(n);
         if (!up) return;
         size_t bl = dg_build(n, src_ip, src_port, dst_ip, dst_port, p, len);
+        n->st_bytes_tx += len;   // pokopia-recomp extension: payload bytes
         if (!n->cfg.tcp_only && n->udp_ok && n->susock != CSOCK_BAD) { send_udp(n, n->susock, &up->c, U_DGRAM, n->token, up->ip, up->udp_port, bl); n->st_udp_tx++; }
         else if (up->c.x_on) { x_send(n, &up->c, n->token, bl); n->st_udp_tx++; }   // pokopia-recomp extension: relay UDP
         else { cmp_send_frame(n, &up->c, M_DGRAM, n->scratch + n->uhdr, bl); n->st_tcp_tx++; }
@@ -276,12 +278,14 @@ static void host_dgram(coop_node *n, conn *c, const uint8_t *b, size_t len, int 
     if (c->node <= 0 || c->accept_pending || len < MP_DG_HDR || len - MP_DG_HDR > COOP_DGRAM_MAX || n->ls != COOP_LS_AP_CREATED) return;
     if (!dgram_ok(n, c, len)) return;
     if (udp) n->st_udp_rx++; else n->st_tcp_rx++;
+    n->st_bytes_rx += len - MP_DG_HDR;   // pokopia-recomp extension: payload bytes
     cmp_route(n, c->node, vip_of(n, c->node), get16(b + 8), get32(b + 4), get16(b + 10), b + MP_DG_HDR, len - MP_DG_HDR);
 }
 static void station_dgram(coop_node *n, peer *p, const uint8_t *b, size_t len, int udp) {
     if (n->ls != COOP_LS_STATION_CONNECTED || cmp_up(n) != p || len < MP_DG_HDR || len - MP_DG_HDR > COOP_DGRAM_MAX) return;
     if (!dgram_ok(n, &p->c, len)) return;
     if (udp) n->st_udp_rx++; else n->st_tcp_rx++;
+    n->st_bytes_rx += len - MP_DG_HDR;   // pokopia-recomp extension: payload bytes
     uint32_t src = get32(b), dst = get32(b + 4);
     if ((src & 0xFFFFFF00u) != n->subnet) return;   // the hub names senders inside the network only
     if (vip_is_bcast(n, dst) || dst == vip_of(n, n->self)) cvnet_deliver(n, src, get16(b + 8), dst, get16(b + 10), b + MP_DG_HDR, len - MP_DG_HDR);
@@ -304,16 +308,39 @@ void cmp_host_accepts(coop_node *n) {
         cmp_send_frame(n, c, M_ACCEPT, a, 9 + LDN_NETINFO);
         c->accept_pending = 0;
         coop_logf(n, "mp: node %d joined (ACCEPT sent %s)", c->node, read ? "after the game read the NetworkInfo" : "without the game reading the NetworkInfo");
+        cmp_x_peer(n, COOP_XP_JOINED, c, NULL, 0, NULL);   // pokopia-recomp extension: peer events
     }
+}
+// pokopia-recomp extension: peer events (coop.h coop_peer_event). name: the station's name when its join is being handled, else the one it
+// joined with (c->user)
+void cmp_x_peer(coop_node *n, int kind, const conn *c, const char *name, uint32_t code, const char *why) {
+    if (!n->cfg.hooks.x_peer) return;
+    coop_peer_event e;
+    memset(&e, 0, sizeof e);
+    e.kind = kind; e.node = -1; e.link = -1; e.code = code;
+    if (c) {
+        e.node = c->node > 0 ? c->node : -1;
+        e.link = c >= n->hc && c < n->hc + HOST_CONNS ? (int)(c - n->hc) : -1;
+        if (name) snprintf(e.name, sizeof e.name, "%s", name);
+        else if (c->node > 0) cldn_name(e.name, c->user, 32);
+        e.ip = c->peer_ip; e.port = c->peer_port;
+        e.relay_visitor = c->relay ? c->rly_id : 0;
+    }
+    if (why) snprintf(e.why, sizeof e.why, "%s", why);
+    n->cfg.hooks.x_peer(n->cfg.hooks.user, &e);
 }
 void cmp_host_kick(coop_node *n, conn *c, int reason) {
     uint8_t r = (uint8_t)reason;
     coop_logf(n, "mp: node %d removed (disconnect reason %d)", c->node, reason);
+    cmp_x_peer(n, COOP_XP_REMOVED, c, NULL, (uint32_t)reason, NULL);   // pokopia-recomp extension: peer events
     cmp_send_frame(n, c, M_KICK, &r, 1);
     unjoin(c);
 }
 void cmp_host_drop(coop_node *n, conn *c) {
-    if (c->node > 0) coop_logf(n, "mp: node %d left", c->node);
+    if (c->node > 0) {
+        coop_logf(n, "mp: node %d left", c->node);
+        cmp_x_peer(n, COOP_XP_LEFT, c, NULL, 0, NULL);   // pokopia-recomp extension: peer events
+    }
     unjoin(c);
     if (n->ls == COOP_LS_AP_CREATED) { cldn_host_rebuild(n); cmp_host_sync(n); cldn_notify(n); }
 }
@@ -393,11 +420,13 @@ static void host_frame(coop_node *n, conn *c, int type, const uint8_t *b, size_t
         uint16_t lcv = get16(b + 0x50);
         cldn_name(name, b + 0x20, 32);
         cldn_ident(n);
-        uint32_t res = c->node > 0 ? COOP_LDN_INVALID_STATE : cldn_host_join(n, c, b, b + 0x20, lcv, get64(b + 0x52), sb, sm);
+        char why[160] = "already in the network";   // pokopia-recomp extension: peer events
+        uint32_t res = c->node > 0 ? COOP_LDN_INVALID_STATE : cldn_host_join(n, c, b, b + 0x20, lcv, get64(b + 0x52), sb, sm, why, sizeof why);
         if (res) {
             uint8_t r[4]; put32(r, res); cmp_send_frame(n, c, M_REFUSE, r, 4);
             n->refused_join++;
             coop_logf(n, "mp: join from link %d (\"%s\", LocalCommunicationVersion %u) refused: %#x", (int)(c - n->hc), name, lcv, res);
+            cmp_x_peer(n, COOP_XP_REFUSED, c, name, res, why);   // pokopia-recomp extension: peer events
             break;
         }
         // ACCEPT waits until the host's game has read a NetworkInfo that lists the station: KTGL knows senders only from its member table, and the
@@ -407,6 +436,7 @@ static void host_frame(coop_node *n, conn *c, int type, const uint8_t *b, size_t
         uint32_t ip = vip_of(n, c->node);
         coop_logf(n, "mp: node %d joins (\"%s\", LocalCommunicationVersion %u) as 169.254.%u.%u; %u of %u nodes", c->node, name, lcv, ip >> 8 & 0xFF, ip & 0xFF,
                   n->info[0x67], n->info[0x66]);
+        cmp_x_peer(n, COOP_XP_JOINING, c, name, 0, NULL);   // pokopia-recomp extension: peer events
         break;
     }
     case M_LEAVE: if (c->node > 0) cmp_host_drop(n, c); break;
@@ -945,6 +975,7 @@ static void rc_close(coop_node *n, const char *why, int quiet) {
     conn *c = &n->rc; int64_t now = cplat_now_ms();
     if (!quiet && n->hosting) {
         if (n->rc_open || now - n->rc_said_at >= LOG_GAP_MS) { coop_logf(n, "mp: the link to the relay closed (%s): dialled again", why); n->rc_said_at = now; }
+        if (n->rc_open) cmp_x_peer(n, COOP_XP_RELAY_DOWN, NULL, NULL, 0, why);   // pokopia-recomp extension: peer events
         n->rc_fails++;
         int64_t back = (int64_t)RELAY_RETRY_MS * n->rc_fails; if (back > 15000) back = 15000;
         if (n->rc_next < now + back) n->rc_next = now + back;
@@ -963,6 +994,7 @@ static void rc_msg(coop_node *n, const uint8_t *m) {
             coop_logf(n, "mp: the relay opened the room (id %02x%02x%02x%02x...): visitors with the room code reach this host through it", n->room_id[0], n->room_id[1],
                       n->room_id[2], n->room_id[3]);
             cxl_host_ok(n, get32(m + 8));   // pokopia-recomp extension: room list
+            cmp_x_peer(n, COOP_XP_ROOM_OPEN, NULL, NULL, 0, NULL);   // pokopia-recomp extension: peer events
         }
         break;
     case RLY_VISITOR: {   // a visitor asks for this room: a link of its own to the relay, which pairs the two
@@ -977,7 +1009,11 @@ static void rc_msg(coop_node *n, const uint8_t *m) {
         break;
     }
     case RLY_ERR:
-        if (n->rc_said != m[5]) { coop_logf(n, "mp: the relay refused the room: %s", relay_err(m[5])); n->rc_said = m[5]; }
+        if (n->rc_said != m[5]) {
+            coop_logf(n, "mp: the relay refused the room: %s", relay_err(m[5]));
+            cmp_x_peer(n, COOP_XP_ROOM_REFUSED, NULL, NULL, m[5], relay_err(m[5]));   // pokopia-recomp extension: peer events
+            n->rc_said = m[5];
+        }
         n->rc.closing = 2; n->rc_open = 0; n->rc_said_at = now;   // said: the close that follows adds no line
         if (m[5] == RLY_E_TAKEN && n->rc_next < now + 10000) n->rc_next = now + 10000;
         break;
@@ -1187,6 +1223,7 @@ void coop_get_stats(coop_node *n, coop_stats *s) {
     for (int i = 0; i < HOST_CONNS; i++) if (n->hc[i].state == CONN_READY) { s->links++; s->udp_links += n->hc[i].node > 0 && n->hc[i].udp_port; }
     for (int i = 0; i < PEERS; i++) if (n->pr[i].used && n->pr[i].c.state == CONN_READY) { s->links++; s->udp_links += i == n->upi && n->udp_ok; }
     s->udp_tx = n->st_udp_tx; s->udp_rx = n->st_udp_rx; s->tcp_tx = n->st_tcp_tx; s->tcp_rx = n->st_tcp_rx;
+    s->bytes_tx = n->st_bytes_tx; s->bytes_rx = n->st_bytes_rx;   // pokopia-recomp extension
     s->refused_src = n->refused_src; s->refused_join = n->refused_join; s->bad_input = n->bad_input + n->udp_junk; s->rate_drops = n->rate_drops;
     s->auth_ok = n->auth_ok; s->auth_fail = n->auth_fail; s->bad_tag = n->bad_tag; s->replays = n->replays; s->relay_up = n->rc_open;
     cplat_lock(&n->dlk);

@@ -43,6 +43,21 @@ int16_t wire_version(int16_t game) {
     return static_cast<int16_t>(game | (var << ldnapi::kVariantShift));
 }
 int16_t game_version(int16_t wire) { return wire < 0 ? wire : static_cast<int16_t>(wire & ~ldnapi::kVariantMask); }
+
+ServerHooks& server_hooks() {
+    static ServerHooks h;
+    return h;
+}
+std::string host_name_or(const std::string& game_name) {
+    ServerHooks& h = server_hooks();
+    std::lock_guard<std::mutex> lk(h.mu);
+    return h.host_name.empty() ? game_name : h.host_name;
+}
+void link_event(const ldnapi::LinkEvent& e) {
+    ServerHooks& h = server_hooks();
+    std::lock_guard<std::mutex> lk(h.mu);   // held while the listener runs: after set_link_listener returns, the old one is not running
+    if (h.listener) h.listener(e, h.user);
+}
 uint8_t variant_of(int16_t wire) { return wire < 0 ? 0 : static_cast<uint8_t>((wire & ldnapi::kVariantMask) >> ldnapi::kVariantShift); }
 
 // [net] room_code (protocol linkplay only, the old protocol; the launcher no longer writes it) -> the lobby's room key (zero: none).

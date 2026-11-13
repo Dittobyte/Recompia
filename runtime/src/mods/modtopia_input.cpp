@@ -83,7 +83,7 @@ void install_input() {
         if (s.installed) return;
         s.installed = true;
     }
-    hid::set_input_filter(&filter, nullptr);
+    hid::add_input_filter(&filter, nullptr);
 }
 
 int pad_read(int p, MtPad* out) {

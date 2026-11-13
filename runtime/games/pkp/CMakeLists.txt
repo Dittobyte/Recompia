@@ -42,6 +42,11 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_story_hold.cpp"
         "${_pkp}/core/pkp_story_pickups.cpp"
         "${_pkp}/core/pkp_view_offset.cpp"
+        # server
+        "${_pkp}/server/pkp_server.cpp"
+        "${_pkp}/server/pkp_server_drive.cpp"
+        "${_pkp}/server/pkp_server_log.cpp"
+        "${_pkp}/server/pkp_server_pad.cpp"
         # render
         "${_pkp}/render/pkp_render_size.cpp"
         "${_pkp}/render/pkp_render_targets.cpp"

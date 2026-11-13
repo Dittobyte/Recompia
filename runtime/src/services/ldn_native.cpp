@@ -119,6 +119,31 @@ NativeSlot& native() { return backend().slot_; }
 namespace {
 
 void coop_hook_log(void*, const char* line) { NXLOG_I("net", "coop: %s", line); }
+// The module's peer events (coop.h coop_peer_event, a pokopia-recomp extension) as ldnapi link events, for a dedicated server's log.
+void coop_hook_peer(void*, const coop_peer_event* p) {
+    using K = ldnapi::LinkEvent::Kind;
+    ldnapi::LinkEvent e;
+    switch (p->kind) {
+        case COOP_XP_JOINING: e.kind = K::Joining; break;
+        case COOP_XP_REFUSED: e.kind = K::Refused; break;
+        case COOP_XP_JOINED: e.kind = K::Joined; break;
+        case COOP_XP_REMOVED: e.kind = K::Removed; break;
+        case COOP_XP_LEFT: e.kind = K::Left; break;
+        case COOP_XP_ROOM_OPEN: e.kind = K::RoomOpen; break;
+        case COOP_XP_ROOM_REFUSED: e.kind = K::RoomRefused; break;
+        case COOP_XP_RELAY_DOWN: e.kind = K::RelayDown; break;
+        default: return;
+    }
+    e.node = p->node;
+    e.name = p->name;
+    e.code = p->code;
+    e.reason = p->why;
+    char a[48] = "";
+    if (p->relay_visitor) std::snprintf(a, sizeof a, "relay visitor %u", p->relay_visitor);
+    else if (p->ip) std::snprintf(a, sizeof a, "%s:%u", vnet::ip_str(p->ip).c_str(), p->port);
+    e.address = a;
+    link_event(e);
+}
 void coop_hook_state(void*, int) { native().ev.signal(); }
 const char* coop_hook_build(void*) {
     NativeSlot& s = native();
@@ -243,6 +268,7 @@ coop_node* native_node() {
     c.hooks.on_state = &coop_hook_state;
     c.hooks.build = &coop_hook_build;
     c.hooks.mods = &coop_hook_mods;
+    c.hooks.x_peer = &coop_hook_peer;
     coop_node* n = coop_create(&c);
     if (!n) {
         NXLOG_W("net", "ldn: the co-op module did not start (no sockets): local wireless off");
@@ -264,6 +290,31 @@ coop_node* native_node() {
     s.node.store(n);
     return n;
 }
+
+}  // namespace nxrt::services::ldn_impl
+
+namespace nxrt::services::ldnapi {
+LinkStats link_stats() {
+    using namespace ldn_impl;
+    LinkStats out;
+    coop_node* n = native().node.load();
+    if (!n) return out;
+    coop_stats st{};
+    coop_get_stats(n, &st);
+    out.up = true;
+    out.hosting = coop_ldn_state(n) == COOP_LS_AP_CREATED;
+    out.relay_room = st.relay_up != 0;
+    out.links = st.links;
+    out.datagrams_out = st.udp_tx + st.tcp_tx;
+    out.datagrams_in = st.udp_rx + st.tcp_rx;
+    out.bytes_out = st.bytes_tx;
+    out.bytes_in = st.bytes_rx;
+    out.refused_joins = st.refused_join;
+    return out;
+}
+}  // namespace nxrt::services::ldnapi
+
+namespace nxrt::services::ldn_impl {
 
 void NativeLdn::cmd(ipc::Service& s, uint32_t id, const char* name, H h) {
     std::weak_ptr<NativeLdn> w = weak_from_this();

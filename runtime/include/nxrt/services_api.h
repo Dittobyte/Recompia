@@ -112,6 +112,49 @@ void set_coop_mods(const std::vector<std::string>& names);
 std::vector<std::string> coop_mods();
 // Whether ldn:u speaks [net] protocol = native (the default).
 bool native_protocol();
+
+// A dedicated server (the game run with nobody at it, hosting for others): what it changes in the network it hosts and what it is told about
+// it. [net] protocol = native (the co-op module) only; with linkplay no event comes and link_stats() says nothing is up.
+// The name this node gives itself in the network it creates (node 0's name in the NetworkInfo every visitor scans) instead of the UserConfig
+// name the game passes; at most 32 bytes of UTF-8 (cut at a whole character). Empty, the default: the game's. Set it before the game creates
+// the network; any thread. The field and the wire stay as they are, so every client reads it as it reads a player's name.
+void set_host_name(const std::string& name);
+std::string host_name();
+// What happens to the stations of the network this node hosts, and to its relay room.
+struct LinkEvent {
+    enum class Kind : uint8_t {
+        Joining,       // a station asks to join and gets node `node`
+        Refused,       // its join is refused: code (the nn::ldn result), reason
+        Joined,        // it is in the network
+        Removed,       // the host removed it (code: the disconnect reason)
+        Left,          // it left, or its link closed
+        GameRejected,  // the game asked to remove it (nn::ldn Reject: the game's own refusal, such as error 9005 or a full session)
+        RoomOpen,      // the relay listed this host's room
+        RoomRefused,   // the relay refused the room (reason)
+        RelayDown,     // the link to the relay closed while the room was open (reason); it is dialled again
+    };
+    Kind kind = Kind::Joining;
+    int node = -1;               // the station's node id 1..7, -1 when none
+    std::string name;            // the station's UserConfig name
+    std::string address;         // "a.b.c.d:port", "relay visitor N" or ""
+    uint32_t code = 0;
+    std::string reason;
+};
+// fn runs on the co-op module's I/O thread (or the game's thread for GameRejected): it must be quick and must not call into ldn:u. One
+// listener; null removes it.
+using LinkListener = void (*)(const LinkEvent& e, void* user);
+void set_link_listener(LinkListener fn, void* user);
+// Counters of the network layer since start. up: the co-op module runs.
+struct LinkStats {
+    bool up = false;
+    bool hosting = false;          // a network this node created is up (nn::ldn AccessPointCreated)
+    bool relay_room = false;       // its room is open at the relay
+    int links = 0;                 // station links up (host)
+    uint64_t datagrams_out = 0, datagrams_in = 0;   // game datagrams, every path
+    uint64_t bytes_out = 0, bytes_in = 0;           // their payload bytes
+    uint64_t refused_joins = 0;
+};
+LinkStats link_stats();
 }  // namespace ldnapi
 
 }  // namespace nxrt::services

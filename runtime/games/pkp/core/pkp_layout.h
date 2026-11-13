@@ -52,6 +52,7 @@ constexpr uint64_t kAction = 0x18b8;             // the action component (pointe
 constexpr uint64_t kActionId = 0x984;
 
 // ---- save data ----
+constexpr uint64_t kSavePosition = 0x7419f0;     // the local player's position (vec4) while kPlayerMode and kPlayerModeByte are 0
 constexpr uint64_t kSaveHeading = 0x741a10;      // the local player's heading while kPlayerMode and kPlayerModeByte are 0
 // The items (pkp_items.h has a slot's fields and how they were measured).
 constexpr uint64_t kSaveCommon = 0x13d4920;      // the common block

@@ -198,6 +198,7 @@ play::Act menu_frame(bool menu_up, const play::mm::Geometry& g) {
 bool menu_over_value() { return st().active && st().slider >= 0; }
 
 bool menu_active() { return st().active; }
+bool menu_in_game_up() { return st().ig_up; }
 
 
 

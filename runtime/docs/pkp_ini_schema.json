@@ -42,7 +42,14 @@
         {"key": "pokemon_cap_50", "type": "bool", "default": "1", "env": "NXRT_PKP_POKEMON_CAP_50", "group": "gameplay", "doc": "Experimental: more Pokemon can live in the town than the game's 25 (pokemon_cap_limit). Next start."},
         {"key": "pokemon_cap_limit", "type": "int", "default": "31", "min": 25, "max": 64, "clamped": true, "env": "NXRT_PKP_POKEMON_CAP_LIMIT", "group": "gameplay", "parent": "pokemon_cap_50", "doc": "With pokemon_cap_50: how many Pokemon can live in the town; visitors and spawns share the game's 64 actor slots. Next start."},
         {"key": "options_menu", "type": "bool", "default": "1", "env": "NXRT_PKP_OPTIONS_MENU", "doc": "The PC settings as tabs and rows of the game's own Settings screen. Next start."},
-        {"key": "events_file", "type": "text", "default": "pokopia_events.tsv", "env": "NXRT_PKP_EVENTS_FILE", "doc": "The Events tab's list: one event per line, start date, end date and name, separated by tabs. Next start."}
+        {"key": "events_file", "type": "text", "default": "pokopia_events.tsv", "env": "NXRT_PKP_EVENTS_FILE", "doc": "The Events tab's list: one event per line, start date, end date and name, separated by tabs. Next start."},
+        {"key": "server", "type": "bool", "default": "0", "env": "NXRT_PKP_SERVER", "doc": "Dedicated server: with nobody at the game, load the save, host Link Play (Invite Others to Visit, Local connection, no Link Code) and keep hosting. Next start."},
+        {"key": "server_name", "type": "text", "default": "Recompia Official Server", "env": "NXRT_PKP_SERVER_NAME", "doc": "Dedicated server: the host name visitors see in Visit a Friend (at most 32 bytes). Next start."},
+        {"key": "server_log", "type": "text", "default": "server.log", "env": "NXRT_PKP_SERVER_LOG", "doc": "Dedicated server: its own log file (joins, refusals, session changes, stats); empty: pkp.log only. Next start."},
+        {"key": "server_health_file", "type": "text", "default": "server-health.txt", "env": "NXRT_PKP_SERVER_HEALTH_FILE", "doc": "Dedicated server: a file rewritten every 10 s while the game runs, for a watchdog; empty: none. Next start."},
+        {"key": "server_stats_s", "type": "int", "default": "60", "min": 0, "max": 3600, "clamped": true, "env": "NXRT_PKP_SERVER_STATS_S", "doc": "Dedicated server: a stats line in its log every so many seconds (0: none). Next start."},
+        {"key": "server_stuck_minutes", "type": "int", "default": "10", "min": 1, "max": 1440, "clamped": true, "env": "NXRT_PKP_SERVER_STUCK_MINUTES", "doc": "Dedicated server: not hosting for this long, the process ends with exit code 3 so its supervisor restarts it. Next start."},
+        {"key": "server_pc_spot", "type": "text", "default": "", "env": "NXRT_PKP_SERVER_PC_SPOT", "doc": "Dedicated server: where to stand to use the house PC, \"x z heading\" (the log prints the position at start); empty: it already does. Next start."}
     ]}
   ],
   "retired": []

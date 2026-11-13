@@ -1,4 +1,4 @@
-// From pokopia-native (MIT) windows/src/coop/coop_int.h @035bd9c, modified (marked "pokopia-recomp extension: relay UDP", "LAN sweep" and "room list")
+// From pokopia-native (MIT) windows/src/coop/coop_int.h @035bd9c, modified (marked "pokopia-recomp extension: relay UDP", "LAN sweep", "room list" and "peer events")
 // coop internals shared by coop_ldn.c, coop_vnet.c, coop_mpnet.c, coop_disc.c, coop_plat.c and coop_auth.c (MIT, our own code). Not for the HLE: it
 // includes the platform's socket headers.
 #pragma once
@@ -263,6 +263,7 @@ struct coop_node {
     // sockets the I/O thread may be polling: it closes them after its poll returns
     csock zap[8]; int nzap;
     uint64_t st_udp_tx, st_udp_rx, st_tcp_tx, st_tcp_rx;
+    uint64_t st_bytes_tx, st_bytes_rx;   // pokopia-recomp extension: the game's payload bytes of those datagrams
     uint64_t refused_src, refused_join, bad_input, rate_drops, udp_junk;
     int64_t log_src_at, log_junk_at;
     cdisc disc;
@@ -288,7 +289,10 @@ void cnode_unlock(coop_node *n);              // makes the callbacks owed
 void cldn_set_state(coop_node *n, int st);    // with the lock held; owes a callback
 void cldn_notify(coop_node *n);
 void cldn_host_rebuild(coop_node *n);         // host: rebuild info from its own state and the joined stations
-uint32_t cldn_host_join(coop_node *n, conn *c, const uint8_t *netid, const uint8_t *user, uint16_t lcv, uint64_t sec_hash, const char *build, uint64_t mods);
+uint32_t cldn_host_join(coop_node *n, conn *c, const uint8_t *netid, const uint8_t *user, uint16_t lcv, uint64_t sec_hash, const char *build, uint64_t mods,
+                        char *why, size_t whyn);   // pokopia-recomp extension: peer events (why: a refusal's reason in words)
+// pokopia-recomp extension: peer events: tells the x_peer hook (coop.h coop_peer_event) about link c (NULL: a relay event)
+void cmp_x_peer(coop_node *n, int kind, const conn *c, const char *name, uint32_t code, const char *why);
 void cldn_station_lost(coop_node *n, int reason);
 void cldn_wait(coop_node *n, int64_t ns);     // releases the lock around one sleep slice
 void cldn_ident(coop_node *n);                // refresh build and mods from the hooks (lock held)

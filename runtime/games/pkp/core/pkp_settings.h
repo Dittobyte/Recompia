@@ -65,6 +65,14 @@ enum class Key : uint8_t {
     PokemonCapLimit,
     OptionsMenu,
     EventsFile,
+    // the dedicated server (server/pkp_server.cpp): server-only keys, no row in the game's Settings (the repo owner's call)
+    Server,
+    ServerName,
+    ServerLog,
+    ServerHealthFile,
+    ServerStatsSeconds,
+    ServerStuckMinutes,
+    ServerPcSpot,
     Count
 };
 

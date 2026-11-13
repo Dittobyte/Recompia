@@ -16,5 +16,6 @@ play::Act menu_frame(bool menu_up, const play::mm::Geometry& g);   // main threa
 bool menu_over_value();                                             // the pointer is over a slider: the wheel steps it
 bool menu_active();                                                 // the menu hooks saw an active pointer this frame
 bool menu_in_game(bool in_game);                                    // main thread, once per frame before the context: a menu is up over play
+bool menu_in_game_up();                                             // main thread: menu_in_game's last answer (no scan)
 
 }  // namespace nxrt::games::pkp

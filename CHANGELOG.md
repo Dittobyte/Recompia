@@ -50,6 +50,7 @@ This build is about **waiting less**. Building the game code takes about half th
 - The launcher prepares an update's game code in the background, with its progress on the Home page, and installs the update once the game is closed
 - Link Play: every room on the public relay is listed in the game's **Visit a Friend**, for players on the same release with the same **Same for everyone** switches
 - Link Play: the game's own **Link Code** makes a room private. The room is still listed, and only players who type the code can join
+- Dedicated server (`[pkp] server`, off by default): the game hosts Link Play with nobody at it, hosts again after a drop and logs joins, refusals and stats; see `docs/server.md`
 - Settings > Game > **Logo and icon**: choose the Recompia or the Classic (bubble letters and R) logo and icon. The icon also changes for the launcher and game programs on Windows and for the Steam shortcut (#557, #621)
 
 ### Changed
