@@ -38,6 +38,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/core/pkp_resident_census.cpp"
         "${_pkp}/core/pkp_save_files.cpp"
         "${_pkp}/core/pkp_save_uuid.cpp"
+        "${_pkp}/core/pkp_fibers.cpp"
         "${_pkp}/core/pkp_settings.cpp"
         "${_pkp}/core/pkp_story_guard.cpp"
         "${_pkp}/core/pkp_story_hold.cpp"
