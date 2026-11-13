@@ -1,0 +1,492 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Test tool (local probe branch only): the NPLN stand-in's replies, document store and capture log. See pkp_npln_standin.h.
+//
+// Field numbers used below (NPLN protobuf, modding-docs/cloud-islands/NPLN-REFERENCE.md):
+//   auth.v1   Token {1 user, 2 access_token, 3 refresh_token, 4 ttl Duration}; IssueTokenRequest {1 user, 2 external_id_token};
+//             IssueAnonymousUserTokenRequest {1 tenant, ...}; IssuePrearrangedUserTokenResponse {1 User, 2 Token}; User {1 name, ... 5 short_id}
+//   gamesync  Token {1 user_session, 2 access_token, 3 refresh_token, 4 ttl}; IssueTokenRequest {1 user_session, 2 matchmaking_id_token}
+//             GetDocumentRequest {1 name, 2 read_mask, 3 transaction}; ReadDocumentsRequest {1 documents*}; ReadResult {1 found, 2 missing}
+//             ListDocumentsRequest {1 parent, ...}; ListDocumentsResponse {1 documents*, 2 next_page_token}
+//             Write/CommitTransactionRequest {1 write_operations*, 2 deferment_operations*, 3 transaction}; response {1 write_results*, 2 commit_time}
+//             WriteOperation {1 update_document {1 Document, 2 update_mask {1 paths*}}, 2 merge_document {1 Document},
+//                             3 transform_document {1 name, 2 field_transforms*}, 4 delete_document {1 name}}
+//             WriteResult {1 update_result, 2 transform_result, 3 delete_result}; BeginTransactionResponse {1 transaction}
+//             Document {1 name, 2 fields MapValue, 3 create_time, 4 update_time}; MapValue {1 map<string, Value>}
+//             KeepUserSessionRequest {1 name, 2 echo | 3 update_target {1 Target} | 4 delete_target {1 name}}
+//             KeepUserSessionResponse {1 echo | 2 document_change | 3 target_change}
+//             Target {1 name, 2 documents {1 documents*} | 3 collection {1 collection}}
+//             DocumentChange {1 target_id, 2 type (1 EXIST, 2 UPDATED, 3 DELETED), 3 document}; TargetChange {1 target_id, 2 type (1 UPDATED,
+//             2 LISTED, 3 DELETED, 4 FAILED)}
+#include "test/pkp_npln_standin.h"
+
+#include <chrono>
+#include <cstdarg>
+#include <cstdio>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <sstream>
+#include <string_view>
+#include <vector>
+
+namespace nxrt::games::pkp::npln {
+namespace {
+
+// ---- protobuf wire helpers ---------------------------------------------------------------------------------------------------------
+
+struct Pb {
+    std::string b;
+    Pb& varint(uint64_t v) {
+        while (v >= 0x80) { b.push_back(static_cast<char>((v & 0x7f) | 0x80)); v >>= 7; }
+        b.push_back(static_cast<char>(v));
+        return *this;
+    }
+    Pb& key(uint32_t f, uint32_t wt) { return varint((uint64_t(f) << 3) | wt); }
+    Pb& u(uint32_t f, uint64_t v) { return key(f, 0).varint(v); }
+    Pb& bytes(uint32_t f, std::string_view s) { key(f, 2).varint(s.size()); b.append(s); return *this; }
+    Pb& msg(uint32_t f, const Pb& m) { return bytes(f, m.b); }
+};
+
+struct Field {
+    uint32_t num = 0, wt = 0;
+    uint64_t v = 0;          // varint / fixed value
+    std::string_view data;   // wire type 2
+};
+
+bool read_varint(std::string_view s, size_t& i, uint64_t& v) {
+    v = 0;
+    for (int sh = 0; sh < 64; sh += 7) {
+        if (i >= s.size()) return false;
+        const uint8_t c = static_cast<uint8_t>(s[i++]);
+        v |= uint64_t(c & 0x7f) << sh;
+        if (!(c & 0x80)) return true;
+    }
+    return false;
+}
+
+// All fields of one message, or false if the bytes are not a well-formed message.
+bool parse(std::string_view s, std::vector<Field>& out) {
+    out.clear();
+    size_t i = 0;
+    while (i < s.size()) {
+        uint64_t k;
+        if (!read_varint(s, i, k)) return false;
+        Field f;
+        f.num = static_cast<uint32_t>(k >> 3);
+        f.wt = static_cast<uint32_t>(k & 7);
+        if (f.num == 0) return false;
+        switch (f.wt) {
+        case 0: if (!read_varint(s, i, f.v)) return false; break;
+        case 1: if (i + 8 > s.size()) return false; std::memcpy(&f.v, s.data() + i, 8); i += 8; break;
+        case 5: if (i + 4 > s.size()) return false; { uint32_t x; std::memcpy(&x, s.data() + i, 4); f.v = x; } i += 4; break;
+        case 2: {
+            uint64_t n;
+            if (!read_varint(s, i, n) || n > s.size() - i) return false;
+            f.data = s.substr(i, static_cast<size_t>(n));
+            i += static_cast<size_t>(n);
+            break;
+        }
+        default: return false;
+        }
+        out.push_back(f);
+    }
+    return true;
+}
+
+std::string_view first(std::string_view s, uint32_t num) {
+    std::vector<Field> fs;
+    if (!parse(s, fs)) return {};
+    for (const Field& f : fs) if (f.num == num && f.wt == 2) return f.data;
+    return {};
+}
+bool has(std::string_view s, uint32_t num) {
+    std::vector<Field> fs;
+    if (!parse(s, fs)) return false;
+    for (const Field& f : fs) if (f.num == num) return true;
+    return false;
+}
+std::vector<std::string_view> all(std::string_view s, uint32_t num) {
+    std::vector<std::string_view> r;
+    std::vector<Field> fs;
+    if (!parse(s, fs)) return r;
+    for (const Field& f : fs) if (f.num == num && f.wt == 2) r.push_back(f.data);
+    return r;
+}
+
+std::string hex(std::string_view s) {
+    static const char* d = "0123456789abcdef";
+    std::string r;
+    r.reserve(s.size() * 2);
+    for (unsigned char c : s) { r.push_back(d[c >> 4]); r.push_back(d[c & 15]); }
+    return r;
+}
+std::string unhex(std::string_view s) {
+    std::string r;
+    int hi = -1;
+    for (char c : s) {
+        int v = (c >= '0' && c <= '9') ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : (c >= 'A' && c <= 'F') ? c - 'A' + 10 : -1;
+        if (v < 0) continue;
+        if (hi < 0) hi = v; else { r.push_back(static_cast<char>(hi << 4 | v)); hi = -1; }
+    }
+    return r;
+}
+
+bool printable(std::string_view s) {
+    if (s.empty()) return false;
+    for (unsigned char c : s) if (c < 0x20 || c > 0x7e) return false;
+    return true;
+}
+
+// Generic field dump: nested messages are tried first, then text, then hex.
+void dump(std::string_view s, int depth, std::string& out) {
+    std::vector<Field> fs;
+    const std::string pad(static_cast<size_t>(depth) * 2, ' ');
+    if (depth > 12 || !parse(s, fs)) { out += pad + "<" + hex(s.substr(0, 256)) + ">\n"; return; }
+    for (const Field& f : fs) {
+        char head[64];
+        std::snprintf(head, sizeof head, "%s%u", pad.c_str(), f.num);
+        if (f.wt != 2) { out += head; out += f.wt == 0 ? ": " : f.wt == 1 ? ": fixed64 " : ": fixed32 "; out += std::to_string(f.v) + "\n"; continue; }
+        std::vector<Field> sub;
+        if (printable(f.data)) out += std::string(head) + ": \"" + std::string(f.data) + "\"\n";
+        else if (!f.data.empty() && parse(f.data, sub)) { out += std::string(head) + " {\n"; dump(f.data, depth + 1, out); out += pad + "}\n"; }
+        else out += std::string(head) + ": bytes(" + std::to_string(f.data.size()) + ") " + hex(f.data.substr(0, 256)) + "\n";
+    }
+}
+
+// ---- state -------------------------------------------------------------------------------------------------------------------------
+
+int64_t now_s() { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+
+Pb timestamp(int64_t s) { Pb t; t.u(1, static_cast<uint64_t>(s)); return t; }
+
+struct Doc {
+    std::map<std::string, std::string> fields;   // key -> serialized common.Value
+    int64_t create = 0, update = 0;
+};
+
+struct WatchTarget {
+    std::vector<std::string> docs;   // DocumentsTarget
+    std::string collection;          // CollectionTarget
+};
+
+struct State {
+    std::mutex mu;
+    std::string dir;
+    std::FILE* log = nullptr;
+    std::map<std::string, Doc> store;
+    std::map<std::string, WatchTarget> targets;     // target id -> what it watches
+    std::deque<std::string> pushes;                 // KeepUserSession messages waiting for stream_poll
+    uint64_t next_tx = 1;
+};
+State& st() { static State s; return s; }
+
+std::string read_file(const std::string& p, bool* ok = nullptr) {
+    std::ifstream f(p, std::ios::binary);
+    if (ok) *ok = static_cast<bool>(f);
+    if (!f) return {};
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+std::string short_name(const std::string& path) {   // "/nn.npln.gamesync.v1.Gamesync/GetDocument" -> "Gamesync.GetDocument"
+    const size_t slash = path.rfind('/');
+    if (slash == std::string::npos || slash == 0) return path;
+    const size_t dot = path.rfind('.', slash);
+    const std::string svc = path.substr(dot == std::string::npos ? 1 : dot + 1, slash - (dot == std::string::npos ? 1 : dot + 1));
+    return svc + "." + path.substr(slash + 1);
+}
+
+void save_store_locked(State& s) {
+    std::ofstream f(s.dir + "/store.txt", std::ios::binary | std::ios::trunc);
+    for (const auto& [name, d] : s.store) {
+        Pb m;
+        for (const auto& [k, v] : d.fields) { Pb e; e.bytes(1, k).bytes(2, v); m.msg(1, e); }
+        f << name << '\t' << hex(m.b) << '\t' << d.create << '\t' << d.update << '\n';
+    }
+}
+
+void load_store_locked(State& s) {
+    std::ifstream f(s.dir + "/store.txt", std::ios::binary);
+    std::string line;
+    while (std::getline(f, line)) {
+        std::istringstream ls(line);
+        std::string name, h;
+        Doc d;
+        if (!std::getline(ls, name, '\t') || !std::getline(ls, h, '\t')) continue;
+        ls >> d.create >> d.update;
+        for (std::string_view e : all(unhex(h), 1)) d.fields[std::string(first(e, 1))] = std::string(first(e, 2));
+        s.store[name] = std::move(d);
+    }
+}
+
+Pb encode_doc(const std::string& name, const Doc& d) {
+    Pb m;
+    for (const auto& [k, v] : d.fields) { Pb e; e.bytes(1, k).bytes(2, v); m.msg(1, e); }
+    Pb doc;
+    doc.bytes(1, name).msg(2, m).msg(3, timestamp(d.create)).msg(4, timestamp(d.update));
+    return doc;
+}
+
+void read_doc_fields(std::string_view document, Doc& d, bool replace) {
+    if (replace) d.fields.clear();
+    for (std::string_view e : all(first(document, 2), 1)) d.fields[std::string(first(e, 1))] = std::string(first(e, 2));
+}
+
+std::string last_segment(std::string_view name) {
+    const size_t p = name.rfind('/');
+    return std::string(p == std::string_view::npos ? name : name.substr(p + 1));
+}
+
+bool in_collection(const std::string& doc, const std::string& coll) {
+    return doc.size() > coll.size() + 1 && doc.compare(0, coll.size(), coll) == 0 && doc[coll.size()] == '/' &&
+           doc.find('/', coll.size() + 1) == std::string::npos;
+}
+
+// A document changed: queue a change for every target that watches it (KeepUserSession).
+void notify_locked(State& s, const std::string& name, bool deleted) {
+    for (const auto& [tid, t] : s.targets) {
+        bool hit = !t.collection.empty() && in_collection(name, t.collection);
+        for (const std::string& n : t.docs) hit = hit || n == name;
+        if (!hit) continue;
+        Pb ch;
+        ch.bytes(1, tid).u(2, deleted ? 3 : 2);
+        if (!deleted) ch.msg(3, encode_doc(name, s.store[name]));
+        Pb r;
+        r.msg(2, ch);
+        s.pushes.push_back(r.b);
+    }
+}
+
+// One WriteOperation; returns its WriteResult.
+Pb apply_write_locked(State& s, std::string_view op) {
+    Pb result, empty;
+    const int64_t t = now_s();
+    auto upsert = [&](std::string_view document, bool replace, std::string_view mask) {
+        const std::string name(first(document, 1));
+        Doc& d = s.store[name];
+        if (!d.create) d.create = t;
+        d.update = t;
+        if (!mask.empty()) {   // update_mask: only the listed top-level keys are set or removed
+            Doc in;
+            read_doc_fields(document, in, true);
+            for (std::string_view p : all(mask, 1)) {
+                const std::string k(p);
+                auto it = in.fields.find(k);
+                if (it == in.fields.end()) d.fields.erase(k); else d.fields[k] = it->second;
+            }
+        } else {
+            read_doc_fields(document, d, replace);
+        }
+        log_line("  store: %s %s (%zu fields)", replace ? "update" : "merge", name.c_str(), d.fields.size());
+        notify_locked(s, name, false);
+    };
+    std::vector<Field> fs;
+    parse(op, fs);
+    for (const Field& f : fs) {
+        if (f.num == 1) { upsert(first(f.data, 1), true, first(f.data, 2)); result.msg(1, empty); }
+        else if (f.num == 2) { upsert(first(f.data, 1), false, {}); result.msg(1, empty); }
+        else if (f.num == 3) {   // transforms are logged only (the capture shows which ones the game uses)
+            log_line("  store: transform %s (not applied)", std::string(first(f.data, 1)).c_str());
+            result.msg(2, empty);
+        } else if (f.num == 4) {
+            const std::string name(first(f.data, 1));
+            s.store.erase(name);
+            log_line("  store: delete %s", name.c_str());
+            notify_locked(s, name, true);
+            result.msg(3, empty);
+        }
+    }
+    return result;
+}
+
+Pb write_ops_locked(State& s, std::string_view request) {
+    Pb resp;
+    for (std::string_view op : all(request, 1)) resp.msg(1, apply_write_locked(s, op));
+    if (has(request, 2)) log_line("  deferment operations present (not applied)");
+    resp.msg(2, timestamp(now_s()));
+    save_store_locked(s);
+    return resp;
+}
+
+Pb auth_token(std::string_view user) {
+    Pb ttl, tok;
+    ttl.u(1, 3600);
+    tok.bytes(1, user.empty() ? std::string_view("users/standin0000000001") : user).bytes(2, "standin-access-token")
+        .bytes(3, "standin-refresh-token").msg(4, ttl);
+    return tok;
+}
+
+// Built-in replies by "Service.Method".
+Reply builtin_locked(State& s, const std::string& name, const std::string& req) {
+    Reply r;
+    Pb m;
+    if (name == "Auth.IssueToken" || name == "Auth.RefreshToken") {
+        m.msg(1, auth_token(first(req, 1)));
+    } else if (name == "Auth.IssueAnonymousUserToken" || name == "Auth.RefreshAnonymousUserToken") {
+        m.msg(1, auth_token({}));
+    } else if (name == "Auth.IssuePrearrangedUserToken") {
+        Pb user;
+        user.bytes(1, "users/standin0000000001").u(5, 1);
+        m.msg(1, user).msg(2, auth_token({}));
+    } else if (name == "Auth.CreateUser") {
+        m.bytes(1, "users/standin0000000001").u(5, 1);
+    } else if (name == "Gamesync.IssueToken" || name == "Gamesync.RefreshToken") {
+        Pb ttl, tok;
+        const std::string_view uss = first(req, 1);
+        ttl.u(1, 3600);
+        tok.bytes(1, uss.empty() ? std::string_view("userSessions/standin0000000001") : uss).bytes(2, "standin-gs-access")
+            .bytes(3, "standin-gs-refresh").msg(4, ttl);
+        m.msg(1, tok);
+    } else if (name == "Gamesync.GetDocument") {
+        const std::string doc(first(req, 1));
+        auto it = s.store.find(doc);
+        if (it == s.store.end()) { r.status = 5; r.details = "document not found"; return r; }
+        m = encode_doc(doc, it->second);
+    } else if (name == "Gamesync.ReadDocuments") {
+        for (std::string_view d : all(req, 1)) {
+            Pb rr;
+            auto it = s.store.find(std::string(d));
+            if (it == s.store.end()) rr.bytes(2, d); else rr.msg(1, encode_doc(it->first, it->second));
+            m.msg(1, rr);
+        }
+        m.msg(2, timestamp(now_s()));
+    } else if (name == "Gamesync.ListDocuments") {
+        const std::string parent(first(req, 1));
+        for (const auto& [n, d] : s.store) if (in_collection(n, parent)) m.msg(1, encode_doc(n, d));
+    } else if (name == "Gamesync.WriteDocuments" || name == "Gamesync.CommitTransaction") {
+        m = write_ops_locked(s, req);
+    } else if (name == "Gamesync.LazyWriteDocuments") {
+        for (std::string_view op : all(req, 1)) {   // LazyWriteOperation {1 merge, 2 transform}: same shapes as WriteOperation 2 / 3
+            Pb as;
+            std::vector<Field> fs;
+            parse(op, fs);
+            for (const Field& f : fs) as.bytes(f.num + 1, f.data);
+            apply_write_locked(s, as.b);
+        }
+        save_store_locked(s);
+        m.msg(1, timestamp(now_s()));
+    } else if (name == "Gamesync.BeginTransaction") {
+        m.bytes(1, "standin-tx-" + std::to_string(s.next_tx++));
+    }
+    // everything else: OK with an empty message (all defaults), which the capture log shows
+    r.message = std::move(m.b);
+    return r;
+}
+
+}  // namespace
+
+void init(const std::string& dir) {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    if (s.log) return;
+    s.dir = dir;
+    s.log = std::fopen((dir + "/capture.log").c_str(), "ab");
+    load_store_locked(s);
+    if (s.log) std::fprintf(s.log, "==== npln stand-in started, %zu stored documents\n", s.store.size()), std::fflush(s.log);
+}
+
+void log_line(const char* fmt, ...) {
+    State& s = st();
+    if (!s.log) return;
+    char buf[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    std::fprintf(s.log, "[%lld.%03lld] %s\n", static_cast<long long>(ms / 1000), static_cast<long long>(ms % 1000), buf);
+    std::fflush(s.log);
+}
+
+void log_message(const char* what, const std::string& path, const std::string& bytes) {
+    State& s = st();
+    if (!s.log) return;
+    std::string tree;
+    dump(bytes, 1, tree);
+    log_line("%s %s (%zu bytes) %s", what, path.c_str(), bytes.size(), hex(bytes).c_str());
+    std::fputs(tree.c_str(), s.log);
+    std::fflush(s.log);
+}
+
+Reply unary(const std::string& path, const std::string& request) {
+    State& s = st();
+    const std::string name = short_name(path);
+    bool have_hex = false, have_status = false;
+    const std::string over = read_file(s.dir + "/" + name + ".hex", &have_hex);
+    const std::string code = read_file(s.dir + "/" + name + ".status", &have_status);
+    Reply r;
+    if (have_hex || have_status) {
+        r.message = unhex(over);
+        r.status = have_status ? static_cast<uint32_t>(std::strtoul(code.c_str(), nullptr, 10)) : 0;
+        log_line("reply from override files for %s (status %u)", name.c_str(), r.status);
+    } else {
+        std::lock_guard<std::mutex> lk(s.mu);
+        r = builtin_locked(s, name, request);
+    }
+    return r;
+}
+
+void stream_open(const std::string& path, std::deque<std::string>& out) {
+    State& s = st();
+    const std::string name = short_name(path);
+    for (int n = 1;; ++n) {
+        bool ok = false;
+        const std::string h = read_file(s.dir + "/" + name + "." + std::to_string(n) + ".hex", &ok);
+        if (!ok) break;
+        out.push_back(unhex(h));
+    }
+}
+
+void stream_write(const std::string& path, const std::string& request, std::deque<std::string>& out) {
+    if (short_name(path) != "Gamesync.KeepUserSession") return;
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    std::vector<Field> fs;
+    parse(request, fs);
+    for (const Field& f : fs) {
+        if (f.num == 2) {   // echo: the heartbeat, answered with the same text
+            Pb r;
+            r.bytes(1, f.data);
+            out.push_back(r.b);
+        } else if (f.num == 3) {   // update_target: UPDATED, one EXIST per existing document, LISTED
+            const std::string_view target = first(f.data, 1);
+            const std::string tid = last_segment(first(target, 1));
+            WatchTarget w;
+            for (std::string_view d : all(first(target, 2), 1)) w.docs.emplace_back(d);
+            w.collection = std::string(first(first(target, 3), 1));
+            auto change = [&](uint64_t type) { Pb c, r; c.bytes(1, tid).u(2, type); r.msg(3, c); out.push_back(r.b); };
+            change(1);
+            std::vector<std::string> names = w.docs;
+            if (!w.collection.empty()) for (const auto& [n, d] : s.store) if (in_collection(n, w.collection)) names.push_back(n);
+            for (const std::string& n : names) {
+                auto it = s.store.find(n);
+                if (it == s.store.end()) continue;
+                Pb c, r;
+                c.bytes(1, tid).u(2, 1).msg(3, encode_doc(n, it->second));
+                r.msg(2, c);
+                out.push_back(r.b);
+            }
+            change(2);
+            s.targets[tid] = std::move(w);
+            log_line("  session: target %s watches %zu documents, collection '%s'", tid.c_str(), s.targets[tid].docs.size(),
+                     s.targets[tid].collection.c_str());
+        } else if (f.num == 4) {   // delete_target
+            const std::string tid = last_segment(first(f.data, 1));
+            s.targets.erase(tid);
+            Pb c, r;
+            c.bytes(1, tid).u(2, 3);
+            r.msg(3, c);
+            out.push_back(r.b);
+        }
+    }
+}
+
+void stream_poll(const std::string& path, std::deque<std::string>& out) {
+    if (short_name(path) != "Gamesync.KeepUserSession") return;
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    while (!s.pushes.empty()) { out.push_back(std::move(s.pushes.front())); s.pushes.pop_front(); }
+}
+
+}  // namespace nxrt::games::pkp::npln

@@ -16,6 +16,7 @@
 #if NXRT_TESTTOOLS
 #include "test/pkp_movie_test.h"
 #include "test/pkp_taa_probe.h"
+#include "test/pkp_npln_probe.h"
 #endif
 #include "ui/pkp_options.h"
 #include "input/pkp_play.h"
@@ -86,6 +87,7 @@ constexpr Entry kEntries[] = {
     port(&kTaaFeature),
 #if NXRT_TESTTOOLS
     port(&kTaaProbeFeature),
+    port(&kNplnProbeFeature),
 #endif
     port(&kShoulderCameraFeature),
     mod(&kJumpFeature, JumpMomentum), mod(&kAimFeature, CameraAim), port(&kAimDebugFeature), mod(&kTitleFeature, TitleQuit), mod(&kSortFeature, InventorySort),
