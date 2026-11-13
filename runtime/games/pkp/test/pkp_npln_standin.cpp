@@ -309,11 +309,17 @@ Pb write_ops_locked(State& s, std::string_view request) {
     return resp;
 }
 
+// Tokens are JWT-shaped but unsigned ({"alg":"none"} header): the open servers issue ES256 JWTs and no JWT parsing was found in the game's
+// NPLN code, so the shape is kept in case something splits on the dots.
+std::string fake_jwt(std::string_view tag) {
+    return std::string("eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.") + "c3RhbmRpbg" + std::string(tag) + ".c2ln";
+}
+
 Pb auth_token(std::string_view user) {
     Pb ttl, tok;
     ttl.u(1, 3600);
-    tok.bytes(1, user.empty() ? std::string_view("users/standin0000000001") : user).bytes(2, "standin-access-token")
-        .bytes(3, "standin-refresh-token").msg(4, ttl);
+    tok.bytes(1, user.empty() ? std::string_view("users/standin0000000001") : user).bytes(2, fake_jwt("auth"))
+        .bytes(3, fake_jwt("authrefresh")).msg(4, ttl);
     return tok;
 }
 
@@ -334,9 +340,9 @@ Reply builtin_locked(State& s, const std::string& name, const std::string& req) 
     } else if (name == "Gamesync.IssueToken" || name == "Gamesync.RefreshToken") {
         Pb ttl, tok;
         const std::string_view uss = first(req, 1);
-        ttl.u(1, 3600);
-        tok.bytes(1, uss.empty() ? std::string_view("userSessions/standin0000000001") : uss).bytes(2, "standin-gs-access")
-            .bytes(3, "standin-gs-refresh").msg(4, ttl);
+        ttl.u(1, 28800);   // the open servers' Gamesync token lifetime (8 h)
+        tok.bytes(1, uss.empty() ? std::string_view("userSessions/standin0000000001") : uss).bytes(2, fake_jwt("gs"))
+            .bytes(3, fake_jwt("gsrefresh")).msg(4, ttl);
         m.msg(1, tok);
     } else if (name == "Gamesync.GetDocument") {
         const std::string doc(first(req, 1));
