@@ -177,6 +177,7 @@ struct State {
     std::map<std::string, WatchTarget> targets;     // target id -> what it watches
     std::deque<std::string> pushes;                 // KeepUserSession messages waiting for stream_poll
     uint64_t next_tx = 1;
+    std::string tenant = "tenants/standin";         // "tenants/<id>" as the game last sent it: resource names are built under it
 };
 State& st() { static State s; return s; }
 
@@ -315,11 +316,21 @@ std::string fake_jwt(std::string_view tag) {
     return std::string("eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.") + "c3RhbmRpbg" + std::string(tag) + ".c2ln";
 }
 
-Pb auth_token(std::string_view user) {
+// The game parses resource names: a user is "tenants/<tenant>/users/<id>" (0x710133e1c0 aborts on anything else).
+std::string user_name(const State& s) { return s.tenant + "/users/standin0000000001"; }
+
+// "tenants/<id>" out of a resource name that starts with it, kept for the names this stand-in makes.
+void note_tenant(State& s, std::string_view name) {
+    if (name.rfind("tenants/", 0) != 0) return;
+    const size_t end = name.find('/', 8);
+    s.tenant = std::string(name.substr(0, end));
+}
+
+Pb auth_token(const State& s, std::string_view user) {
     Pb ttl, tok;
     ttl.u(1, 3600);
-    tok.bytes(1, user.empty() ? std::string_view("users/standin0000000001") : user).bytes(2, fake_jwt("auth"))
-        .bytes(3, fake_jwt("authrefresh")).msg(4, ttl);
+    const std::string own = user_name(s);
+    tok.bytes(1, user.empty() ? std::string_view(own) : user).bytes(2, fake_jwt("auth")).bytes(3, fake_jwt("authrefresh")).msg(4, ttl);
     return tok;
 }
 
@@ -327,21 +338,23 @@ Pb auth_token(std::string_view user) {
 Reply builtin_locked(State& s, const std::string& name, const std::string& req) {
     Reply r;
     Pb m;
+    note_tenant(s, first(req, 1));   // field 1 of every request is a resource name (tenant, user, parent, document ...)
     if (name == "Auth.IssueToken" || name == "Auth.RefreshToken") {
-        m.msg(1, auth_token(first(req, 1)));
+        m.msg(1, auth_token(s, first(req, 1)));
     } else if (name == "Auth.IssueAnonymousUserToken" || name == "Auth.RefreshAnonymousUserToken") {
-        m.msg(1, auth_token({}));
+        m.msg(1, auth_token(s, {}));
     } else if (name == "Auth.IssuePrearrangedUserToken") {
         Pb user;
-        user.bytes(1, "users/standin0000000001").u(5, 1);
-        m.msg(1, user).msg(2, auth_token({}));
+        user.bytes(1, user_name(s)).u(5, 1);
+        m.msg(1, user).msg(2, auth_token(s, {}));
     } else if (name == "Auth.CreateUser") {
-        m.bytes(1, "users/standin0000000001").u(5, 1);
+        m.bytes(1, user_name(s)).u(5, 1);
     } else if (name == "Gamesync.IssueToken" || name == "Gamesync.RefreshToken") {
         Pb ttl, tok;
         const std::string_view uss = first(req, 1);
         ttl.u(1, 28800);   // the open servers' Gamesync token lifetime (8 h)
-        tok.bytes(1, uss.empty() ? std::string_view("userSessions/standin0000000001") : uss).bytes(2, fake_jwt("gs"))
+        const std::string own = s.tenant + "/userSessions/standin0000000001";
+        tok.bytes(1, uss.empty() ? std::string_view(own) : uss).bytes(2, fake_jwt("gs"))
             .bytes(3, fake_jwt("gsrefresh")).msg(4, ttl);
         m.msg(1, tok);
     } else if (name == "Gamesync.GetDocument") {
