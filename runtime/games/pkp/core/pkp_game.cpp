@@ -23,6 +23,7 @@
 #include "render/pkp_quality.h"
 #include "core/pkp_pokemon_cap.h"
 #include "core/pkp_save_uuid.h"
+#include "core/pkp_fibers.h"
 #include "render/pkp_shoulder_camera.h"
 #include "ui/pkp_sort.h"
 #include "render/pkp_taa.h"
@@ -51,6 +52,7 @@ constexpr uint64_t kFrameUpdate = 0x1fdcde4;
 // reverse. Before any of them the registry adds its game-frame tick at layout::kFrameStep, so the game-frame callbacks run before play's
 // frame-rate hook at that site, as they did when that hook called them. Where the order matters:
 //   save_uuid           first: its install repairs the save before the game is loaded (pkp_save_uuid.h)
+//   fibers              no order constraint: one hook in the sdk module, nothing else touches it (pkp_fibers.h)
 //   linkplay            before play: its frame callback (the one-time check of main) runs first in play mode's frame
 //   mods                the Modtopia mods' frame tick (pkp_mods.h): first of the game-frame callbacks, so mods see each frame before our
 //                       features change anything in it
@@ -79,7 +81,7 @@ constexpr Entry port(const Feature* f) { return {f, {settings::Key::Count, setti
 
 using enum settings::Key;
 constexpr Entry kEntries[] = {
-    port(&kSaveUuidFeature), port(&kLinkplayFeature), port(&kModsFeature), port(&kPlayFeature), port(&kKbmFeature),
+    port(&kSaveUuidFeature), port(&kFibersFeature), port(&kLinkplayFeature), port(&kModsFeature), port(&kPlayFeature), port(&kKbmFeature),
 #if NXRT_TESTTOOLS
     port(&kMovieTestFeature),
 #endif

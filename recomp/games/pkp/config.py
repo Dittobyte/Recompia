@@ -24,7 +24,7 @@ class Config(GameConfig):
     # in NxModule.index order; translation units about 45k instructions each (main has 10.3 M instruction words)
     modules = [
         ModuleSpec('main', 0x7100000000, 'main', shards=230, sites='main.sites'),
-        ModuleSpec('sdk', 0x7500000000, 'sdk', shards=45),
+        ModuleSpec('sdk', 0x7500000000, 'sdk', shards=45, sites='sdk.sites'),
         ModuleSpec('subsdk0', 0x7600000000, 'subsdk0', shards=4),
         ModuleSpec('rtld', 0x7700000000, 'rtld', shards=1, entry=True),
     ]

@@ -1,0 +1,3 @@
+# hook sites of sdk
+# nn::os::detail::DispatchFiberContext: guest fibers run on host fibers (runtime games/pkp/core/pkp_fibers.cpp, nxrt/guest_fiber.h)
+entryhook 0x750014f648

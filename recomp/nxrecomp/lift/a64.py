@@ -538,6 +538,10 @@ class Fn:
                         return SET(rd, sf, '(%s)%s >> %s' % ('int64_t' if sf else 'int32_t', a, amt))
                     return SET(rd, sf, 'ror%d(%s, %s)' % (size, a, amt))
                 raise Unimpl('dp2')
+            if bits(w, 20, 16) == 1 and sf and opcode <= 17:
+                return ';'                               # pacia..autdzb, xpaci, xpacd: pointers carry no signature here (as paciasp)
+            if bits(w, 20, 16) != 0:
+                raise Unimpl('dp1')
             a = R(rn, sf)
             if opcode == 0:
                 return SET(rd, sf, 'rbit%d(%s)' % (size, a))
