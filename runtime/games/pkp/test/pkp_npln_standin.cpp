@@ -474,7 +474,9 @@ Reply builtin_locked(State& s, const std::string& name, const std::string& req) 
     } else if (name == "Ugcstore.CreateDocumentShortAlias") {   // {1 parent, 2 DocumentShortAlias {1 name, 2 document, 3 scope}}
         const std::string_view alias = first(req, 2);
         std::string an(first(alias, 1));
-        if (an.empty()) an = std::string(first(req, 1)) + "/documentShortAliases/" + short_alias(s.next_tx++);
+        // The game parses the name as tenants/<t>/scopes/<scope>/documentShortAliases/<code> (0x71016ce560) and aborts otherwise.
+        if (an.empty())
+            an = std::string(first(req, 1)) + "/scopes/" + std::string(first(alias, 3)) + "/documentShortAliases/" + short_alias(s.next_tx++);
         Doc& d = s.store["@alias/" + an];
         d.create = d.update = now_s();
         Pb doc, scope;
