@@ -234,6 +234,20 @@ void read_doc_fields(std::string_view document, Doc& d, bool replace) {
     for (std::string_view e : all(first(document, 2), 1)) d.fields[std::string(first(e, 1))] = std::string(first(e, 2));
 }
 
+// A field path of an update mask as the game sends it: the key in backticks (`ownerPlayerName`). Only top-level keys are handled.
+std::string mask_key(std::string_view path) {
+    if (path.size() >= 2 && path.front() == '`' && path.back() == '`') path = path.substr(1, path.size() - 2);
+    return std::string(path);
+}
+
+// An 8-character document short alias from the game's alphabet (no vowels, no Z): the island's shortID.
+std::string short_alias(uint64_t n) {
+    static const char kAlphabet[] = "0123456789BCDFGHJKLMNPQRSTVWXY";
+    std::string s = "STNDN";
+    for (int i = 0; i < 3; ++i) { s.push_back(kAlphabet[n % 30]); n /= 30; }
+    return s;
+}
+
 std::string last_segment(std::string_view name) {
     const size_t p = name.rfind('/');
     return std::string(p == std::string_view::npos ? name : name.substr(p + 1));
@@ -272,7 +286,7 @@ Pb apply_write_locked(State& s, std::string_view op) {
             Doc in;
             read_doc_fields(document, in, true);
             for (std::string_view p : all(mask, 1)) {
-                const std::string k(p);
+                const std::string k = mask_key(p);
                 auto it = in.fields.find(k);
                 if (it == in.fields.end()) d.fields.erase(k); else d.fields[k] = it->second;
             }
@@ -323,8 +337,9 @@ Pb ugc_commit_locked(State& s, std::string_view request) {
                     Doc in;
                     read_doc_fields(document, in, true);
                     for (std::string_view path : paths) {
-                        auto it = in.fields.find(std::string(path));
-                        if (it == in.fields.end()) d.fields.erase(std::string(path)); else d.fields[it->first] = it->second;
+                        const std::string k = mask_key(path);
+                        auto it = in.fields.find(k);
+                        if (it == in.fields.end()) d.fields.erase(k); else d.fields[k] = it->second;
                     }
                 } else {
                     read_doc_fields(document, d, true);
@@ -459,7 +474,7 @@ Reply builtin_locked(State& s, const std::string& name, const std::string& req) 
     } else if (name == "Ugcstore.CreateDocumentShortAlias") {   // {1 parent, 2 DocumentShortAlias {1 name, 2 document, 3 scope}}
         const std::string_view alias = first(req, 2);
         std::string an(first(alias, 1));
-        if (an.empty()) an = std::string(first(req, 1)) + "/documentShortAliases/STANDN01";
+        if (an.empty()) an = std::string(first(req, 1)) + "/documentShortAliases/" + short_alias(s.next_tx++);
         Doc& d = s.store["@alias/" + an];
         d.create = d.update = now_s();
         Pb doc, scope;
