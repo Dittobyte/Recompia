@@ -2,27 +2,24 @@
 // Camera aim: the highlighted cell or area of an ability, tool or held item is aimed where the camera looks, not where the character
 // faces. [pkp] camera_aim (on by default; 0 turns it off), [pkp] camera_aim_reach (extra cells, default 0 = the game's own range).
 //
-// One aim, the game's own consumers. The game already has a free aim: its Joy-Con 2 mouse mode casts the pointer's ray once a frame
-// (0x710031935c) into the character's hit cell (+0xaa30), the empty cell beside it (+0xaa36) and the hit cell's centre (+0xaa50), and each
-// targeting path has a branch that reads them while that mode is on, then rejoins its normal path. Camera aim casts its own ray once a
-// frame instead (pkp_aim_ray.h: from the camera through the crosshair, the first solid cell near the character, in reach) and, for the
-// local player, applies at each of those joins what the game's mouse branch writes there, from that one result. So which path breaks and
-// which places is the game's decision, not ours:
+// One aim, fed to the game as a stance. Camera aim casts one ray a frame (pkp_aim_ray.h: from the camera through the crosshair, the
+// first solid cell near the character, in reach) and turns its target into a stance (pkp_aim_stance.h): where the character would stand
+// and which way it would face so that the game's own targeting picks that cell. For the local player it answers the inputs each
+// targeting path reads with that stance, and leaves the path itself alone, so each tool keeps its own rules (what it takes from its base
+// cell, its shape and area, its validity):
 //   target query 0x71002e19a0 (every ability, tool and held item asks it: Water Gun, Rototiller, Leafage, the placement collector and its
-//     validator, the held item's preview): the join 0x71002e1de8 after its mouse branch (0x71002e1dbc..0x71002e1de4). The start cell
-//     ([x29 - 0xb8] x, y, [x29 - 0xb4] z) becomes the adjacent cell, the row helper's band kind ([x29 - 0xd8]) and its flags (w21, w22,
-//     [sp + 0xa0]) 0 and the query mode ([sp + 0xa4]) 3, as the game does. A held block goes into the cell on the side the player looks at.
+//     validator, the held item's preview): its position read (0x71002e19f8, x0 / x1, x28 = the character) and heading read (0x71002e1a14,
+//     s0). Its placing flag (6th argument, kept in w27: 1 from the placement collector 0x710058aac0, the validator 0x710058b100 and the
+//     held item 0x710040b9a0) chooses the Place stance (the empty cell on the side the player looks at), else the Query stance.
 //     Not for the nearby-object interaction 0x71002f7340 (the A button's target keeps the game's forward cell; its return 0x71002f73a8).
-//   break collector 0x7100588694: the join 0x7100588778 after its mouse branch: the cell ([x29 - 0x20], s16 x, y, z) becomes the hit.
-//   swing preview 0x7100721e40 (Rock Smash, Cut and their upgrades): the join 0x71007226bc (right before the shape constructor
-//     0x710009db4c): the shape's position ([x29 - 0x60]) becomes the hit cell's centre, as the game's +0xaa50.
-//   swing live hit 0x71006d9b40: its position ([x29 - 0x80], tool path only: w22 set, x27 = the character) at 0x71006da610, the same.
-//     The game's mouse mode takes the character's stored attack position (+0x35c0) there, set from its preview at the press; camera aim
-//     holds the press's view for the action (below), so the live hit is the preview's cell.
-// With no target (nothing solid in reach), the game's own facing pick stays, turned to the camera: the heading the query (0x71002e1a14,
-// s0, x28 = the character) and the two swing shapes (0x71007220dc, s9, x22; 0x71006d9d70, s8, x19) read from the character is replaced
-// by the aim's yaw (the camera's, or the direction to the target when there is one), and the swing positions are turned around the
-// character to it, keeping their distance (turn_shape): the character's stored attack position lies in front of where it walks.
+//   swing preview 0x7100721e40 (Rock Smash, Cut and their upgrades): its heading (0x71007220dc, s9, x22 = the character) and position
+//     (0x7100722260, x0 / x1) reads, the Swing stance. The live hit 0x71006d9b40 takes the preview's position (the character's +0x35c0,
+//     set at the press); camera aim holds the press's view for the action (below), so the live hit is the preview's.
+//   the row helper 0x71006f77b0 (the camera pitch band every targeting path asks for: the query, the swing shapes, the placement
+//     collectors and previews): right after it wrapped the pitch (0x71006f7918, s5, x22 = the character), band 0 while there is a target,
+//     as every stance stands with its feet on its base row.
+// With no target (nothing solid in reach), the game's own pick stays, turned to the camera: the query's and the swing preview's heading
+// becomes the camera's yaw; their position and the band stay the game's.
 //
 // When an ability's action really starts (0x710027e5d8 in StartAction, right before it records the action id: w28 = id, x19 = the action
 // component) the character snaps to the aim's yaw (its copy, the movement controller's and, in the save-data mode, the save's), so the
@@ -33,13 +30,14 @@
 // With the over-the-shoulder camera (pkp_shoulder_camera.cpp) the view is moved off the follow camera by an offset (pkp_view_offset.h): the
 // ray starts at the eye plus that offset, parallel to the camera's own, so it still goes through the crosshair.
 //
-// [pkp] camera_aim_debug draws the ray, its cells and the joins' choices over the picture (pkp_aim_debug.h).
+// [pkp] camera_aim_debug draws the ray, its cells and the stances over the picture (pkp_aim_debug.h).
 //
 // The game's own Joy-Con 2 mouse mode (character + 0xaa81, the Mouse mode key: pkp_mouse_mode.cpp) aims with its pointer: while it is on,
 // every hook here leaves the game alone (follow_camera answers 0) and the game's mouse branches run with the pointer's ray.
 #include "input/pkp_aim.h"
 #include "input/pkp_aim_debug.h"
 #include "input/pkp_aim_ray.h"
+#include "input/pkp_aim_stance.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_settings.h"
@@ -56,13 +54,12 @@ namespace nxrt::games::pkp {
 namespace {
 
 constexpr const char* kTag = "pkp";
-constexpr uint64_t kHeadingRead = 0x2e1a14;      // mid: in the target query after the heading call (s0 = heading, x28 = character)
-constexpr uint64_t kSwingPreview = 0x7220dc;     // mid: in the swing preview shape after the heading load (s9 = heading, x22 = character)
-constexpr uint64_t kSwingLive = 0x6d9d70;        // mid: in the live hit shape after the heading load (s8 = heading, x19 = character)
-constexpr uint64_t kQueryJoin = 0x2e1de8;        // mid: the target query's join after its mouse branch (x28 = character)
-constexpr uint64_t kBreakJoin = 0x588778;        // mid: the break collector's join after its mouse branch (x22 = character, cell at x29 - 0x20)
-constexpr uint64_t kSwingPreviewJoin = 0x7226bc; // mid: the swing preview's join after its mouse branch (x22 = character, position at x29 - 0x60)
-constexpr uint64_t kSwingLivePos = 0x6da610;     // mid: the live hit once its position is chosen (w22 = tool path, x27 = character, position at x29 - 0x80)
+constexpr uint64_t kQueryPos = 0x2e19f8;         // mid: the target query after its position read (x0 / x1 = position, x28 = character, w27 = placing)
+constexpr uint64_t kQueryHeading = 0x2e1a14;     // mid: the target query after its heading read (s0 = heading, x28 = character, w27 = placing)
+constexpr uint64_t kSwingHeading = 0x7220dc;     // mid: the swing preview after its heading load (s9 = heading, x22 = character)
+constexpr uint64_t kSwingPos = 0x722260;         // mid: the swing preview after its position read (x0 / x1 = position, x22 = character)
+constexpr uint64_t kPitchRead = 0x6f7918;        // mid: the row helper after the pitch wrap (s5 = pitch, x22 = character, s3 / s1 = band 0's edges)
+constexpr uint64_t kQueryRowReturn = 0x2e1d78;   // the row helper's return into the target query
 constexpr uint64_t kInteractReturn = 0x2f73a8;   // the target query's return into the nearby-object interaction 0x2f7340
 constexpr uint64_t kActionStart = 0x27e5d8;      // mid: StartAction, the action really starts (w28 = action id, x19 = action component)
 constexpr uint64_t kActionOwner = 0x978;         // action component: the character
@@ -90,9 +87,10 @@ constexpr uint64_t kLook = 0x50, kEye = 0x60;    // follow camera: look-at and e
 constexpr uint64_t kLogs = 8;                    // target changes logged
 
 using guest::rd;
-using guest::wr;
 using aim_ray::Aim;
 using aim_ray::View;
+using aim_stance::Stance;
+using aim_stance::Use;
 
 // The aim of the ability action that started last (hook_action_start), held while that action runs.
 struct Held {
@@ -182,11 +180,27 @@ bool aim_yaw(const View& v, const Aim& a, uint64_t ch, float& yaw) {
     return std::isfinite(yaw);
 }
 
-void replace_heading(::Ctx* c, unsigned reg, uint64_t ch, const char* what) {
+// The stance of the local player's character ch for use u, or false (not the local player, no target).
+bool stance_of(uint64_t ch, Use u, Stance& st) {
+    View v;
+    if (!aim_view(ch, v)) return false;
+    const Aim* a = aim_of(ch);
+    if (!a || !aim_stance::of(*a, v, u, st)) return false;
+    if (aim_debug::on()) {
+        const int base[3] = {st.base.x, st.base.y, st.base.z}, stand[3] = {st.stand.x, st.stand.y, st.stand.z};
+        aim_debug::stance(static_cast<aim_debug::Use>(u), base, stand, st.yaw);
+    }
+    return true;
+}
+
+// A heading read (s<reg>): the stance's (when asked for one), else the camera's yaw (no target: the game's pick, turned).
+void feed_heading(::Ctx* c, unsigned reg, uint64_t ch, Use u, bool stance, const char* what) {
     View v;
     if (!aim_view(ch, v)) return;
+    Stance st;
     float yaw;
-    if (!aim_yaw(v, aim_ray::cast(v, ch), ch, yaw)) return;
+    if (stance && stance_of(ch, u, st)) yaw = st.yaw;
+    else if (!aim_yaw(v, aim_ray::cast(v, ch), ch, yaw)) return;
     if (g.logged < kLogs) {
         g.logged++;
         NXLOG_I(kTag, "camera aim: %s heading %.3f -> %.3f", what, static_cast<double>(c->v[reg].f[0]), static_cast<double>(yaw));
@@ -194,88 +208,44 @@ void replace_heading(::Ctx* c, unsigned reg, uint64_t ch, const char* what) {
     c->v[reg].f[0] = yaw;
 }
 
-int hook_heading(::Ctx* c, uint64_t, void*) { replace_heading(c, 0, c->x[28], "query"); return 0; }
-int hook_swing_preview(::Ctx* c, uint64_t, void*) { replace_heading(c, 9, c->x[22], "swing preview"); return 0; }
-int hook_swing_live(::Ctx* c, uint64_t, void*) { replace_heading(c, 8, c->x[19], "swing hit"); return 0; }
+// A position read (x0 = x | y << 32, x1 = z | w << 32: the vec4 the character's virtual +0x140 returns): the stance's.
+void feed_position(::Ctx* c, uint64_t ch, Use u) {
+    Stance st;
+    if (!stance_of(ch, u, st)) return;
+    uint32_t x, y, z;
+    std::memcpy(&x, &st.pos[0], 4), std::memcpy(&y, &st.pos[1], 4), std::memcpy(&z, &st.pos[2], 4);
+    c->x[0] = x | static_cast<uint64_t>(y) << 32;
+    c->x[1] = z | (c->x[1] & 0xffffffff00000000ull);
+}
 
-// The target query's join: what its mouse branch (0x71002e1dbc..0x71002e1de4) writes, with the adjacent cell as the pointer's +0xaa36.
-int hook_query_join(::Ctx* c, uint64_t, void*) {
-    const uint64_t ch = c->x[28], fp = c->x[29], sp = c->x[31];
-    if (rd<uint64_t>(fp + 8) - g.base == kInteractReturn) return 0;   // the nearby-object interaction keeps the forward cell
-    const Aim* a = aim_of(ch);
-    if (!a) return 0;
-    const int ox = rd<int16_t>(fp - 0xb8), oy = rd<int16_t>(fp - 0xb6), oz = rd<int16_t>(fp - 0xb4);
-    const bool move = a->adjacent;
-    if (aim_debug::on()) aim_debug::query_start(ox, oy, oz, move ? a->side.x : ox, move ? a->side.y : oy, move ? a->side.z : oz);
-    if (!move) return 0;
-    wr<int16_t>(fp - 0xb8, static_cast<int16_t>(a->side.x));
-    wr<int16_t>(fp - 0xb6, static_cast<int16_t>(a->side.y));
-    wr<int16_t>(fp - 0xb4, static_cast<int16_t>(a->side.z));
-    wr<uint8_t>(fp - 0xd8, 0);     // the row helper's band kind
-    c->x[21] = 0, c->x[22] = 0;    // stored by the join's own stp to [sp + 0x74]
-    wr<uint32_t>(sp + 0xa0, 0);
-    wr<uint32_t>(sp + 0xa4, 3);    // the query mode
+bool interaction_query(uint64_t fp) { return rd<uint64_t>(fp + 8) - g.base == kInteractReturn; }
+Use query_use(const ::Ctx* c) { return (c->x[27] & 1) ? Use::Place : Use::Query; }
+
+int hook_query_pos(::Ctx* c, uint64_t, void*) {
+    if (!interaction_query(c->x[29])) feed_position(c, c->x[28], query_use(c));
+    return 0;
+}
+int hook_query_heading(::Ctx* c, uint64_t, void*) {
+    feed_heading(c, 0, c->x[28], query_use(c), !interaction_query(c->x[29]), "query");
+    return 0;
+}
+int hook_swing_heading(::Ctx* c, uint64_t, void*) {
+    feed_heading(c, 9, c->x[22], Use::Swing, true, "swing preview");
+    return 0;
+}
+int hook_swing_pos(::Ctx* c, uint64_t, void*) {
+    feed_position(c, c->x[22], Use::Swing);
     return 0;
 }
 
-// The break collector's join: the cell its mouse branch (0x7100588760..0x7100588774) takes from the pointer's hit (+0xaa30).
-int hook_break_join(::Ctx* c, uint64_t, void*) {
+// The row helper sorted the camera pitch (s5) into a row band: with a target, the middle of band 0 (the feet row), the band every stance
+// stands in. The interaction's query keeps the game's band (the helper returns into the query, which returns into the interaction).
+int hook_pitch(::Ctx* c, uint64_t, void*) {
     const uint64_t fp = c->x[29];
+    if (rd<uint64_t>(fp + 8) - g.base == kQueryRowReturn && interaction_query(rd<uint64_t>(fp))) return 0;
     const Aim* a = aim_of(c->x[22]);
     if (!a || !a->hit) return 0;
-    wr<int16_t>(fp - 0x20, static_cast<int16_t>(a->cell.x));
-    wr<int16_t>(fp - 0x1e, static_cast<int16_t>(a->cell.y));
-    wr<int16_t>(fp - 0x1c, static_cast<int16_t>(a->cell.z));
-    return 0;
-}
-
-// No target: the game's position (the character's stored one, +0x35c0, lies in front of where the character faces, so while walking it is
-// where the character walks) turned around the character to the aim's yaw, its distance kept.
-void turn_shape(uint64_t ch, uint64_t pos, float px, float pz) {
-    View v;
-    if (!aim_view(ch, v)) return;
-    float yaw;
-    if (!aim_yaw(v, aim_ray::cast(v, ch), ch, yaw)) return;
-    const float cx = rd<float>(ch + kPosition), cz = rd<float>(ch + kPosition + 8);
-    const float ox = px - cx, oz = pz - cz, dist = std::sqrt(ox * ox + oz * oz);
-    if (!std::isfinite(cx) || !std::isfinite(cz) || !(dist > 1.f) || dist > 400.f) return;   // at the character, or not near it
-    wr<float>(pos, cx + std::sin(yaw) * dist);
-    wr<float>(pos + 8, cz + std::cos(yaw) * dist);
-}
-
-// A swing shape's position (vec4 at pos): the target's centre, as the game's mouse branch takes the pointer's +0xaa50; else turned.
-void place_shape(uint64_t ch, uint64_t pos, aim_debug::Use use) {
-    const float px = rd<float>(pos), pz = rd<float>(pos + 8);
-    if (!std::isfinite(px) || !std::isfinite(pz)) return;
-    const Aim* a = aim_of(ch);
-    if (!a) return;
-    const float before[3] = {px, rd<float>(pos + 4), pz};
-    const char* how = "the target's centre";
-    if (a->hit) {
-        float c[3];
-        aim_ray::centre(a->cell, c);
-        wr<float>(pos, c[0]);
-        wr<float>(pos + 4, c[1]);
-        wr<float>(pos + 8, c[2]);
-    } else {
-        turn_shape(ch, pos, px, pz);
-        how = "no target: turned to the camera";
-    }
-    if (aim_debug::on()) {
-        const float after[3] = {rd<float>(pos), rd<float>(pos + 4), rd<float>(pos + 8)};
-        aim_debug::swing_pos(use, before, after, how);
-    }
-}
-
-int hook_swing_preview_join(::Ctx* c, uint64_t, void*) {
-    place_shape(c->x[22], c->x[29] - 0x60, aim_debug::Use::SwingPreview);
-    return 0;
-}
-
-int hook_swing_live_pos(::Ctx* c, uint64_t, void*) {
-    const uint64_t ch = c->x[27];
-    if ((c->x[22] & 0xff) == 0 || !ch) return 0;
-    place_shape(ch, c->x[29] - 0x80, aim_debug::Use::SwingHit);
+    c->v[5].f[0] = (c->v[3].f[0] + c->v[1].f[0]) * 0.5f;
     return 0;
 }
 
@@ -310,17 +280,13 @@ void install(const FeatureInstall& in) {
     }
     const int extra = static_cast<int>(settings::get_int(settings::Key::CameraAimReach));
     aim_ray::configure(in.base, extra);
-    in.hooks.add_mid(in.base + kHeadingRead, &hook_heading);
-    in.hooks.add_mid(in.base + kSwingPreview, &hook_swing_preview);
-    in.hooks.add_mid(in.base + kSwingLive, &hook_swing_live);
-    in.hooks.add_mid(in.base + kQueryJoin, &hook_query_join);
-    in.hooks.add_mid(in.base + kBreakJoin, &hook_break_join);
-    in.hooks.add_mid(in.base + kSwingPreviewJoin, &hook_swing_preview_join);
-    in.hooks.add_mid(in.base + kSwingLivePos, &hook_swing_live_pos);
+    in.hooks.add_mid(in.base + kQueryPos, &hook_query_pos);
+    in.hooks.add_mid(in.base + kQueryHeading, &hook_query_heading);
+    in.hooks.add_mid(in.base + kSwingHeading, &hook_swing_heading);
+    in.hooks.add_mid(in.base + kSwingPos, &hook_swing_pos);
+    in.hooks.add_mid(in.base + kPitchRead, &hook_pitch);
     in.hooks.add_mid(in.base + kActionStart, &hook_action_start);
-    NXLOG_I(kTag, "camera aim: on (one ray a frame; joins main+0x%llx, +0x%llx, +0x%llx, +0x%llx), reach +%d cells",
-            static_cast<unsigned long long>(kQueryJoin), static_cast<unsigned long long>(kBreakJoin),
-            static_cast<unsigned long long>(kSwingPreviewJoin), static_cast<unsigned long long>(kSwingLivePos), extra);
+    NXLOG_I(kTag, "camera aim: on (one ray a frame, fed as a stance), reach +%d cells", extra);
 }
 
 void game_frame(::Ctx*) { aim_ray::next_frame(); }

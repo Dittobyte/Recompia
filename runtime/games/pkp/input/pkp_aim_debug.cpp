@@ -6,9 +6,8 @@
 //   violet cubes  cells behind the character past the old two-cell box (not tested)
 //   blue cubes    cells tested and empty
 //   hit cube      the solid cell the ray met: green when it is the target, red when it is out of reach (the panel says why)
-//   yellow cube   the target query's start cell written at its join (the adjacent cell); a yellow square at the start cell's floor
-//                 when the game's own pick stayed (its row then comes from the game's band)
-//   cyan crosses  a swing shape's position before (dim) and after (bright) the position hook
+//   yellow cube   a stance's base cell (the cell the game computes from it: query, place or swing), a yellow square at the floor
+//                 of the cell the stance stands in, and a line from that square to the base
 //   white line    the ray, from a block in front of its origin to where it enters the hit cell (or 15 blocks): it starts at the crosshair
 //                 and runs along the view, so it shows as a dot in the middle of the picture; a visible line means the ray and the picture
 //                 disagree (another view, a stale frame)
@@ -37,7 +36,7 @@ constexpr float kCell = 100.f, kOrigin = 102400.f;   // world units per cell; th
 constexpr uint64_t kFresh = 2;                        // a report at most this many frames old is this frame's
 constexpr uint64_t kStale = 120;                      // older than this: dimmed in the panel
 constexpr int kUses = static_cast<int>(Use::Count);
-constexpr const char* kUseName[kUses] = {"swing preview", "swing hit"};
+constexpr const char* kUseName[kUses] = {"query", "place", "swing"};
 
 struct Cell {
     int16_t x, y, z;
@@ -55,23 +54,17 @@ struct Ray {
     int ax = 0, ay = 0, az = 0;
     const char* reject = nullptr;
 };
-struct Start {
+struct Stance {
     uint64_t frame = 0;
     bool valid = false;
-    int x = 0, y = 0, z = 0, nx = 0, ny = 0, nz = 0;
-};
-struct Swing {
-    uint64_t frame = 0;
-    bool valid = false;
-    float before[3] = {}, after[3] = {};
-    const char* how = "";
+    int base[3] = {}, stand[3] = {};
+    float yaw = 0.f;
 };
 struct Record {
     uint64_t frame = 0;   // game frames counted while the view is on
     vp::View view;
     Ray ray;
-    Start start;
-    Swing swings[kUses];
+    Stance stances[kUses];
 };
 
 struct State {
@@ -165,18 +158,16 @@ void draw_world(const Painter& p, const Record& r) {
             p.cross(b, col, 6.f);
         }
     }
-    // the query's start cell: written at the join (the row is final), or the game's (its band still applies)
-    const Start& s = r.start;
-    if (s.valid && r.frame - s.frame <= kFresh) {
-        if (s.x != s.nx || s.y != s.ny || s.z != s.nz) p.cube(s.nx, s.ny, s.nz, 0xffe040ffu, 2.f, 6.f);
-        else p.floor_square(s.nx, s.ny, s.nz, 0xffe040ffu, 2.f);
-    }
-    for (Use u : {Use::SwingPreview, Use::SwingHit}) {
-        const Swing& w = r.swings[static_cast<int>(u)];
-        if (!w.valid || r.frame - w.frame > kFresh) continue;
-        p.cross(w.before, 0x40e0e070u, 5.f);
-        p.cross(w.after, 0x40ffffffu, 7.f);
-        p.segment(w.before, w.after, 0x40e0e090u, 1.f);
+    for (int u = 0; u < kUses; ++u) {
+        const Stance& s = r.stances[u];
+        if (!s.valid || r.frame - s.frame > kFresh) continue;
+        p.cube(s.base[0], s.base[1], s.base[2], 0xffe040ffu, 2.f, 6.f);
+        p.floor_square(s.stand[0], s.stand[1], s.stand[2], 0xffe040ffu, 2.f);
+        const float a[3] = {static_cast<float>(s.stand[0]) * kCell - kOrigin + 50.f, static_cast<float>(s.stand[1]) * kCell,
+                            static_cast<float>(s.stand[2]) * kCell - kOrigin + 50.f};
+        const float b[3] = {static_cast<float>(s.base[0]) * kCell - kOrigin + 50.f, static_cast<float>(s.base[1]) * kCell + 50.f,
+                            static_cast<float>(s.base[2]) * kCell - kOrigin + 50.f};
+        p.segment(a, b, 0xffe04090u, 1.f);
     }
 }
 
@@ -220,19 +211,13 @@ void draw_panel(gfx::OverlayCanvas& c, const Record& r) {
                 ray.az, ray.adjacent ? "" : " (solid or outside the world: none)");
         add(kText, ray.frame, "cells walked: %d before near, %d behind, %d tested empty%s", count[0], count[1], count[2], ray.n >= kMaxCells ? " (list full)" : "");
     }
-    if (r.start.valid) {
-        const Start& s = r.start;
-        add(0xffe880ffu, s.frame, "query start cell %d,%d,%d -> %d,%d,%d  (%s)", s.x, s.y, s.z, s.nx, s.ny, s.nz,
-            s.x == s.nx && s.y == s.ny && s.z == s.nz ? "kept" : "the adjacent cell");
-    }
     for (int u = 0; u < kUses; ++u) {
-        const Swing& w = r.swings[u];
-        if (!w.valid) continue;
-        add(0x80f0f0ffu, w.frame, "%s position %.0f %.0f %.0f -> %.0f %.0f %.0f  (%s)", kUseName[u], static_cast<double>(w.before[0]),
-            static_cast<double>(w.before[1]), static_cast<double>(w.before[2]), static_cast<double>(w.after[0]), static_cast<double>(w.after[1]),
-            static_cast<double>(w.after[2]), w.how);
+        const Stance& s = r.stances[u];
+        if (!s.valid) continue;
+        add(0xffe880ffu, s.frame, "%s stance: stands in %d,%d,%d facing %.2f -> base cell %d,%d,%d", kUseName[u], s.stand[0], s.stand[1], s.stand[2],
+            static_cast<double>(s.yaw), s.base[0], s.base[1], s.base[2]);
     }
-    add(0xb0b0b0ffu, 0, "%s", "violet: behind  blue: tested  cell: green target, red out of reach  yellow: query cell  cyan: swing position");
+    add(0xb0b0b0ffu, 0, "%s", "violet: behind  blue: tested  cell: green target, red out of reach  yellow: stance base cell and where it stands");
 
     const float lh = c.line_height(), pad = lh * 0.4f;
     float wmax = 0.f;
@@ -316,19 +301,14 @@ void ray_result(bool ray, int x, int y, int z, int h, int d, bool adjacent, int 
     r.reject = reject;
 }
 
-void query_start(int x, int y, int z, int new_x, int new_y, int new_z) {
+void stance(Use u, const int base[3], const int stand[3], float yaw) {
     std::lock_guard<std::mutex> lk(g.mu);
-    g.rec.start = {g.rec.frame, true, x, y, z, new_x, new_y, new_z};
-}
-
-void swing_pos(Use u, const float before[3], const float after[3], const char* how) {
-    std::lock_guard<std::mutex> lk(g.mu);
-    Swing& w = g.rec.swings[static_cast<int>(u)];
-    w.frame = g.rec.frame;
-    w.valid = true;
-    std::memcpy(w.before, before, sizeof w.before);
-    std::memcpy(w.after, after, sizeof w.after);
-    w.how = how;
+    Stance& s = g.rec.stances[static_cast<int>(u)];
+    s.frame = g.rec.frame;
+    s.valid = true;
+    std::memcpy(s.base, base, sizeof s.base);
+    std::memcpy(s.stand, stand, sizeof s.stand);
+    s.yaw = yaw;
 }
 
 }  // namespace aim_debug
