@@ -19,6 +19,7 @@
 //             2 LISTED, 3 DELETED, 4 FAILED)}
 #include "test/pkp_npln_standin.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -176,8 +177,20 @@ struct State {
     std::map<std::string, Doc> store;
     std::map<std::string, WatchTarget> targets;     // target id -> what it watches
     std::deque<std::string> pushes;                 // KeepUserSession messages waiting for stream_poll
+    std::map<std::string, bool> dirty;              // documents changed by the write in progress -> deleted
     uint64_t next_tx = 1;
     std::string tenant = "tenants/standin";         // "tenants/<id>" as the game last sent it: resource names are built under it
+    std::map<std::string, std::string> globals;     // Gamesync named global values (load/store_global_value) -> serialized Value
+    // The one game session this stand-in hosts (matchmaking), set by CreateGameSessionCreationTicket.
+    struct Session {
+        std::string ticket;        // "tenants/<t>/gameSessionCreationTickets/<id>"; empty = none created
+        std::string id;            // game session id
+        std::string password;      // GameSession.password as the create request sent it
+        std::string properties;    // GameSession.properties (MapValue bytes) as sent
+        std::string config;        // matchmaking config name as sent
+        std::string user_def;      // the request's first UserDefinition, user replaced by our concrete name
+        int64_t create = 0;
+    } gs;
 };
 State& st() { static State s; return s; }
 
@@ -258,8 +271,18 @@ bool in_collection(const std::string& doc, const std::string& coll) {
            doc.find('/', coll.size() + 1) == std::string::npos;
 }
 
-// A document changed: queue a change for every target that watches it (KeepUserSession).
-void notify_locked(State& s, const std::string& name, bool deleted) {
+// A document changed: remember it; flush_locked() sends one change per document after the whole write (a write that updates and then
+// transforms the same document is one change, as on the open servers).
+void notify_locked(State& s, const std::string& name, bool deleted) { s.dirty[name] = deleted; }
+
+void push_change_locked(State& s, const std::string& name, bool deleted);
+void flush_locked(State& s) {
+    for (const auto& [name, deleted] : s.dirty) push_change_locked(s, name, deleted);
+    s.dirty.clear();
+}
+
+// Queue a DocumentChange for every target that watches the document (KeepUserSession).
+void push_change_locked(State& s, const std::string& name, bool deleted) {
     for (const auto& [tid, t] : s.targets) {
         bool hit = !t.collection.empty() && in_collection(name, t.collection);
         for (const std::string& n : t.docs) hit = hit || n == name;
@@ -273,6 +296,57 @@ void notify_locked(State& s, const std::string& name, bool deleted) {
     }
 }
 
+// common.Value builders and the integer reader.
+Pb v_int(int64_t n) { Pb v; v.u(3, static_cast<uint64_t>(n)); return v; }
+Pb v_str(std::string_view t) { Pb v; v.bytes(7, t); return v; }
+Pb v_bytes(std::string_view t) { Pb v; v.bytes(8, t); return v; }
+Pb v_map(std::string_view map_value) { Pb v; v.bytes(10, map_value); return v; }
+int64_t int_of(std::string_view value) {
+    std::vector<Field> fs;
+    if (parse(value, fs)) for (const Field& f : fs) if (f.num == 3 && f.wt == 0) return static_cast<int64_t>(f.v);
+    return 0;
+}
+
+// TransformDocument {1 name, 2 FieldTransform*}: FieldTransform {1 field_path, 2 set_server_value, 3 increment, 4 maximum, 5 minimum,
+// 6 load_global_value, 7 store_global_value, 8 clear_global_value}. The transforms of one field run in order on a running value that
+// starts as the document's field; load / store move it from / to a named global value (kept per stand-in, i.e. per game session).
+// Pokopia assigns `upcsid` this way: load `__upcsidn`, bound 20000, increment 1, store `__upcsidn` (0x7101d41dc0); the results go back
+// as TransformResult {1 Value*}, one per transform, which the client reads (0x7101d4a4f8). Only integer values are handled.
+Pb transform_locked(State& s, std::string_view td) {
+    const std::string name(first(td, 1));
+    Doc& d = s.store[name];
+    const int64_t t = now_s();
+    if (!d.create) d.create = t;
+    d.update = t;
+    Pb results;
+    std::vector<Field> fs;
+    parse(td, fs);
+    for (const Field& tf : fs) {
+        if (tf.num != 2) continue;
+        const std::string key = mask_key(first(tf.data, 1));
+        int64_t cur = d.fields.count(key) ? int_of(d.fields[key]) : 0;
+        std::vector<Field> ops;
+        parse(tf.data, ops);
+        for (const Field& o : ops) {
+            switch (o.num) {
+            case 2: cur = t; break;
+            case 3: cur += int_of(o.data); break;
+            case 4: cur = std::max(cur, int_of(o.data)); break;
+            case 5: cur = std::min(cur, int_of(o.data)); break;
+            case 6: { auto it = s.globals.find(std::string(o.data)); cur = it == s.globals.end() ? 0 : int_of(it->second); break; }
+            case 7: s.globals[std::string(o.data)] = v_int(cur).b; break;
+            case 8: s.globals.erase(std::string(o.data)); break;
+            default: continue;
+            }
+        }
+        d.fields[key] = v_int(cur).b;
+        results.msg(1, v_int(cur));
+        log_line("  store: transform %s `%s` = %lld", name.c_str(), key.c_str(), static_cast<long long>(cur));
+    }
+    notify_locked(s, name, false);
+    return results;
+}
+
 // One WriteOperation; returns its WriteResult.
 Pb apply_write_locked(State& s, std::string_view op) {
     Pb result, empty;
@@ -282,7 +356,8 @@ Pb apply_write_locked(State& s, std::string_view op) {
         Doc& d = s.store[name];
         if (!d.create) d.create = t;
         d.update = t;
-        if (!mask.empty()) {   // update_mask: only the listed top-level keys are set or removed
+        const std::vector<std::string_view> paths = all(mask, 1);
+        if (!paths.empty() && !(paths.size() == 1 && paths[0] == "*")) {   // update_mask: only the listed top-level keys; "*" = all
             Doc in;
             read_doc_fields(document, in, true);
             for (std::string_view p : all(mask, 1)) {
@@ -301,9 +376,8 @@ Pb apply_write_locked(State& s, std::string_view op) {
     for (const Field& f : fs) {
         if (f.num == 1) { upsert(first(f.data, 1), true, first(f.data, 2)); result.msg(1, empty); }
         else if (f.num == 2) { upsert(first(f.data, 1), false, {}); result.msg(1, empty); }
-        else if (f.num == 3) {   // transforms are logged only (the capture shows which ones the game uses)
-            log_line("  store: transform %s (not applied)", std::string(first(f.data, 1)).c_str());
-            result.msg(2, empty);
+        else if (f.num == 3) {
+            result.msg(2, transform_locked(s, f.data));
         } else if (f.num == 4) {
             const std::string name(first(f.data, 1));
             s.store.erase(name);
@@ -379,6 +453,7 @@ Pb write_ops_locked(State& s, std::string_view request) {
     for (std::string_view op : all(request, 1)) resp.msg(1, apply_write_locked(s, op));
     if (has(request, 2)) log_line("  deferment operations present (not applied)");
     resp.msg(2, timestamp(now_s()));
+    flush_locked(s);
     save_store_locked(s);
     return resp;
 }
@@ -409,6 +484,114 @@ Pb auth_token(const State& s, std::string_view user) {
     return tok;
 }
 
+// ---- matchmaking (GameSessionService) ----------------------------------------------------------------------------------------------
+// Shapes and the client's reads: modding-docs/cloud-islands/GAMESYNC-RE.md section 11 (K numbers, P reads).
+//   GameSessionCreationTicket {1 name, 2 matchmaking_config, 3 user_definitions*, 4 state (1 PENDING, 2 SUCCEEDED, 5 FAILED),
+//                              5 matched_user_sessions*, 6 game_session}
+//   GameSession {1 name, 2 max_participant_count, 3 current_participant_count, 4 can_participate, 5 is_public, 6 password, 7 state,
+//                8 host, 9 port, 10 create_time, 11 properties, 12 user_sessions*}
+//   MatchedUserSession {1 user_definition, 2 user_session, 3 matchmaking_id_token}; UserDefinition {1 user, 2 attributes, 3 latency_data}
+//   UserSession {1 name, 2 user, 3 latency_data, 4 create_time, 5 state (2 ACTIVE), 6 team, 7 attributes}
+// Every name must parse (the ticket name aborts the SDK when empty, 0x7101c2a390). GameSession.host:port is where the client opens its
+// Gamesync channel; in-process the channel never connects, but an empty host fails at once (2321-4608 on other titles).
+constexpr const char* kUserSessionId = "standin-us-1";
+constexpr const char* kGamesyncHost = "gamesync.standin";
+constexpr int kMaxParticipants = 4;   // a guess: the real value comes from the matchmaking config on Nintendo's side
+
+std::string gs_name(const State& s) { return s.tenant + "/gameSessions/" + s.gs.id; }
+std::string us_name(const State& s) { return gs_name(s) + "/userSessions/" + kUserSessionId; }
+
+Pb game_session_locked(const State& s) {
+    Pb g;
+    g.bytes(1, gs_name(s)).u(2, kMaxParticipants).u(3, 1).u(4, 1).u(5, 1).bytes(6, s.gs.password).u(7, 2).bytes(8, kGamesyncHost)
+        .u(9, 443).msg(10, timestamp(s.gs.create)).bytes(11, s.gs.properties);
+    return g;
+}
+
+Pb user_session_locked(const State& s) {
+    Pb u;
+    u.bytes(1, us_name(s)).bytes(2, user_name(s)).msg(4, timestamp(s.gs.create)).u(5, 2);
+    return u;
+}
+
+Pb matched_locked(const State& s) {
+    Pb m;
+    m.bytes(1, s.gs.user_def).bytes(2, us_name(s)).bytes(3, fake_jwt("mm"));
+    return m;
+}
+
+Pb ticket_locked(const State& s, uint64_t state) {
+    Pb t;
+    t.bytes(1, s.gs.ticket).bytes(2, s.gs.config).bytes(3, s.gs.user_def).u(4, state);
+    if (state == 2) t.msg(5, matched_locked(s)).msg(6, game_session_locked(s));
+    return t;
+}
+
+// CreateGameSessionCreationTicket {1 parent, 2 GameSessionCreationTicket, 5 "<alias code><4 chars>" (not in kinnay's schema; used as
+// the game session id here)}. The session is created at once; Track reports it as SUCCEEDED.
+Pb create_ticket_locked(State& s, std::string_view req) {
+    const std::string_view t = first(req, 2), g = first(t, 6);
+    State::Session& gs = s.gs;
+    const std::string want(first(req, 5));
+    gs.id = want.empty() || want.find('/') != std::string::npos ? "standin-gs-" + std::to_string(s.next_tx++) : want;
+    gs.ticket = s.tenant + "/gameSessionCreationTickets/standin-ticket-" + std::to_string(s.next_tx++);
+    gs.password = std::string(first(g, 6));
+    gs.properties = std::string(first(g, 11));
+    gs.config = std::string(first(t, 2));
+    gs.create = now_s();
+    Pb ud;   // the first user definition with the concrete user name ("users/current" bounces on other titles' clients)
+    std::vector<Field> fs;
+    parse(first(t, 3), fs);
+    ud.bytes(1, user_name(s));
+    for (const Field& f : fs) if (f.num != 1 && f.wt == 2) ud.bytes(f.num, f.data);
+    gs.user_def = ud.b;
+    log_line("  matchmaking: game session %s, ticket %s", gs_name(s).c_str(), gs.ticket.c_str());
+    return ticket_locked(s, 1);
+}
+
+// AllocateIceServerSet {1 tenant, 2 user}: a complete set (other titles reject a set with any part missing and never get a station).
+// The servers point at the loopback address: nothing answers there yet, and the capture shows whether the host probes them.
+Pb ice_servers_locked(const State& s) {
+    Pb stun, turn, ttl, cache, set;
+    stun.bytes(1, "127.0.0.1").u(2, 3478).u(3, 1);
+    turn.bytes(1, "127.0.0.1").u(2, 3478).u(3, 1).bytes(4, std::to_string(now_s() + 86400) + ":" + user_name(s))
+        .bytes(5, "c3RhbmRpbnR1cm4=");
+    cache.u(1, 90);
+    set.bytes(1, s.tenant + "/iceServerSets/standin-ice-1").msg(2, stun).msg(3, turn).msg(4, ttl).msg(5, timestamp(now_s()))
+        .msg(6, cache);
+    return set;
+}
+
+// ---- Gamesync session documents ----------------------------------------------------------------------------------------------------
+// After IssueToken the client watches its own user-session document docs/__us/<uss> and waits for it ("Timed out to get my
+// UserSession."); the server makes it. Readers: __us keys at 0x7101d4c2bc.., __stg reader 0x7101d4bfec (gsid, addr, p, mcn, maxu, rs;
+// rs is read as bytes). Values for a lone host follow the open servers (GAMESYNC-RE.md 11.6).
+void put_doc_locked(State& s, const std::string& name, std::initializer_list<std::pair<const char*, Pb>> fields) {
+    Doc& d = s.store[name];
+    d.create = d.update = now_s();
+    for (const auto& [k, v] : fields) d.fields[k] = v.b;
+}
+
+std::string uss_of(std::string_view user_session) { return user_session.empty() ? kUserSessionId : last_segment(user_session); }
+
+void make_user_session_doc_locked(State& s, const std::string& uss) {
+    const std::string name = "docs/__us/" + uss;
+    if (s.store.count(name)) return;
+    put_doc_locked(s, name, {{"uid", v_str(last_segment(user_name(s)))}, {"ussid", v_int(1)}, {"ucsid", v_int(1)}, {"upcsid", v_int(1)},
+                             {"pgn", v_str("All")}, {"st", v_int(2)}, {"tn", v_str("")}, {"att", v_map("")}, {"ltc", v_map("")}});
+    log_line("  session: made %s", name.c_str());
+}
+
+// A watched document that does not exist yet and that the server owns: the session data under __stg. Others stay missing (logged).
+bool synthesize_locked(State& s, const std::string& name) {
+    if (name.find("__stg") == std::string::npos) return false;
+    put_doc_locked(s, name, {{"gsid", v_str(s.gs.id)}, {"addr", v_str(kGamesyncHost)}, {"p", v_int(443)},
+                             {"mcn", v_str(last_segment(s.gs.config))}, {"maxu", v_int(kMaxParticipants)},
+                             {"rs", v_bytes(std::string(32, '\0'))}});
+    log_line("  session: made %s", name.c_str());
+    return true;
+}
+
 // Built-in replies by "Service.Method".
 Reply builtin_locked(State& s, const std::string& name, const std::string& req) {
     Reply r;
@@ -432,6 +615,23 @@ Reply builtin_locked(State& s, const std::string& name, const std::string& req) 
         tok.bytes(1, uss.empty() ? std::string_view(own) : uss).bytes(2, fake_jwt("gs"))
             .bytes(3, fake_jwt("gsrefresh")).msg(4, ttl);
         m.msg(1, tok);
+        make_user_session_doc_locked(s, uss_of(uss));
+        save_store_locked(s);
+    } else if (name == "GameSessionService.CreateGameSessionCreationTicket") {
+        m = create_ticket_locked(s, req);
+    } else if (name == "GameSessionService.GetGameSession") {
+        if (s.gs.ticket.empty()) { r.status = 5; r.details = "NotFound. reason: game session not found"; return r; }
+        m = game_session_locked(s);
+        m.msg(12, user_session_locked(s));
+    } else if (name == "GameSessionService.IssueMatchmakingIdToken") {   // {1 matched_user_sessions*, 2 game_session}
+        if (!s.gs.ticket.empty()) m.msg(1, matched_locked(s)).msg(2, game_session_locked(s));
+    } else if (name == "GameSessionService.ListUserSessions") {           // {1 user_sessions*}
+        if (!s.gs.ticket.empty()) m.msg(1, user_session_locked(s));
+    } else if (name == "GameSessionService.GetUserSession") {
+        if (s.gs.ticket.empty()) { r.status = 5; r.details = "NotFound. reason: user session not found"; return r; }
+        m = user_session_locked(s);
+    } else if (name == "GameSessionService.AllocateIceServerSet") {
+        m = ice_servers_locked(s);
     } else if (name == "Gamesync.GetDocument") {
         const std::string doc(first(req, 1));
         auto it = s.store.find(doc);
@@ -458,6 +658,7 @@ Reply builtin_locked(State& s, const std::string& name, const std::string& req) 
             for (const Field& f : fs) as.bytes(f.num + 1, f.data);
             apply_write_locked(s, as.b);
         }
+        flush_locked(s);
         save_store_locked(s);
         m.msg(1, timestamp(now_s()));
     } else if (name == "Ugcstore.GetDocument") {
@@ -609,6 +810,14 @@ bool stream_write(const std::string& path, const std::string& request, std::dequ
         log_line("  ugcstore: RunQuery answered with no results");
         return true;
     }
+    if (name == "GameSessionService.TrackGameSessionCreationTicket") {   // {1 ticket name}: the final ticket, then the end (status OK)
+        // The client reads the stream to its end and then acts on the last ticket (0x7101bf3f80): 2 SUCCEEDED, else an error.
+        Pb t;
+        if (s.gs.ticket.empty()) t.bytes(1, first(request, 1)).u(4, 5);
+        else t = ticket_locked(s, 2);
+        out.push_back(t.b);
+        return true;
+    }
     if (name != "Gamesync.KeepUserSession") return false;
     std::vector<Field> fs;
     parse(request, fs);
@@ -629,7 +838,8 @@ bool stream_write(const std::string& path, const std::string& request, std::dequ
             if (!w.collection.empty()) for (const auto& [n, d] : s.store) if (in_collection(n, w.collection)) names.push_back(n);
             for (const std::string& n : names) {
                 auto it = s.store.find(n);
-                if (it == s.store.end()) continue;
+                if (it == s.store.end() && synthesize_locked(s, n)) it = s.store.find(n);
+                if (it == s.store.end()) { log_line("  session: %s watched but missing", n.c_str()); continue; }
                 Pb c, r;
                 c.bytes(1, tid).u(2, 1).msg(3, encode_doc(n, it->second));
                 r.msg(2, c);
