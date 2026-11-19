@@ -37,7 +37,7 @@ pub fn game_running(play: &play::PlayState) -> bool {
 pub enum Need {
     Game(&'static str),
     Setup(&'static str),
-    /// Set up, the DLSS download and the other jobs that write or run what an update is replacing: refused for the whole update.
+    /// Set up and the other jobs that write or run what an update is replacing: refused for the whole update.
     Update,
     /// Play: refused only once the update has begun to move files (update.rs `applying`), so the game stays playable while the
     /// update downloads and prepares. The caller holds `UpdateState::hold_swap` from this check until its game has started.

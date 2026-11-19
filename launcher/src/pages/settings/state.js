@@ -7,7 +7,7 @@ import { makeSource, sectionsIn } from '../../settings-schema.js';
 import { gameOf } from '../../games.js';
 import { backupDetail, backupText } from '../backups.js';
 
-let lastSection = 'display';   // coming back to Settings lands where the player was
+let lastSection = 'game';   // coming back to Settings lands where the player was
 
 export const rememberSection = (id) => { lastSection = id; };
 
@@ -18,14 +18,12 @@ function openingSection(game, wanted) {
   return ids.includes(wanted) ? wanted : ids[0];
 }
 
-export function createState({ dump, cfg, dlss, overview, promptIcons }, ctx) {
+export function createState({ dump, cfg, overview }, ctx) {
   const game = gameOf(ctx.game?.id).id;
   return {
     game,                 // games.js id: which sections, groups and rows are shown
     src: makeSource(dump, cfg),
-    dlss,
     overview,
-    promptIcons,          // pack entry -> image URL for the Button icons preview (prompt-icons.js), null without an icon pack
     gameDir: dump.game_dir,
     sources: [],
     profiles: { active: 'default', profiles: [] },
@@ -34,8 +32,7 @@ export function createState({ dump, cfg, dlss, overview, promptIcons }, ctx) {
     backups: null,        // savebackup.rs Status: the settings, how many copies and the newest
     steamBusy: false,
     steam: null,          // steam.rs Status: Steam found and running, and whether the game and the launcher shortcuts are in it
-    section: openingSection(game, store.state.dlss ? 'graphics' : ctx.section || lastSection),
-    customOpen: new Set(),   // choice rows showing their number field although the value is a preset
+    section: openingSection(game, ctx.section || lastSection),
     unsaved: [],             // edits in the queue, not on disk yet
     importing: false,
     importResult: null,
@@ -71,10 +68,6 @@ export function env(st) {
     backupDetail: backupDetail(st.backups),
     importing: st.importing,
     importResult: st.importResult,
-    promptIcons: st.promptIcons,
-    dlssCanFetch: !!st.dlss?.available,
-    dlssPresent: !!st.dlss?.present,
-    dlssBusy: !!s.dlss,
     canUpdate: canUpdate(s),
     updating: !!s.update,
     checking: st.checking,

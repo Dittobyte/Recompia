@@ -510,7 +510,7 @@ pub fn game_exe_name() -> &'static str {
     }
 }
 
-/// The Python that runs the release's scripts (pkp_build.py, extract_corpus.py, fetch_dlss.py).
+/// The Python that runs the release's scripts (pkp_build.py, extract_corpus.py).
 pub fn python(tools_dir: &Path) -> PathBuf {
     if cfg!(windows) {
         tools_dir.join("python").join("python.exe")

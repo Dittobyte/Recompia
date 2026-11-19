@@ -101,7 +101,6 @@ const SCENARIOS = {
   'mixed-release': { readiness: { kind: 'mixed_release', detail: 'pkp_rt.dll next to the launcher is from another release than the build tools in the tools folder (API 2 and an API before 2), so Set up would build a pkp.exe that does not run with it. Only part of an update is in place: extract the whole release zip over this folder, every file, then press Set up again.' }, setup: sstatus({ complete: false }) },
   running: { game: { ...idle, state: 'running', message: 'pkp.exe started (process 18244)' } },
   crash: { game: { state: 'exited', code: -1073741819, crashed: true, message: 'pkp.exe exited with code -1073741819 (0xC0000005).', files: [{ name: 'pkp_crash.txt', fresh: true }, { name: 'pkp.log', fresh: true }] } },
-  'no-controls': { noControls: true },
   // not in the contract, for defects
   'after-update': { readiness: { kind: 'rebuild', detail: 'Finish the update.' }, setup: sstatus({ complete: false, rebuild: true }), updated: true },
   'preflight-warn': { readiness: { kind: 'setup', detail: 'Press Set up to build the game and prepare its shaders.' }, setup: sstatus({ complete: false, started: false }), preflight: 'warn' },
@@ -180,17 +179,10 @@ const mockPlayTimes = { default: 13104 };   // 3 h 38 min; a profile added in th
 const settings = {
   game_dir: GAME_DIR,
   pkp_exists: true,
-  controls_exists: !sc.noControls,
   pkp: {
-    'fs.romfs': 'D:/Dumps/Game/updates/2.0.1a/romfs', 'fs.save_dir': '', 'audio.volume': '0.8',
+    'fs.romfs': 'D:/Dumps/Game/updates/2.0.1a/romfs', 'fs.save_dir': '',
     'net.protocol': 'native', 'net.mode': 'auto', 'net.internet': 'false', 'net.relay': '', 'net.server': 'auto',
     'pkp.link_interact_everywhere': '0',
-  },
-  controls: sc.noControls ? {} : {
-    'display.window_mode': 'borderless', 'display.width': '1920', 'display.height': '1080', 'display.render_scale': 'auto', 'display.fps_limit': 'auto', 'display.vsync': '1',
-    'display.quality_preset': 'high', 'display.lod_bias': '-0.5', 'display.anisotropy': '8', 'display.keep_aspect': '1',
-    'upscale.mode': 'fsr1', 'upscale.quality': 'quality', 'fps.show': '0', 'audio.volume': '0.8', 'audio.mute_unfocused': '1',
-    'mouse.yaw': '0.000767945', 'mouse.pitch': '0.000767945', 'mouse.invert_x': '0', 'mouse.invert_y': '0', 'prompts.style': 'auto',
   },
 };
 
@@ -498,7 +490,6 @@ function handle(cmd, args) {
       }).then(() => `${GAME_DIR}/nup_dump`);
     case 'cancel_unpack': unpackStop = true; return null;
     case 'read_settings': return structuredClone(settings);
-    case 'prompt_icon_pack': throw 'assets/prompts/prompt_icons.pak not found in the game folder';   // the preview row says so
     case 'write_settings':
       for (const e of args.edits) settings[e.file][`${e.section}.${e.key}`] = e.value;
       return null;
@@ -506,8 +497,6 @@ function handle(cmd, args) {
     case 'compact_shaders': return runRepack('compact');
     case 'expand_shaders': return runRepack('expand').then((r) => r.finished);
     case 'cancel_shader_storage': repackStop = true; return null;
-    case 'dlss_status': return { available: true, present: false, dir: `${GAME_DIR}/upscalers/streamline` };
-    case 'fetch_dlss': return runTicks('dlss-progress', (i, n) => ({ done: i, total: n, message: 'Downloading nvngx_dlss.dll' })).then(() => null);
     case 'repair_plan': return { changes: [
       ...(args.actions.includes('game_settings') ? [{ action: 'game_settings', file: 'pkp.ini', what: 'reset', bytes: 812, backup: true, groups: args.groups ?? [] }] : []),
       ...(args.actions.includes('controls') ? [{ action: 'controls', file: 'controls.ini', what: 'remove', bytes: 2210, backup: true }] : []),

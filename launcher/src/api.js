@@ -12,7 +12,6 @@ export const api = {
   getOverview: () => invoke('get_overview'),
   readSettings: () => invoke('read_settings'),
   writeSettings: (args) => invoke('write_settings', args),   // { edits }
-  promptIconPack: () => invoke('prompt_icon_pack'),   // ArrayBuffer: assets/prompts/prompt_icons.pak
 
   // Updates and builds
   getReleases: (args) => invoke('get_releases', args),   // { refresh }
@@ -49,13 +48,11 @@ export const api = {
   cancelSetup: () => invoke('cancel_setup'),
   preflight: () => invoke('preflight'),
 
-  // Shader storage and DLSS
+  // Shader storage
   shaderStorage: () => invoke('shader_storage'),
   compactShaders: () => invoke('compact_shaders'),
   expandShaders: () => invoke('expand_shaders'),
   cancelShaderStorage: () => invoke('cancel_shader_storage'),
-  dlssStatus: () => invoke('dlss_status'),
-  fetchDlss: () => invoke('fetch_dlss'),
 
   // Saves, backups, repair and profiles
   saveSources: () => invoke('save_sources'),

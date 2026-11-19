@@ -1,4 +1,4 @@
-//! A child process's output (the game build, the shader tools, the DLSS download) read line by line.
+//! A child process's output (the game build, the shader tools) read line by line.
 //!
 //! `BufRead::lines()` ends at the first line that is not UTF-8, and `map_while(Result::ok)` then drops the rest of the stream.
 //! A Windows tool writes in the ANSI code page, so a line naming a folder such as "OneDrive\Área de Trabalho" ended the

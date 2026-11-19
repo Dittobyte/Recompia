@@ -7,13 +7,11 @@ import './settings.css';
 import { api } from '../api.js';
 import { setLanguage, t } from '../i18n.js';
 import { errText, esc, faIcon, segmented, toast } from '../ui.js';
-import { store } from '../store.js';
 import { sectionsIn } from '../settings-schema.js';
 import { createState, env, rememberSection } from './settings/state.js';
 import { createDrawer } from './settings/draw.js';
 import { createWriter } from './settings/writer.js';
 import { createControls } from './settings/controls.js';
-import { createDlss } from './settings/dlss.js';
 import { createOnlineActions } from './settings/online.js';
 import { createProfileActions } from './settings/profiles.js';
 import { createSaveActions } from './settings/saves.js';
@@ -21,17 +19,14 @@ import { createSteamActions } from './settings/steam.js';
 import { createRepairActions } from './settings/repair-actions.js';
 import { createUpdateActions } from './settings/updates.js';
 import { createGameActions } from './settings/game.js';
-import { loadPromptIcons } from './settings/prompt-icons.js';
 
 export async function render(el, ctx) {
-  const [dump, cfg, dlss, overview, promptIcons] = await Promise.all([
+  const [dump, cfg, overview] = await Promise.all([
     api.readSettings(),
     api.getConfig(),
-    api.dlssStatus().catch(() => null),
     api.getOverview().catch(() => null),
-    loadPromptIcons(),
   ]);
-  const st = createState({ dump, cfg, dlss, overview, promptIcons }, ctx);
+  const st = createState({ dump, cfg, overview }, ctx);
 
   el.innerHTML = `<div class="page set">
     <div class="set-head">
@@ -56,9 +51,8 @@ export async function render(el, ctx) {
     dropLater: writer.dropLater,
   };
 
-  const dlssModule = createDlss(h);
-  const controls = createControls(h, dlssModule);
-  const modules = [controls, dlssModule, createProfileActions(h), createSaveActions(h), createSteamActions(h),
+  const controls = createControls(h);
+  const modules = [controls, createProfileActions(h), createSaveActions(h), createSteamActions(h),
     createRepairActions(h), createUpdateActions(h), createGameActions(h), createOnlineActions(h)];
   const ACTIONS = Object.assign({}, ...modules.map((m) => m.actions));
 
@@ -85,13 +79,10 @@ export async function render(el, ctx) {
     }
   });
 
-  let hadDlss = !!store.state.dlss;
   let wasActive = h.env().gameBusy;
-  ctx.on((s, why) => {
+  ctx.on((_, why) => {
     const active = h.env().gameBusy;
-    const dlssEnded = hadDlss && !s.dlss;
-    hadDlss = !!s.dlss;
-    if ((wasActive && !active) || dlssEnded) h.reload().catch((e) => console.error(e));   // the game writes its settings as it leaves
+    if (wasActive && !active) h.reload().catch((e) => console.error(e));   // the game writes its settings as it leaves
     else if (why !== 'setup' || st.section === 'game') h.draw();
     wasActive = active;
   });

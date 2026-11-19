@@ -60,11 +60,6 @@ const TEXTS = [
   msg('A mod this co-op save has on needs hook points the game was not built with. Switch it off for this co-op save on the Mods page of Recompia: Co-op.'),
   msg('The co-op save folder and the singleplayer save folder overlap. Choose another save folder in the settings.'),
 
-  // dlss.rs
-  msg('This package has no DLSS download tool. Extract the release zip again so tools/ is complete.'),
-  msg('The download needs the Linux build tools that Set up fetches: run Set up first.'),
-  msg('The DLSS download failed ({1}). {2}'),
-
   // dump.rs: the game files check
   msg('copied in text mode'),
   msg('romfs/ is complete'),

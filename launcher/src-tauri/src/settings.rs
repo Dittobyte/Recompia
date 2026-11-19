@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Reads and edits the runtime's ini files next to pkp.exe. The key schema lives in the frontend;
+//! Reads and edits pkp.ini next to pkp.exe. The key schema lives in the frontend;
 //! this side only moves `section.key` values in and out, with the careful editor in ini.rs.
 
 use crate::fsutil::{self, AtomicFail};
@@ -16,14 +16,12 @@ pub const CONTROLS_INI: &str = "controls.ini";
 pub struct SettingsDump {
     pub game_dir: String,
     pub pkp_exists: bool,
-    pub controls_exists: bool,
     pub pkp: HashMap<String, String>,
-    pub controls: HashMap<String, String>,
 }
 
 #[derive(Deserialize)]
 pub struct Edit {
-    /// "pkp" or "controls"
+    /// "pkp"
     pub file: String,
     pub section: String,
     pub key: String,
@@ -32,20 +30,12 @@ pub struct Edit {
 
 fn load(path: &Path) -> Option<Ini> {
     let bytes = fs::read(path).ok()?;
-    // the files are UTF-8 (controls.ini has a non-ASCII header); a stray bad byte must not lose the file
+    // the file is UTF-8; a stray bad byte must not lose it
     Some(Ini::parse(&String::from_utf8_lossy(&bytes)))
 }
 
 fn map_of(ini: &Option<Ini>) -> HashMap<String, String> {
     ini.as_ref().map(|i| i.all().into_iter().collect()).unwrap_or_default()
-}
-
-pub fn file_for(dir: &Path, which: &str) -> Result<PathBuf, String> {
-    match which {
-        "pkp" => Ok(dir.join(PKP_INI)),
-        "controls" => Ok(dir.join(CONTROLS_INI)),
-        other => Err(format!("unknown settings file '{}'", other)),
-    }
 }
 
 /// pkp.ini as `section.key` -> value. A key that appears twice keeps its last value, which is what the runtime does (diag/config.cpp
@@ -56,14 +46,7 @@ pub fn read_pkp(dir: &Path) -> HashMap<String, String> {
 
 pub fn read(dir: &Path) -> SettingsDump {
     let pkp = load(&dir.join(PKP_INI));
-    let controls = load(&dir.join(CONTROLS_INI));
-    SettingsDump {
-        game_dir: crate::dump::fwd(dir),
-        pkp_exists: pkp.is_some(),
-        controls_exists: controls.is_some(),
-        pkp: map_of(&pkp),
-        controls: map_of(&controls),
-    }
+    SettingsDump { game_dir: crate::dump::fwd(dir), pkp_exists: pkp.is_some(), pkp: map_of(&pkp) }
 }
 
 /// Writes `text` over `path` through a temporary file (fsutil::write_atomic), with this module's wording for a failure.
@@ -74,26 +57,20 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     })
 }
 
-/// Applies edits grouped per file. controls.ini is never created: the game writes it with its factory
-/// bindings on first run, and a file with only a few keys would lose them.
+/// Applies edits to pkp.ini. The launcher does not edit controls.ini: the game's own Settings screen does.
 pub fn apply(dir: &Path, edits: &[Edit]) -> Result<(), String> {
-    for which in ["pkp", "controls"] {
-        let mine: Vec<&Edit> = edits.iter().filter(|e| e.file == which).collect();
-        if mine.is_empty() {
-            continue;
-        }
-        let path = file_for(dir, which)?;
-        let mut ini = match load(&path) {
-            Some(i) => i,
-            None if which == "pkp" => Ini::empty(),
-            None => return Err(format!("{} does not exist yet. Start the game once so it creates it.", CONTROLS_INI)),
-        };
-        for e in mine {
-            ini.set(&e.section, &e.key, &e.value);
-        }
-        write_atomic(&path, &ini.to_text())?;
+    if let Some(e) = edits.iter().find(|e| e.file != "pkp") {
+        return Err(format!("unknown settings file '{}'", e.file));
     }
-    Ok(())
+    if edits.is_empty() {
+        return Ok(());
+    }
+    let path = dir.join(PKP_INI);
+    let mut ini = load(&path).unwrap_or_else(Ini::empty);
+    for e in edits {
+        ini.set(&e.section, &e.key, &e.value);
+    }
+    write_atomic(&path, &ini.to_text())
 }
 
 /// Called once when the launcher window starts (not by `--host`): puts Link Play's per-session [net] keys back to their

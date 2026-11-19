@@ -43,7 +43,7 @@ if (import.meta.env.DEV && !window.__TAURI_INTERNALS__) {
 }
 
 // where the sidebar pill leads (a page of another game switches to that game, see go)
-const TASK_PAGE = { setup: 'setup', unpack: 'setup', update: 'home', dlss: 'settings', repack: 'home' };
+const TASK_PAGE = { setup: 'setup', unpack: 'setup', update: 'home', repack: 'home' };
 
 const SWAP_WAIT_MS = 120;   // a page that loads fast swaps in whole; a slow one shows what it has by then
 

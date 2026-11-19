@@ -14,8 +14,6 @@ mod coop_diag;
 mod coop_launch;
 mod coop_save;
 mod dialogs;
-mod dlss;
-mod dlss_cmds;
 mod download;
 mod dump;
 mod dump_cmds;
@@ -56,7 +54,6 @@ mod play_time;
 mod presence;
 mod proc_tree;
 mod preflight;
-mod prompts;
 mod profile_cmds;
 mod profiles;
 mod public_ip;
@@ -171,7 +168,6 @@ fn main() {
             dump_cmds::save_dump,
             settings_cmds::read_settings,
             settings_cmds::write_settings,
-            settings_cmds::prompt_icon_pack,
             launch::play,
             setup_job::setup_status,
             setup_job::start_setup,
@@ -182,8 +178,6 @@ fn main() {
             storage::compact_shaders,
             storage::expand_shaders,
             storage::cancel_shader_storage,
-            dlss_cmds::dlss_status,
-            dlss_cmds::fetch_dlss,
             launch::game_status,
             saves::save_sources,
             saves::import_save,

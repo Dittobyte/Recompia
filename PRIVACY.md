@@ -26,10 +26,9 @@ Questions about privacy: legal.recompia@gmail.com
 | Link Play, same network | Other PCs on your network | Only when you host or visit in the game | Link Play page, Same network off; or Off |
 | Link Play, internet | The public relay (the Recompia maintainers) | Only after you pick Internet on the Link Play page and host or visit | Pick Same network or Off on the Link Play page |
 | Public IP lookup | ipify, icanhazip | Only for an internet host with an own relay or address | Do not use that option |
-| Online presence | api.recompia.com (the Recompia maintainers) | Off by default; asked once | Home chip, Settings > Game, or the game's Online tab |
+| Online presence | api.recompia.com (the Recompia maintainers) | Off by default; asked once | Home chip or the game's Online tab |
 | Mod list and mod downloads | The mod hub (a third party) | When you open the Mods or Achievements page, or the launcher installs Community Achievements | Do not open those pages (see below for the one automatic install) |
 | Community Achievements | The Community Achievements service (a third party) | On by default once the mod is installed | Unlock sharing on the Mods page, then switch it off |
-| DLSS download | NVIDIA's GitHub repository | Only when you press the download button (Windows) | Do not press it |
 | Linux and macOS tools | GitHub, PyPI, ziglang.org | During Set up on Linux and macOS, if the tools are missing | Not optional on those systems |
 | Discord status | Your own Discord app (local only) | Off by default | Settings, Discord status |
 | Mods that use the network | Whatever hosts the mod names | When the mod runs | Switch the mod off |
@@ -108,7 +107,7 @@ so they see your IP address, and you see theirs. The launcher can show you your 
 
 - What it is for: a "players online" list on the project's website.
 - When: off by default. The first time you press Play with a new launcher it asks once, and No is the default answer. You can switch it
-  on or off on Home, in Settings > Game, or on the Online tab of the game's own Settings. Nothing is sent while it is off.
+  on or off on Home or on the Online tab of the game's own Settings. Nothing is sent while it is off.
 - What is sent, once when the game starts and then every 30 seconds while it runs, and a leave message when it ends:
   - an online ID: a SHA-256 hash of your profile's user ID and a random per-install value, so the server sees a stable ID that cannot
     be turned back into your user ID;
@@ -118,7 +117,7 @@ so they see your IP address, and you see theirs. The launcher can show you your 
 - Who runs it: the Recompia maintainers. The server sees your IP address like any server does.
 - Kept: the server shows you as offline 90 seconds after the last message. What the server stores beyond that is not part of this
   repository; ask at the contact address above, giving your online ID if you want something removed.
-- Turn it off: Home chip, Settings > Game, or the game's Online tab. Reset my online ID makes a new ID that is not tied to the old one.
+- Turn it off: Home chip or the game's Online tab. Reset my online ID makes a new ID that is not tied to the old one.
 
 ## Mod list and mod downloads (the mod hub)
 
@@ -157,14 +156,6 @@ the project, so it is described here in full.
   page) press Unlock sharing, confirm, then switch Share my achievements off in the mod's settings. Your achievements are then
   still recorded on your PC, and no longer counted. Unlock the mod itself to switch it off or remove it. The in-game Mods tab shows the
   same locks. Locking again switches sharing back on.
-
-## DLSS download (NVIDIA)
-
-- What it is for: the optional NVIDIA DLSS upscaler, whose file cannot be shipped with the release.
-- When: only when you press the download button (Windows).
-- What is sent: an HTTPS request to `raw.githubusercontent.com` for one file in NVIDIA's own GitHub repository at a fixed version
-  (`fetch_dlss.py`). The file is checked against a fixed checksum. GitHub sees your IP address.
-- Turn it off: do not press the button.
 
 ## Linux and macOS set-up tools
 

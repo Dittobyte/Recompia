@@ -21,9 +21,6 @@
 .set .row-control { flex-shrink: 1; }
 .set .row-label { flex: 1 0 auto; max-width: 38%; }
 .set .row-control .input { flex: 0 1 auto; }
-.set-num { width: 84px; text-align: right; appearance: textfield; -moz-appearance: textfield; }
-.set-num::-webkit-inner-spin-button, .set-num::-webkit-outer-spin-button { appearance: none; -webkit-appearance: none; margin: 0; }
-.set-unit { flex: none; color: var(--color-text-2); font-size: var(--text-sm); }
 
 .set-pathrow .row-label { flex: none; }
 .set-pathrow .row-control { flex: 1 1 0; max-width: none; }
@@ -34,31 +31,7 @@
 .set-info .row-control .btn { flex: none; }
 .set-value { min-width: 0; color: var(--color-text-2); font-size: var(--text-sm); }
 
-.set-glyphrow .row-control { flex: 1 1 auto; justify-content: flex-end; }
-.set-glyphs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
-.set-glyph { display: flex; flex-direction: column; align-items: center; gap: 2px; margin: 0; width: 40px; }
-.set-glyph img, .set-glyph-none { width: 32px; height: 32px; }
-.set-glyph img { image-rendering: auto; }
-.set-glyph-none { box-sizing: border-box; border: 1px dashed var(--line-strong); border-radius: 8px; }
-.set-glyph figcaption { color: var(--color-text-2); font-size: var(--text-xs); }
 .set-value.path { font-size: var(--text-xs); }
-
-.set-key {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 34px;
-  height: 28px;
-  padding-inline: var(--space-2);
-  border: 1px solid var(--line-strong);
-  border-bottom-width: 2px;
-  border-radius: var(--radius-xs);
-  background: var(--surface-2);
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semi);
-}
 
 .set-note { justify-content: flex-start; align-items: flex-start; gap: var(--space-2); min-height: 0; padding-block: var(--space-3); }
 .set-note p { min-width: 0; color: var(--color-text-2); font-size: var(--text-sm); overflow-wrap: anywhere; }

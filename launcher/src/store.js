@@ -71,11 +71,10 @@ export const store = {
     setup: null,          // setup_status
     game: null,           // game_status
     news: { releases: [], update: null },
-    task: null,           // derived: { kind: 'setup'|'update'|'unpack'|'dlss', label, pct (null: unknown) } | null
+    task: null,           // derived: { kind: 'setup'|'update'|'unpack', label, pct (null: unknown) } | null
     update: null,         // last update-progress while an update runs
     updateError: null,
     unpack: null,         // last unpack-progress while a game package (.nup or .nx) unpacks
-    dlss: null,           // last dlss-progress while DLSS downloads
     saveEditData: null,   // last save-edit-data-progress while the save editor's names and pictures are made from the game files
     storage: null,        // shader_storage: how the translated shaders are kept (loose files or the shader archive), null until asked
     repack: null,         // { kind: 'compact'|'expand', done, total } while the shader files are being repacked
@@ -98,7 +97,6 @@ export const store = {
       on('game-status', (p) => set({ game: p }, 'game')),
       on('setup-status', onSetupEvent),
       on('update-progress', (p) => set({ update: p }, 'update')),
-      on('dlss-progress', (p) => store.state.dlss && set({ dlss: p }, 'task')),
       on('save-edit-data-progress', (p) => set({ saveEditData: p }, 'saveedit')),
       on('unpack-progress', (p) => store.state.unpack && set({ unpack: p }, 'task')),
       on('shader-storage-progress', (p) => store.state.repack && set({ repack: p }, 'task')),
@@ -293,16 +291,6 @@ export const store = {
   },
 
   cancelUnpack: () => api.cancelUnpack(),
-
-  /** Downloads NVIDIA's DLSS file through the sidebar task; rejects like the command. */
-  async fetchDlss() {
-    set({ dlss: { done: 0, total: 0, message: '' } }, 'task');
-    try {
-      await api.fetchDlss();
-    } finally {
-      set({ dlss: null }, 'task');
-    }
-  },
 
   /** Carries out primaryAction(state).run. `go` is the page's ctx.go. */
   perform(run, go) {
