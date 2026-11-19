@@ -9,9 +9,9 @@ Press **Update** in the launcher, then **Set up again** (co-op gets a new game h
 - Linux: fixed rhythmic audio crackling with SDL3's PipeWire backend.
 
 ### Settings
-- All graphics, sound, controller and mouse settings are now set in the game's own **Settings** screen. The launcher's Settings page keeps only the launcher's own options (save folder, backups, updates, Steam, language), the **Gameplay** switches and the game clock. The F1 menu keeps only what the game's screen cannot show: the full key and button binding tables, the Switch layout, the quit button combo and the live resolution line
-- Added to the game's Settings screen: **Controller > Rumble** on/off, **Performance > Counter in Screenshots** and **Counter Key**, **Keyboard & Mouse > Quit Key**, and **Display > Current Resolution** (the size the game renders at and the size it is shown at)
-- Fixed **Render Scale** saying 100% is 1920 x 1080 and Auto follows the window. On a 16:9 screen the percentage is of the window (a 4K window at 67% renders 2560 x 1440); on other screen shapes it is of 1920 x 1080. Auto renders at 1920 x 1080 on a PC and upscales to the window
+- Changed: graphics, sound, controller and mouse settings are set in the game's own **Settings** screen only. The launcher keeps its own options, **Gameplay** and the game clock; F1 keeps the binding tables, the Switch layout and the quit button combo
+- Added: **Rumble** on/off, **Counter in Screenshots**, **Counter Key**, **Quit Key**, **Current Resolution** and the 72 and 360 frame limits in the game's Settings screen
+- Fixed: **Render Scale** said 100% is 1920 x 1080. On a 16:9 screen it is a percentage of the window (a 4K window at 67% renders 2560 x 1440)
 
 ### Performance
 - Fixed the no-Resizable-BAR path not being used on large graphics cards without Resizable BAR (such as some eGPU connections): such cards now read the game's shader constants from video memory too, like 4 and 6 GB cards. Cards of 8 GB or more with Resizable BAR, handhelds and PCs without a separate graphics card are unchanged.

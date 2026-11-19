@@ -120,7 +120,7 @@ void scene_fraction_set(float fx, float fy);
 void scene_fraction(float* fx, float* fy);
 // The game's own projection jitter as its TAA code last stored it (NDC units, the previous frame's; pkp_taa.cpp), for the log only.
 void temporal_note_game_jitter(float x_ndc, float y_ndc);
-// The picture controls in force for the present step (lock-free; the F1 page's sliders change them live before Apply and save).
+// The picture controls in force for the present step (lock-free; the Settings screen's Picture rows preview them live before the screen commits).
 struct PictureLive {
     float contrast = 1, saturation = 1, black = 0, gamma = 1, brightness = 1;
     bool active = false;             // false: all neutral, the present step skips the adjustment

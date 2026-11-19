@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// In-game Options: the PC settings of the F1 page, as tabs and rows of the game's own Settings screen. [pkp] options_menu, on by default.
-// Nothing reaches the save file: the rows read and write the Settings behind controls.ini, the same store as the F1 page, or a [pkp] key
+// In-game Options: the PC settings, as tabs and rows of the game's own Settings screen. [pkp] options_menu, on by default.
+// Nothing reaches the save file: the rows read and write the Settings behind controls.ini, the store the F1 page edits too, or a [pkp] key
 // of the game ini (Row::key, settings::set_*).
 //
 // How the game's Options screen works (main 2.0.1a, static reading):

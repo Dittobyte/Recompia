@@ -38,9 +38,9 @@ int index_of(const double* values, int n, double v, int otherwise) {
     return otherwise;
 }
 
-constexpr int kFpsValues[] = {-1, 30, 40, 45, 60, 90, 120, 144, 165, 240, 0};
+constexpr int kFpsValues[] = {-1, 30, 40, 45, 60, 72, 90, 120, 144, 165, 240, 360, 0};
 constexpr int kFpsCount = static_cast<int>(std::size(kFpsValues));
-constexpr const char* kFpsNames[kFpsCount + 1] = {"Match Display", "30", "40", "45", "60", "90", "120", "144", "165", "240", "Unlimited", "Custom"};
+constexpr const char* kFpsNames[kFpsCount + 1] = {"Match Display", "30", "40", "45", "60", "72", "90", "120", "144", "165", "240", "360", "Unlimited", "Custom"};
 constexpr int kWidths[] = {1280, 1600, 1920, 2560, 3840}, kHeights[] = {720, 900, 1080, 1440, 2160};
 constexpr int kSizeCount = static_cast<int>(std::size(kWidths));
 constexpr const char* kSizeNames[kSizeCount + 1] = {"1280 x 720", "1600 x 900", "1920 x 1080", "2560 x 1440", "3840 x 2160", "Custom"};
@@ -181,9 +181,10 @@ const Row kDisplay[] = {
            [](const S& s) { return static_cast<int>(s.display.fps_snap == "true" || (s.display.fps_snap == "auto" && nxrt::host_is_steam_deck())); },
            [](S& s, int v) { s.display.fps_snap = v ? "true" : "false"; }),
     // What the percentage is of (install_render, input/pkp_play.cpp): the window on a 16:9 picture (from 100% never below 1080 high), the
-    // game's 1920 x 1080 targets on other shapes. Auto is the console's 1080p on a PC and the screen up to 1080p on a handheld.
-    autonum("Render Scale", "On a 16:9 picture, a percentage of the window (100% is the window's size); on other shapes, of 1920 x 1080. "
-            "Auto: 1920 x 1080 on a PC, the screen's size on a handheld, upscaled to the window.", 76, "%.0f%%", 20, 5,
+    // game's targets for that shape otherwise (1080 high when wider, 1920 wide when taller: 1920 x 1200 on 16:10). Auto: 1920 x 1080 on a
+    // PC; a handheld 1280 x 720 at 16:9 (play::internal_size) or its screen's size on other shapes.
+    autonum("Render Scale", "On a 16:9 picture, a percentage of the window (100% is the window's size); on other shapes, of the game's own size for that shape. "
+            "Auto: 1920 x 1080 on a PC, lower on a handheld, upscaled to the window.", 76, "%.0f%%", 20, 5,
             [](const S& s) { return s.display.render_scale <= 0 ? 0 : std::clamp((s.display.render_scale - 20) / 5, 1, 76); },
             [](S& s, int v) { s.display.render_scale = v <= 0 ? 0 : 20 + v * 5; play::quality_preset_edited(s.display, play::QualityField::RenderScale); }, true),
     info_row("Current Resolution", "The size the game renders at now, and the size it is shown at. Render Scale changes it after a restart.", render_size_text),

@@ -13,8 +13,8 @@
 // logs the quality fields once per distinct set. None of them is changed here (their renderer readers are not confirmed).
 //
 // Texture sharpness: the renderer's own sampler tuning ([display] lod_bias, anisotropy, play_display.cpp) on every NVN sampler. A
-// [pkp] quality_preset in the ini or the environment wins over the F1 page's values at start and after every settings change (texture
-// values only: a device preset's render scale and frame limit come from the F1 page's [display] values).
+// [pkp] quality_preset in the ini or the environment wins over the Settings screen's values at start and after every settings change
+// (texture values only: a device preset's render scale and frame limit come from the [display] values).
 //
 // Fog strength ([pkp] fog_strength, 0 .. 1.5, 1 = the console). The height-fog pass (fragment shader 7c8c05da24a1f5a2, a full-screen pass
 // after lighting) blends three fog layers over the scene: per layer i, factor = (1 - exp(-ramp^2)) * clamp(c3[i].w, 0, 1) * distance ramp,
