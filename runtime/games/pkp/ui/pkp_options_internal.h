@@ -47,6 +47,7 @@ struct Row {
     settings::Key key = settings::Key::Count;
     double unit = 0;
     CaptureClient* capture = nullptr;     // a capture row (capture_row below): moving it captures a key for this client
+    bool read_only = false;               // an info row (info_row below): shows text(), never changes
 };
 
 // clang-format off
@@ -71,6 +72,14 @@ constexpr Row capture_row(const char* label, const char* desc, CaptureClient& cl
     Row r{label, desc, {}, 0, 0, 2 * capture::kMid, nullptr, 0, 0, nullptr, nullptr, nullptr, nullptr,
           [](const S&) { return capture::kMid; }, [](S&, int) {}, false, false};
     r.capture = &client;
+    return r;
+}
+// An info row: a two-value choice the game's store skips (Use::ReadOnly), its text from `text` whatever the position, so it reads the
+// state in force each time the tab is drawn.
+constexpr Row info_row(const char* label, const char* desc, const char* (*text)(int, char*, size_t)) {
+    Row r{label, desc, {"", ""}, 2, 0, 0, nullptr, 0, 0, nullptr, nullptr, text, nullptr,
+          [](const S&) { return 0; }, [](S&, int) {}, false, false};
+    r.read_only = true;
     return r;
 }
 // clang-format on

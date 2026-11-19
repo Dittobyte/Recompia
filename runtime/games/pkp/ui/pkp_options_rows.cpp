@@ -13,6 +13,7 @@
 
 #include "nxrt/audio_sink.h"
 #include "nxrt/extras.h"
+#include "nxrt/gfx_tuning.h"
 #include "nxrt/host_device.h"
 #include "nxrt/input.h"
 #include "nxrt/platform.h"
@@ -103,6 +104,56 @@ const char* device_text(int v, char*, size_t) {
 }
 int device_max() { return std::clamp(static_cast<int>(g_devices.size()), 1, 250); }
 
+// What the NVN back end presented last (gfx::Tuning::present_*): the rendered picture and the swapchain image it is shown on.
+const char* render_size_text(int, char* out, size_t n) {
+    const gfx::Tuning& tu = gfx::tuning();
+    const int sw = tu.present_src_w.load(std::memory_order_relaxed), sh = tu.present_src_h.load(std::memory_order_relaxed);
+    const int ow = tu.present_out_w.load(std::memory_order_relaxed), oh = tu.present_out_h.load(std::memory_order_relaxed);
+    if (sw <= 0 || sh <= 0 || ow <= 0 || oh <= 0) return "Not Known Yet";
+    if (sw == ow && sh == oh) std::snprintf(out, n, "%d x %d", sw, sh);
+    else std::snprintf(out, n, "%d x %d to %d x %d", sw, sh, ow, oh);
+    return out;
+}
+
+// A host shortcut key ([fps] key, [quit] key): a keyboard key that play mode keeps from the game. The two never share a key (the F1 page's
+// rule); a clearable one is turned off with Delete.
+constexpr int32_t kScancodeDelete = 76;   // SDL_SCANCODE_DELETE
+class ShortcutKey final : public CaptureClient {
+public:
+    using Field = play::InputId& (*)(S&);
+    ShortcutKey(const char* label, Field field, Field other, bool clearable) : label_(label), field_(field), other_(other), clearable_(clearable) {}
+
+    const char* name() const override { return label_; }
+    std::string bound() const override {
+        S s = play::current_settings();
+        const play::InputId& k = field_(s);
+        return k.kind == play::InKind::Key ? play::input_name(k) : "None";
+    }
+    bool take(const play::InputId& in) override {
+        S s = play::current_settings();
+        if (in.kind != play::InKind::Key) return false;
+        if (clearable_ && in.code == kScancodeDelete) {
+            field_(s) = {};
+        } else {
+            play::InputId persisted;
+            if (in == other_(s) || !play::parse_input(play::input_name(in), &persisted) || persisted != in) return false;
+            field_(s) = in;
+        }
+        play::apply_settings(s);   // main thread, next frame; also writes controls.ini
+        return true;
+    }
+
+private:
+    const char* label_;
+    Field field_, other_;
+    bool clearable_;
+};
+
+play::InputId& fps_key(S& s) { return s.fps.key; }
+play::InputId& quit_key(S& s) { return s.quit.key; }
+ShortcutKey g_fps_key{"Counter Key", fps_key, quit_key, false};
+ShortcutKey g_quit_key{"Quit Key", quit_key, fps_key, true};
+
 const Row kSound[] = {
     number("Master Volume", "The volume of everything in the game, on top of the sliders above.", 0, 100, "%.0f%%", 0, 1, ROW_PCT(audio.volume)),
     choice("Mute in Background", "Silence the game while its window is not in focus.", kOffOn, 2, ROW_BOOL(audio.mute_unfocused)),
@@ -129,9 +180,13 @@ const Row kDisplay[] = {
     choice("Even Frame Pacing", "With VSync, run at an even divisor of the refresh rate (Steam Deck: 30 instead of 40).", kOffOn, 2,
            [](const S& s) { return static_cast<int>(s.display.fps_snap == "true" || (s.display.fps_snap == "auto" && nxrt::host_is_steam_deck())); },
            [](S& s, int v) { s.display.fps_snap = v ? "true" : "false"; }),
-    autonum("Render Scale", "The game's resolution; 100% is 1920 x 1080. Auto follows the window.", 76, "%.0f%%", 20, 5,
+    // What the percentage is of (install_render, input/pkp_play.cpp): the window on a 16:9 picture (from 100% never below 1080 high), the
+    // game's 1920 x 1080 targets on other shapes. Auto is the console's 1080p on a PC and the screen up to 1080p on a handheld.
+    autonum("Render Scale", "On a 16:9 picture, a percentage of the window (100% is the window's size); on other shapes, of 1920 x 1080. "
+            "Auto: 1920 x 1080 on a PC, the screen's size on a handheld, upscaled to the window.", 76, "%.0f%%", 20, 5,
             [](const S& s) { return s.display.render_scale <= 0 ? 0 : std::clamp((s.display.render_scale - 20) / 5, 1, 76); },
             [](S& s, int v) { s.display.render_scale = v <= 0 ? 0 : 20 + v * 5; play::quality_preset_edited(s.display, play::QualityField::RenderScale); }, true),
+    info_row("Current Resolution", "The size the game renders at now, and the size it is shown at. Render Scale changes it after a restart.", render_size_text),
 };
 
 const Row kPerformance[] = {
@@ -149,6 +204,8 @@ const Row kPerformance[] = {
     choice("Frame Rate Counter", "Show the frame rate on screen.", kOffOn, 2, ROW_BOOL(fps.show)),
     choice("Counter Corner", "Where the frame rate counter sits.", {"Top Left", "Top Right", "Bottom Left", "Bottom Right"}, 4, ROW_ENUM(fps.corner, play::Corner)),
     choice("Counter Detail", "What the frame rate counter shows.", {"FPS", "FPS and Time", "Full"}, 3, ROW_INT(fps.detail)),
+    choice("Counter in Screenshots", "Draw the frame rate counter into screenshots too.", kOffOn, 2, ROW_BOOL(fps.in_screenshots)),
+    capture_row("Counter Key", "Shows or hides the frame rate counter while you play. Press left or right on this row (or click it), then press a keyboard key. The game no longer gets that key. Esc cancels.", g_fps_key),
     key_row("Camera aim: show the ray", "Draws camera aim's ray over the picture: the blocks it tested, the block it hit and the block it selected, with the reason in a panel at the top left. For finding aiming bugs.", settings::Key::CameraAimDebug),
 };
 
@@ -248,6 +305,7 @@ const Row kMouse[] = {
     capture_row("Mouse Mode Key", "Turns the Joy-Con 2 mouse mode on and off (point and click to place and break). To change it, press left or right on this row (or click it), then press the new key or mouse button. Esc cancels.",
                 g_mouse_mode_key),
     capture_row("Quick Save Key", "Saves while you play. Press left or right on this row (or click it), then press a keyboard key. It replaces that key's action in play. Esc cancels.", g_save_key),
+    capture_row("Quit Key", "Asks to close the game. Press left or right on this row (or click it), then press a keyboard key; Delete turns it off. The game no longer gets that key. Esc cancels.", g_quit_key),
 };
 
 const Row kController[] = {
@@ -263,6 +321,7 @@ const Row kController[] = {
     number("Trigger Threshold", "How far a trigger must be pressed to count.", 5, 100, "%.0f%%", 0, 1, ROW_PCT(pad.trigger_threshold)),
     choice("Motion Sensor", "Pass the controller's gyro to the game.", kOffOn, 2, ROW_BOOL(pad.gyro)),
     number("Motion Strength", "Scales the gyro.", 0, 78, "%.2fx", 0.1, 0.05, ROW_STEP(pad.gyro_scale, 0.1, 0.05)),
+    choice("Rumble", "The controller vibrates when the game asks for it.", kOffOn, 2, ROW_BOOL(pad.rumble)),
     number("Rumble Strength", "Scales the vibration.", 0, 200, "%.0f%%", 0, 1, ROW_PCT(pad.rumble_scale)),
 };
 
