@@ -1,38 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Play mode settings page: the Controls tab (mouse, keyboard and mouse buttons, gamepad, Switch layout, status).
+// Play mode settings page: the Controls tab (keyboard and mouse buttons, gamepad button remap and quit combination, Switch layout, status).
 #include "play_ui_page.h"
 
-#include <algorithm>
 #include <cfloat>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <string>
 #include <vector>
 
 #include "imgui.h"
-#include "nxrt/audio_sink.h"
-#include "nxrt/extras.h"
-#include "extras/temporal.h"
-#include "nxrt/frame_limiter.h"
-#include "nxrt/gfx_tuning.h"
-#include "nxrt/host_device.h"
 #include "nxrt/input_source.h"
-#include "nxrt/lowlat.h"
-#include "nxrt/overlay.h"
-#include "nxrt/platform.h"
-#include "play_game.h"
-#include "play_ui_prompt_preview.h"
 
 namespace nxrt::play {
 namespace ui {
 
 constexpr Trig kTrigChoices[] = {Trig::Press, Trig::Tap, Trig::Hold, Trig::Toggle, Trig::DoubleTap};
-// The Button prompts combo on the Controller tab, in PromptStyle order.
-constexpr const char* kPromptLabels[kPromptStyleCount] = {"Switch (the game's own)", "Xbox", "PlayStation", "Steam Controller", "Steam Deck",
-                                                          "Nintendo Switch", "Nintendo Switch 2", "Wii U", "Steam Frame", "Valve Index", "Touch",
-                                                          "Keyboard and mouse", "Auto (follows the last used device)"};
 
 struct SwitchButton {
     const char* name;
@@ -46,49 +28,6 @@ constexpr SwitchButton kSwitchButtons[] = {
 };
 constexpr int kSwitchButtonCount = static_cast<int>(sizeof kSwitchButtons / sizeof kSwitchButtons[0]);
 static_assert(kSwitchButtonCount == 16, "the Switch pad has 16 buttons in the status view");
-
-// ---- Mouse --------------------------------------------------------------------------------------------------------------------------
-
-void sensitivity_help(double rad) {
-    if (rad <= 0) {
-        ImGui::TextDisabled("= %.6f rad per count", rad);
-        return;
-    }
-    ImGui::TextDisabled("= %.6f rad per count, %.3f degrees per count, 360 degrees in %.0f counts", rad, rad * 180.0 / kPi, 2.0 * kPi / rad);
-}
-
-// The game's own entries of the Mouse tab (play_game.h GamePlay::mouse_tab): where = 0 after the sensitivity, 1 after the invert boxes, 2 at the end.
-void game_mouse_section(int where, Page& p) {
-    const GamePlay* gp = game_play();
-    if (gp && gp->mouse_tab && gp->mouse_tab(where, p.edit)) mark(p);
-}
-
-void mouse_tab(Page& p) {
-    MouseSettings& m = p.edit.mouse;
-    double src = source_sens(m.yaw_rad);
-    if (slider("Horizontal sensitivity", &src, 0.1, 20.0, "%.2f", ImGuiSliderFlags_Logarithmic)) {
-        m.yaw_rad = rad_per_count(src);
-        if (p.link_pitch) m.pitch_rad = m.yaw_rad;
-        mark(p);
-    }
-    sensitivity_help(m.yaw_rad);
-
-    src = source_sens(m.pitch_rad);
-    if (slider("Vertical sensitivity", &src, 0.1, 20.0, "%.2f", ImGuiSliderFlags_Logarithmic)) {
-        m.pitch_rad = rad_per_count(src);
-        mark(p);
-    }
-    sensitivity_help(m.pitch_rad);
-    ImGui::Checkbox("Link vertical to horizontal", &p.link_pitch);
-    game_mouse_section(0, p);
-
-    ImGui::Spacing();
-    if (ImGui::Checkbox("Invert vertical", &m.invert_y)) mark(p);
-    if (ImGui::Checkbox("Invert horizontal", &m.invert_x)) mark(p);
-    game_mouse_section(1, p);
-    if (ImGui::Checkbox("Mouse pointer in menus (cursor, hover, click)", &m.menu_cursor)) mark(p);
-    game_mouse_section(2, p);
-}
 
 // ---- Controller ---------------------------------------------------------------------------------------------------------------------
 
@@ -208,70 +147,9 @@ void quit_pad_group(Page& p) {
     if (n > 2) ImGui::TextColored(kOrange, "controls.ini names %d buttons (%s); changing one here keeps only the two shown.", n, pad_combo_text(bits).c_str());
 }
 
-// The button prompt style: which icons the game shows (Auto follows the last device used). Shared by the keyboard and the pad.
-void prompts_row(const LiveStatus& live, Page& p) {
-    PromptSettings& prompts = p.edit.prompts;
-    const int prompt_sel = static_cast<int>(prompts.style);
-    if (ImGui::BeginCombo("Button prompts", kPromptLabels[prompt_sel])) {
-        for (int i = 0; i < kPromptStyleCount; ++i) {
-            if (ImGui::Selectable(kPromptLabels[i], i == prompt_sel) && i != prompt_sel) {
-                prompts.style = static_cast<PromptStyle>(i);
-                mark(p);
-            }
-        }
-        ImGui::EndCombo();
-    }
-    tip("The button icons in the game's prompts: the game's own Switch icons, another controller's (Xbox, PlayStation, Steam Controller, Steam Deck, Nintendo Switch, "
-        "Switch 2, Wii U, Steam Frame, Valve Index), touch gestures, keyboard and mouse, or Auto to follow the device you used last.");
-    PromptStyle shown = prompts.style;
-    if (prompts.style == PromptStyle::Auto) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("showing %s", cstr(live.prompt_now));
-        if (!parse_prompt_style(cstr(live.prompt_now), &shown)) shown = PromptStyle::Switch;
-    }
-    prompt_preview_strip(shown, p.edit);
-}
-
-void pad_tab(const LiveStatus& live, Page& p) {   // the Gamepad tab of the Controls page
-    PadSettings& pad = p.edit.pad;
-    const bool by_label = pad.label_abxy;
-    if (ImGui::RadioButton("Switch layout (right = A, bottom = B)", !by_label) && by_label) {
-        pad.label_abxy = false;
-        mark(p);
-    }
-    tip("Face buttons by position, as on a Switch pad: the right button confirms (Switch A), the bottom one goes back (Switch B).");
-    if (ImGui::RadioButton("Xbox layout (A = A, B = B)", by_label) && !by_label) {
-        pad.label_abxy = true;
-        mark(p);
-    }
-    tip("Face buttons by the letter printed on them: the pad's A is Switch A wherever it sits (on an Xbox pad, the bottom button confirms).");
-
-    ImGui::SeparatorText("Sticks and triggers");
-    if (slider("Left stick dead zone", &pad.stick_deadzone, 0.0, 0.5, "%.2f")) mark(p);
-    tip("The stick must move this far from the centre before it counts (a fraction of its travel). Applies before the game's own dead zone.");
-    if (slider("Right stick dead zone", &pad.right_deadzone, 0.0, 0.5, "%.2f")) mark(p);
-    tip("The same for the right stick (looking).");
-    if (slider("Left stick max", &pad.stick_max, 0.5, 1.0, "%.2f")) mark(p);
-    tip("How far the left stick must be pushed to count as fully pushed (a fraction of its travel). Lower it if your stick never reaches full speed (for example it tops out around 0.95). 1.00 turns it off.");
-    if (slider("Right stick max", &pad.right_stick_max, 0.5, 1.0, "%.2f")) mark(p);
-    tip("The same for the right stick (looking): lower it if the camera never turns at full speed.");
-    if (ImGui::Checkbox("Invert look (right stick up looks down)", &pad.invert_y)) mark(p);
-    if (ImGui::IsItemHovered()) ImGui::SetItemTooltip("%s", "Applies in play only; adds to the game's own invert option.");
-    if (slider("Look sensitivity", &pad.look_sens, 0.25, 3.0, "%.2f", ImGuiSliderFlags_Logarithmic)) mark(p);
-    if (ImGui::IsItemHovered()) ImGui::SetItemTooltip("%s", "Multiplies the right stick while playing. Below 1 the top turning speed is lower; above 1 you reach it with less stick.");
-    if (slider("Trigger threshold", &pad.trigger_threshold, 0.05, 1.0, "%.2f")) mark(p);
-    if (ImGui::Checkbox("Gyro (six-axis sensor)", &pad.gyro)) mark(p);
-    if (slider("Gyro scale", &pad.gyro_scale, 0.1, 4.0, "%.2f", ImGuiSliderFlags_Logarithmic)) mark(p);
-    if (ImGui::Checkbox("Rumble", &pad.rumble)) mark(p);
-    if (slider("Rumble scale", &pad.rumble_scale, 0.0, 2.0, "%.2f")) mark(p);
-
+void pad_tab(Page& p) {   // the Gamepad tab of the Controls page
     pad_buttons_group(p);
     quit_pad_group(p);
-
-    ImGui::SeparatorText("Gamepad");
-    if (live.pads == 0) ImGui::TextUnformatted("No gamepad open.");
-    else ImGui::Text("%d open: %s", live.pads, live.pad_name.c_str());
-    ImGui::Text("Gyro available: %s    Rumble available: %s", yes_no(live.pad_gyro), yes_no(live.pad_rumble));
 }
 
 // ---- Bindings -----------------------------------------------------------------------------------------------------------------------
@@ -281,34 +159,6 @@ std::string input_button_text(const Binding& b, bool waiting) {
     if (b.in.kind == InKind::None) return "<none>";
     const std::string name = input_name(b.in);
     return name.empty() ? "?" : name;
-}
-
-// The quit key ([quit] key): opens the "Close the game?" prompt and never reaches the game. Part of the working copy.
-void quit_key_group(UiHost& host, Page& p) {
-    ImGui::SeparatorText("Quit shortcut");
-    const std::string key = p.edit.quit.key.kind == InKind::Key ? input_name(p.edit.quit.key) : std::string();
-    ImGui::Text("Quit key: %s", key.empty() ? "none" : key.c_str());
-    ImGui::SameLine();
-    if (ImGui::Button("Change##quit_key")) {
-        stop_rebind(host, p);
-        stop_fps_capture(host, p);
-        set_notice(p, "", false);
-        p.quit_capture = true;
-        host.begin_capture();
-    }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(p.edit.quit.key.kind == InKind::None);
-    if (ImGui::Button("Clear##quit_key")) {
-        if (p.quit_capture) stop_rebind(host, p);
-        p.edit.quit.key = {};
-        mark(p);
-    }
-    ImGui::EndDisabled();
-    if (p.quit_capture) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("press a keyboard key...");
-    }
-    tip("A keyboard key that asks \"Close the game?\". The key never reaches the game. The gamepad's combination is on the Gamepad tab.");
 }
 
 void bindings_tab(UiHost& host, Page& p) {
@@ -355,8 +205,6 @@ void bindings_tab(UiHost& host, Page& p) {
                 ImGui::SetItemTooltip("Also bound here to: %s", who.c_str());
             }
             if (clicked) {
-                stop_fps_capture(host, p);
-                p.quit_capture = false;
                 set_notice(p, "", false);
                 p.rebind = row;
                 host.begin_capture();
@@ -416,8 +264,6 @@ void bindings_tab(UiHost& host, Page& p) {
         b.trig = Trig::Press;
         b.ms = 0;
         p.edit.bindings.push_back(b);
-        stop_fps_capture(host, p);
-        p.quit_capture = false;
         set_notice(p, "", false);
         p.rebind = static_cast<int>(p.edit.bindings.size()) - 1;
         host.begin_capture();
@@ -436,8 +282,8 @@ void bindings_tab(UiHost& host, Page& p) {
         }
     }
     ImGui::TextWrapped("Click an input and press the key or mouse button (or turn the wheel) to bind it, Escape cancels. "
-                       "Bindings of a context win over the 'all' layer for the same input. Action 'none' switches an input off in that context.");
-    quit_key_group(host, p);
+                       "Bindings of a context win over the 'all' layer for the same input. Action 'none' switches an input off in that context. "
+                       "The quit key is set in the game's own Settings screen.");
 }
 
 // ---- Switch layout ------------------------------------------------------------------------------------------------------------------
@@ -521,23 +367,17 @@ void status_tab(const LiveStatus& live) {
     ImGui::Text("Gyro: %s    Rumble: %s", yes_no(live.pad_gyro), yes_no(live.pad_rumble));
 }
 
-// ---- Controls and Game --------------------------------------------------------------------------------------------------------------
+// ---- Controls --------------------------------------------------------------------------------------------------------------
 
-// The Controls page: the button prompt style on top, then mouse, keyboard bindings, gamepad, the Switch layout and the live status.
+// The Controls page: keyboard bindings, the gamepad button remap and quit combination, the Switch layout and the live status.
 void controls_page(UiHost& host, const LiveStatus& live, Page& p) {
-    prompts_row(live, p);
-    ImGui::Spacing();
     if (ImGui::BeginTabBar("controls_tabs")) {
-        if (ImGui::BeginTabItem("Mouse")) {
-            mouse_tab(p);
-            ImGui::EndTabItem();
-        }
         if (ImGui::BeginTabItem("Keyboard and mouse buttons")) {
             bindings_tab(host, p);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Gamepad")) {
-            pad_tab(live, p);
+            pad_tab(p);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Switch layout")) {

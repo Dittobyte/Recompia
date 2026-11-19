@@ -61,19 +61,7 @@ struct GameStatus {
     double pitch_rad = 0;            // the view pitch the aim holds
 };
 
-// The display options only a game's own hooks can honour (the F1 settings page lists them only when the game says it has them). Dynamic
-// resolution, the render size, anisotropy and LOD bias work for every game and are always listed.
-enum : unsigned {
-    kDisplayOptFov = 1u << 0,        // [display] fov_offset
-    kDisplayOptAspect = 1u << 1,     // [display] aspect
-    kDisplayOptBloom = 1u << 2,      // [display] bloom
-    kDisplayOptChromatic = 1u << 3,  // [display] chromatic_aberration
-    kDisplayOptAll = kDisplayOptFov | kDisplayOptAspect | kDisplayOptBloom | kDisplayOptChromatic,
-    kDisplayOptQuality = 1u << 4,    // [display] quality_preset (the game's quality hooks; GamePlay::quality_preset)
-};
-
 struct GamePlay {
-    unsigned display_options = 0;    // kDisplayOpt* bits: which of the options above the game's display hooks apply (0: none)
     uint64_t frame_update = 0;       // entry hook site (offset in main): once per rendered frame, on the main thread; 0 = play mode is never pumped
     // Before the frame-boundary hook is added: hooks that do not need the host (display options, the tone curve). window_w/h: the client size.
     void (*install_render)(uint64_t base, const DisplaySettings& d, int window_w, int window_h) = nullptr;
@@ -95,9 +83,7 @@ struct GamePlay {
     void (*status)(GameStatus* out) = nullptr;
     // The game's part of the [play] log_status line, appended after the base fields.
     void (*status_text)(char* buf, size_t n) = nullptr;
-    // F1 page, Mouse tab: where = 0 after the sensitivity sliders, 1 after the invert boxes, 2 at the end. Returns true when edit changed.
-    bool (*mouse_tab)(int where, Settings& edit) = nullptr;
-    // F1 page, Graphics tab (kDisplayOptQuality): writes a quality preset's values into s (the ids of quality_presets(), play_types.h: the display
+    // The game's Settings screen, Quality preset row: writes a quality preset's values into s (the ids of quality_presets(), play_types.h: the display
     // options and the anti-aliasing; a device preset also writes render_scale and fps_cap). False: unknown name.
     bool (*quality_preset)(const char* name, Settings& s) = nullptr;
     // A layer over the game's picture (nxrt/overlay_canvas.h: debug views). The overlay's presenting thread, not the main thread: active() once per

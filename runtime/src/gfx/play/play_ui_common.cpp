@@ -3,26 +3,12 @@
 #include "play_ui_page.h"
 
 #include <algorithm>
-#include <cfloat>
-#include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <vector>
 
 #include "imgui.h"
-#include "nxrt/audio_sink.h"
-#include "nxrt/extras.h"
-#include "extras/temporal.h"
-#include "nxrt/frame_limiter.h"
-#include "nxrt/gfx_tuning.h"
-#include "nxrt/host_device.h"
-#include "nxrt/input_source.h"
-#include "nxrt/lowlat.h"
-#include "nxrt/overlay.h"
-#include "nxrt/platform.h"
-#include "play_game.h"
 
 namespace nxrt::play {
 namespace ui {
@@ -33,17 +19,10 @@ const char* yes_no(bool b) { return b ? "yes" : "no"; }
 const char* cstr(const char* s) { return s ? s : ""; }
 const char* act_label(Act a) { return a == Act::None ? "none (input off)" : act_info(a).name; }
 
-// Stops our rebind (a binding row or the quit key). The host's capture is cancelled only when it is ours.
+// Stops our rebind of a binding row. The host's capture is cancelled only when it is ours.
 void stop_rebind(UiHost& host, Page& p) {
-    if ((p.rebind >= 0 || p.quit_capture) && host.capturing()) host.cancel_capture();
+    if (p.rebind >= 0 && host.capturing()) host.cancel_capture();
     p.rebind = -1;
-    p.quit_capture = false;
-}
-
-// Ends the frame rate counter's hotkey capture. The host's capture is cancelled only when it is ours.
-void stop_fps_capture(UiHost& host, Page& p) {
-    if (p.fps_capture && host.capturing()) host.cancel_capture();
-    p.fps_capture = false;
 }
 
 // The bindings of the working copy that share row `row`'s input in the same context and trigger: pressing that input would do both.
@@ -64,46 +43,16 @@ void set_notice(Page& p, const std::string& text, bool warn) {
 }
 
 // Takes the captured input, if the host has one. Results are taken every frame, so a stale one never reaches a later rebind.
-// Only one capture runs at a time (the binding row or the frame rate hotkey), so a result goes to whichever one is waiting.
-// The key that opens the menu cannot be bound (and the frame rate hotkey cannot be bound to an action): the page says so and keeps waiting.
+// The keys that open the menu, toggle the frame rate counter and quit cannot be bound: the page says so and keeps waiting. The frame rate and
+// quit keys are the host's (they are set in the game's Settings screen), not the working copy's.
 void poll_capture(UiHost& host, Page& p) {
     InputId id;
     if (host.capture_result(&id)) {
-        const std::string name = input_name(id);
-        const bool reserved = host.reserved_key(id);
-        if (p.fps_capture) {
-            // The frame rate hotkey takes keyboard keys only; a mouse button or a wheel notch is dropped and the capture ends.
-            if (reserved) {
-                set_notice(p, name + " opens this menu and cannot be the frame rate hotkey. Press another key, Escape cancels.", true);
-                host.begin_capture();
-                return;
-            }
-            p.fps_capture = false;
-            if (id.kind == InKind::Key) {
-                Settings cur = host.settings();
-                cur.fps.key = id;
-                host.apply(cur);   // live: not part of the working copy
-            }
-        } else if (p.quit_capture) {
-            // The quit key: keyboard keys only (a mouse button or a wheel notch is dropped and the capture ends), part of the working copy.
+        if (p.rebind >= 0 && p.rebind < static_cast<int>(p.edit.bindings.size())) {
+            const std::string name = input_name(id);
             const Settings cur = host.settings();
-            if (reserved || (id.kind == InKind::Key && id == cur.fps.key)) {
-                set_notice(p, name + (reserved ? " opens this menu" : " is the frame rate counter hotkey") + " and cannot be the quit key. Press another key, Escape cancels.", true);
-                host.begin_capture();
-                return;
-            }
-            p.quit_capture = false;
-            if (id.kind == InKind::Key) {
-                p.edit.quit.key = id;
-                mark(p);
-                bool used = false;
-                for (const Binding& b : p.edit.bindings) used = used || b.in == id;
-                if (used) set_notice(p, name + " is the quit key now; its bindings no longer reach the game.", true);
-                else set_notice(p, name + " is the quit key.", false);
-            }
-        } else if (p.rebind >= 0 && p.rebind < static_cast<int>(p.edit.bindings.size())) {
-            const Settings cur = host.settings();
-            if (reserved || (id.kind == InKind::Key && (id == cur.fps.key || id == p.edit.quit.key))) {
+            const bool reserved = host.reserved_key(id);
+            if (reserved || (id.kind == InKind::Key && (id == cur.fps.key || id == cur.quit.key))) {
                 set_notice(p, name + (reserved ? " opens this menu" : id == cur.fps.key ? " is the frame rate counter hotkey" : " is the quit key") +
                                   " and cannot be bound. Press another input, Escape cancels.", true);
                 host.begin_capture();
@@ -120,10 +69,8 @@ void poll_capture(UiHost& host, Page& p) {
             }
         }
         p.rebind = -1;
-    } else if ((p.rebind >= 0 || p.fps_capture || p.quit_capture) && !host.capturing()) {
+    } else if (p.rebind >= 0 && !host.capturing()) {
         p.rebind = -1;   // Escape, or the host ended the capture without a result
-        p.fps_capture = false;
-        p.quit_capture = false;
         set_notice(p, "Rebinding cancelled.", false);
     }
 }
@@ -135,14 +82,6 @@ void refresh_out_text(Page& p) {
         std::snprintf(p.out_text[a], sizeof p.out_text[a], "%s", text.c_str());
         p.out_err[a].clear();
     }
-}
-
-// A slider on a double; true when the user changed it.
-bool slider(const char* label, double* v, double lo, double hi, const char* format, ImGuiSliderFlags flags) {
-    float f = static_cast<float>(*v);
-    if (!ImGui::SliderFloat(label, &f, static_cast<float>(lo), static_cast<float>(hi), format, flags)) return false;
-    *v = f;
-    return true;
 }
 
 // An int field. The value is clamped when the field is left, not while typing (typing "1280" must not turn into "320" on the way).
@@ -181,16 +120,6 @@ void restart_badge() {
     ImGui::TextColored(kOrange, "restart");
     if (ImGui::IsItemHovered()) ImGui::SetItemTooltip("%s", "Applies on restart: the game reads this once, when it starts.");
 }
-
-// The combo entry for an aspect value. Auto wins for 0; Custom is shown when picked or when the value is no preset.
-int aspect_index(double aspect, bool custom) {
-    if (aspect <= 0.0) return 0;
-    if (custom) return kAspectCustom;
-    for (int i = 1; i < kAspectCustom; ++i)
-        if (std::fabs(aspect - kAspectValues[i]) < 1e-6) return i;
-    return kAspectCustom;
-}
-
 
 }  // namespace ui
 }  // namespace nxrt::play

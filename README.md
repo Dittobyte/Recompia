@@ -115,7 +115,7 @@
 - **FSR 3 and DLSS / DLAA are there but don't look good yet** and need rework. Leave them off for now.
 
 ### In-game settings
-Press **F1** in the game to change graphics, controls and sound (volume, output device, mute when the window is in the background). Most changes apply straight away.
+Change graphics, controls and sound in the game's own **Settings** screen. **F1** keeps the key and button bindings, the Switch layout and a few diagnostics. Most changes apply straight away.
 
 ## Quick start
 

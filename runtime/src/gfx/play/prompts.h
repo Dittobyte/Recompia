@@ -59,7 +59,6 @@ const IconPack* prompts_pack();
 // asks the graphics back end to upload the icon textures again when an answer changed. `s` is read only when the keyboard style shows.
 void prompts_update(const Settings& s, const PromptInputs& in);
 PromptStyle prompts_effective_style();                  // the style that shows now (never Auto)
-const char* prompts_effective_name();                   // its name for the settings page
 std::string prompts_icon_name(Icon i);                  // the pack entry in use for a game icon ("" = the game's own)
 void prompts_reset();                                   // tests: drop all state and the hook
 

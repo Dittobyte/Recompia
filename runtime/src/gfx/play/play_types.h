@@ -190,7 +190,7 @@ struct DisplaySettings {
     gfx::ShadowQuality shadow_quality = gfx::ShadowQuality::Default;   // the game's shadow maps made 2x, 3x, 4x or 8x larger per side (live)
     bool bloom = true;
     bool chromatic_aberration = true;
-    // Games with quality hooks (play_game.h kDisplayOptQuality, live): the preset names the set of values last picked on the F1 page
+    // Games with quality hooks (play_game.h GamePlay::quality_preset, live): the preset names the set of values last picked in the game's Settings screen
     // (switch2, high, ultra, steamdeck, legion_go_s, laptop, desktop; custom after a single change, quality_presets() below).
     std::string quality_preset = "switch2";
     // ---- S38 GPU paths, at the next start; [nvn] pool_mirror and pass_barriers in the game's ini or the environment win over these.

@@ -17,12 +17,9 @@ struct LiveStatus {
     int pads = 0;                      // open gamepads
     std::string pad_name;              // the first one
     bool pad_gyro = false, pad_rumble = false;
-    const char* prompt_now = "";       // the button prompt style shown right now ("xbox" when Auto follows an Xbox pad); the Controller tab shows it under Auto
     double fps = 0;                    // presented frames per second (measured over the last second)
     const char* present_mode = "";     // "fifo" "mailbox" "immediate" ...
     const char* window_mode = "";      // "windowed" "borderless" "exclusive" (what the window is, not what the settings ask)
-    int snap_k = 0;                    // the frame limit runs at the refresh rate / snap_k (0: not snapped)
-    double snap_cap = 0;               // that rate
     float refresh_hz = 0;              // refresh rate of the display the window is on
     int width = 0, height = 0;         // window size in pixels
     EngineOut out;                     // what the keyboard and mouse press on the Switch pad right now
@@ -35,7 +32,7 @@ public:
     virtual ~UiHost() = default;
     virtual Settings settings() const = 0;               // the settings in force (a copy)
     virtual Settings factory() const = 0;                // the factory settings
-    // Queues new settings: the game's main thread applies them at its next frame (bindings, sensitivity, window mode, vsync, frame cap)
+    // Queues new settings: the game's main thread applies them at its next frame (bindings, pad layout, render size)
     // and writes them to the settings file. Cheap to call; the page calls it when the user changes something (not every frame).
     virtual void apply(const Settings& s) = 0;
     virtual LiveStatus status() const = 0;
@@ -52,9 +49,10 @@ public:
     virtual void request_quit_prompt() {}
 };
 
-// Draws the settings menu: pages Display, Graphics, Controls (mouse, keyboard bindings, gamepad, Switch layout, status), Audio and About, plus
-// a Game page when the registered game has tweaks of its own. Call between ImGui::Begin / End of the window. Everything is laid out in units
-// of the font size, so it follows the overlay's UI scale (overlay.cpp). Keeps its editing state in a function-local static (one page per process).
+// Draws the settings menu: pages Display (render size, latency log, live numbers), Controls (keyboard bindings, gamepad, Switch layout, status) and
+// About. Graphics, sound, mouse and the other pad settings are rows of the game's own Settings screen, not here. Call between ImGui::Begin / End
+// of the window. Everything is laid out in units of the font size, so it follows the overlay's UI scale (overlay.cpp). Keeps its editing state in a
+// function-local static (one page per process).
 void draw_settings_page(UiHost& host);
 
 // The About page (play_ui_about.cpp): version, build and the folders and files in use. Draws into the current window.

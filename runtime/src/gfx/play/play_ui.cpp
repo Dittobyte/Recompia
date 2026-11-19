@@ -1,28 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Play mode settings page: the "Controls" window of the F1 overlay. The contract is play_ui.h. The page edits a working copy of the
-// settings: Apply and save hands it to the host, Revert and Factory defaults replace the copy, and nothing else reaches the game.
+// settings, but only the fields it shows (f1_fields): Apply and save puts them on the host's current settings, Revert replaces the copy,
+// Factory defaults resets the fields the page shows, and nothing else reaches the game. Every other setting belongs to the game's Settings screen.
 #include "play_ui_page.h"
 
 #include <algorithm>
-#include <cfloat>
-#include <cmath>
-#include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <string>
 #include <vector>
 
 #include "imgui.h"
-#include "nxrt/audio_sink.h"
-#include "nxrt/extras.h"
-#include "extras/temporal.h"
-#include "nxrt/frame_limiter.h"
-#include "nxrt/gfx_tuning.h"
-#include "nxrt/host_device.h"
-#include "nxrt/input_source.h"
-#include "nxrt/lowlat.h"
-#include "nxrt/overlay.h"
-#include "nxrt/platform.h"
 #include "play_game.h"
 
 namespace nxrt::play {
@@ -31,52 +18,48 @@ using namespace ui;
 
 namespace {
 
+// The settings the page shows and edits; everything else in a Settings stays as the host has it (the game's Settings screen writes it).
+void f1_fields(Settings& to, const Settings& from) {
+    to.bindings = from.bindings;
+    for (int a = 0; a < kActCount; ++a) to.out[a] = from.out[a];
+    for (int i = 0; i < kPadSrcCount; ++i) to.pad.remap[i] = from.pad.remap[i];
+    to.quit.pad = from.quit.pad;
+    to.display.render_width = from.display.render_width;
+    to.display.render_height = from.display.render_height;
+    to.extras.latency.log_timings = from.extras.latency.log_timings;
+}
+
 // Changes made by the page that must hold before the copy is handed to the host: no bindings without an input, values in range.
 void sanitize(Settings& s) {
     std::vector<Binding>& v = s.bindings;
     v.erase(std::remove_if(v.begin(), v.end(), [](const Binding& b) { return b.in.kind == InKind::None; }), v.end());
     for (Binding& b : v) b.ms = std::clamp(b.ms, 0, 5000);
-    s.display.width = std::clamp(s.display.width, 320, 16384);
-    s.display.height = std::clamp(s.display.height, 320, 16384);
     // A fixed render size is 0 (follow the window) or 320..16384 per side; the settings file rejects anything else.
     s.display.render_width = s.display.render_width <= 0 ? 0 : std::clamp(s.display.render_width, 320, 16384);
     s.display.render_height = s.display.render_height <= 0 ? 0 : std::clamp(s.display.render_height, 320, 16384);
-    // Extras: peak and paper white are 0 (auto) or in range; the upscale mode is kept as it is, even for the modes not yet offered.
-    extras::HdrSettings& h = s.extras.hdr;
-    h.peak_nits = h.peak_nits <= 0 ? 0 : std::clamp(h.peak_nits, 200.0, 10000.0);
-    h.paper_white_nits = h.paper_white_nits <= 0 ? 0 : std::clamp(h.paper_white_nits, 80.0, 500.0);
-    h.highlight_boost = std::clamp(h.highlight_boost, 0.0, 2.0);
-    s.extras.upscale.sharpness = std::clamp(s.extras.upscale.sharpness, 0.0, 1.0);
-    s.extras.picture = extras::picture_clamped(s.extras.picture);
-    s.audio.volume = std::clamp(s.audio.volume, 0.0, 1.0);
-    s.display.monitor = std::clamp(s.display.monitor, 0, 32);
-    if (s.audio.device.empty()) s.audio.device = "default";
 }
 
-// The frame rate counter is live (the hotkey changes it in the game), so the working copy always takes it from the host, never from a
-// stale copy: Apply and save, Revert and Factory defaults leave the counter as it is.
+// The page's fields go onto the host's current settings, so what the game's Settings screen changed meanwhile (and the live frame rate
+// counter) is not put back to an old value.
 void apply_now(UiHost& host, Page& p) {
     stop_rebind(host, p);
-    p.edit.fps = host.settings().fps;
-    sanitize(p.edit);
-    host.apply(p.edit);
+    Settings s = host.settings();
+    f1_fields(s, p.edit);
+    sanitize(s);
+    host.apply(s);
     p.dirty = false;
 }
 
 void revert_to_saved(UiHost& host, Page& p) {
     stop_rebind(host, p);
     p.edit = host.settings();
-    p.edit.fps = host.settings().fps;
-    extras::set_picture_live(p.edit.extras.picture);   // the colour sliders preview live: back to the saved values
     refresh_out_text(p);
     p.dirty = false;
 }
 
 void load_factory(UiHost& host, Page& p) {
     stop_rebind(host, p);
-    p.edit = host.factory();
-    p.edit.fps = host.settings().fps;
-    extras::set_picture_live(p.edit.extras.picture);
+    f1_fields(p.edit, host.factory());
     refresh_out_text(p);
     mark(p);
 }
@@ -93,12 +76,13 @@ void draw_settings_page(UiHost& host) {
     }
     if (!p.loaded) {
         p.edit = host.settings();
-        p.edit.fps = host.settings().fps;
         refresh_out_text(p);
         p.loaded = true;
     }
     poll_capture(host, p);
     const LiveStatus live = host.status();
+
+    ImGui::TextUnformatted("Graphics, sound, controller and mouse settings are in the game's own Settings screen.");
 
     if (host.capturing()) ImGui::TextColored(kYellow, "Press the key or mouse button for the binding, Escape cancels");
     else if (!p.notice.empty()) ImGui::TextColored(p.notice_warn ? kOrange : ImVec4(0.6f, 0.9f, 0.6f, 1.0f), "%s", p.notice.c_str());
@@ -114,7 +98,7 @@ void draw_settings_page(UiHost& host) {
     tip("Drops the changes made since the last Apply and save.");
     ImGui::SameLine();
     if (ImGui::Button("Factory defaults")) load_factory(host, p);
-    tip("Loads the factory settings into the page. Nothing changes until Apply and save.");
+    tip("Loads the factory values of what this menu shows into the page. Nothing changes until Apply and save.");
     ImGui::SameLine();
     if (ImGui::Button("Quit game")) host.request_quit_prompt();
     tip("Asks before closing the game. Unsaved settings changes are lost; the game's own save is not touched - save in the game first.");
@@ -124,19 +108,11 @@ void draw_settings_page(UiHost& host) {
     ImGui::PushItemWidth(std::max(px(200.0f), ImGui::GetContentRegionAvail().x * 0.42f));
     if (ImGui::BeginTabBar("settings_pages")) {
         if (ImGui::BeginTabItem("Display")) {
-            display_page(host, live, p);
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Graphics")) {
-            graphics_page(p);
+            display_page(live, p);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Controls")) {
             controls_page(host, live, p);
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Audio")) {
-            audio_page(p);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("About")) {

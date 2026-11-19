@@ -206,7 +206,6 @@ const play::GamePlay& game_play() {
     static const play::GamePlay t = [] {
         play::GamePlay p;
         p.frame_update = kFrameUpdate;
-        p.display_options = play::kDisplayOptQuality;   // the quality preset (pkp_quality.cpp)
         p.quality_preset = &quality_preset;
         p.install_render = &install_render_all;
         p.install = &install_all;

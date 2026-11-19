@@ -91,7 +91,6 @@ public:
         GameStatus gs;
         if (const GamePlay* gp = game_play(); gp && gp->status) gp->status(&gs);
         s.aim = gs.aim;
-        s.prompt_now = prompts_effective_name();
         if (st.pi_calls.load() == 0) s.aim = "not in game";
         s.mouse_captured = st.window && platform::relative_mouse();
         input::GamepadInfo infos[4];
@@ -116,17 +115,6 @@ public:
         if (st.window) {
             s.window_mode = window_mode_name(platform::fullscreen_mode());
             s.refresh_hz = platform::display_refresh_hz();
-            DisplaySettings disp;   // copied under the lock: update_hook assigns st.settings on the main thread while this runs on the presenting thread
-            {
-                std::lock_guard<std::mutex> lk(st.mu);
-                disp = st.settings.display;
-            }
-            if (disp.vsync && disp.fps_cap > 0) {
-                double sc = 0;
-                const char* why = "";
-                s.snap_k = frame_snap_k(disp, disp.fps_cap, s.refresh_hz, &sc, &why);
-                s.snap_cap = sc;
-            }
             platform::pixel_size(&s.width, &s.height);
         }
         s.out = st.engine->output(now_ns());

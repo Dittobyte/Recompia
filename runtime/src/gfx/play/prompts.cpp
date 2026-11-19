@@ -256,8 +256,6 @@ PromptStyle prompts_effective_style() {
     return s.effective;
 }
 
-const char* prompts_effective_name() { return prompt_style_name(prompts_effective_style()); }
-
 std::string prompts_icon_name(Icon i) {
     State& s = st();
     std::lock_guard<std::mutex> lk(s.mu);
