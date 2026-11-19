@@ -24,7 +24,6 @@
 import { num, t } from './i18n.js';
 import { playTimeLine } from './play-time-model.js';
 import { shownIn } from './games.js';
-import controlsSchema from '../../runtime/docs/controls_schema.json' with { type: 'json' };
 import gameIniSchema from '../../runtime/docs/pkp_ini_schema.json' with { type: 'json' };
 
 const pkp = (section, key) => ({ file: 'pkp', section, key });
@@ -46,8 +45,9 @@ const word = (v) => String(v).trim().toLowerCase().replace(/-/g, '_');
 
 // ---- the runtime's schema -----------------------------------------------------------------------------------------------------------
 
-/** The generated schema of each file a row can live in. pkp.ini sections other than [pkp] ([fs], [backup], [time]) have no table yet. */
-export const SCHEMAS = { controls: controlsSchema, pkp: gameIniSchema };
+/** The generated schema of each file a row can live in (controls.ini has none: the game's own Settings screen sets it). pkp.ini sections
+ * other than [pkp] ([fs], [backup], [time]) have no table yet. */
+export const SCHEMAS = { pkp: gameIniSchema };
 
 /** The runtime's entry for a key ({ key, type, default, min, max, choices, auto, read_only, ... }), or undefined. */
 export const schemaKey = (at) => SCHEMAS[at.file]?.sections.find((s) => s.name === at.section)?.keys.find((k) => k.key === at.key);
@@ -106,23 +106,6 @@ export function storageNote(env) {
   }
   return null;
 }
-
-// ---- quality presets --------------------------------------------------------------------------------------------------------------
-
-// No row uses these any more (the game's own Settings screen sets the preset); scripts/test-settings-schema.mjs still checks them against
-// the runtime's schema.
-// Ids, labels and which ones set the frame values: kQualityPresets in runtime/src/gfx/play/play_types.cpp (labels without its bracket).
-// The values: kPresets in runtime/games/pkp/render/pkp_quality.cpp, which the F1 page applies. The tests parse both files.
-// shadow_quality is [display] shadow_quality and aa is [upscale] aa. render_scale 0 and fps_limit -1 are written as auto.
-export const QUALITY_PRESETS = [
-  { id: 'switch2', label: t('Switch 2'), lod_bias: 0, anisotropy: 0, shadow_quality: 'default', aa: 'off' },
-  { id: 'high', label: t('High'), lod_bias: -0.5, anisotropy: 8, shadow_quality: 'high', aa: 'smaa_high' },
-  { id: 'ultra', label: t('Ultra'), lod_bias: -1, anisotropy: 16, shadow_quality: 'very_high', aa: 'smaa_ultra' },
-  { id: 'steamdeck', label: t('Steam Deck'), lod_bias: 0, anisotropy: 4, shadow_quality: 'default', aa: 'off', render_scale: 75, fps_limit: 40 },
-  { id: 'legion_go_s', label: t('Legion Go S'), lod_bias: 0, anisotropy: 8, shadow_quality: 'default', aa: 'off', render_scale: 80, fps_limit: 60 },
-  { id: 'laptop', label: t('Laptop'), lod_bias: 0, anisotropy: 4, shadow_quality: 'default', aa: 'off', render_scale: 75, fps_limit: 60 },
-  { id: 'desktop', label: t('Desktop PC'), lod_bias: -0.5, anisotropy: 16, shadow_quality: 'very_high', aa: 'smaa_high', render_scale: 0, fps_limit: -1 },
-];
 
 // ---- the plain mapping of each type -------------------------------------------------------------------------------------------------
 
