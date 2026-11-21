@@ -82,3 +82,18 @@ PKP_ROLE_BIT(0x13b294, 8, 2, 0x37100068u, "talk", "the present limit: no present
 // reads only what the member has (the actor's own talk record +0x10, 0x332c80 / 0x3bad4c on the member's copy of the friend
 // records, the species talk table), as the TalkKind path already does for every other creature.
 PKP_ROLE_ROW(0x4c03e4, IsVisitor, 0x36000ac0u, "talk", "the first talk with a new creature of species 0x46 / 0x95 is the host's talk, not the visitor's own one")
+
+// ---- a member's Ordered Items and Gifts (coop-s5-takeout) ----
+// Each player's own common store holds them (kinds 0x14 / 0x1a) with its own arrival bits R+0x6cfddc bit 6 (an ordered item) / bit 7
+// (a gift); the take-out removes from that store on a member too (pkp_coop_takeout.cpp). Every gate below is `bl IsHost; tbz w0`;
+// its host path then tests Cloud Island (0x77ecb0) and mask bit 4 (0xbb808) as for the host, and reads only the member's own
+// flag word and store (0xe8d4a0 lists the own store, w3 = 0). The PC's tile 3 is "Get Items" (0x283d6d8); its select 0xeffbc8 case 3
+// asks no role.
+PKP_ROLE_ROW(0xf25dbc, IsHost, 0x360002a0u, "take-out", "multiplayer screen entry 14 'Ordered Items' is offered when the own box holds items (0xf25d8c)")
+PKP_ROLE_ROW(0xf25df0, IsHost, 0x36000100u, "take-out", "entry 15 'Gifts from creatures you played with' the same (0xf25d8c)")
+PKP_ROLE_ROW(0xeff96c, IsHost, 0x360000a0u, "take-out", "PC tile 3 'Get Items' is enabled (0xeff7a0, then 0xeff488)")
+PKP_ROLE_ROW(0xeff4a0, IsHost, 0x360001e0u, "take-out", "tile 3's test reads the own arrival bits 6 / 7 (0xeff488)")
+PKP_ROLE_ROW(0xeffb48, IsHost, 0x36000200u, "take-out", "tile 3's 'new' badge follows the arrival bits (0xeffac4)")
+PKP_ROLE_ROW(0xeff318, IsHost, 0x36000220u, "take-out", "the PC's 'something new' check counts tile 3's arrivals (0xeff21c)")
+PKP_ROLE_ROW(0xf00bfc, IsHost, 0x36000280u, "take-out", "the PC menu queues tile 3's arrival pop-up (kind 4, 0xf00a7c)")
+PKP_ROLE_ROW(0xf001c0, IsHost, 0x360006c0u, "take-out", "a greyed tile 3 says 'There aren't any items to retrieve.' (message 0x19), not 'You can't access this right now.' (0x11) (0xeffd20)")
