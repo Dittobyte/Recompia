@@ -3,10 +3,10 @@
 //
 // The "connection is unstable" message and the signal icon come only from the game's link-quality step 0x53ca60 (the network manager's
 // tick): the worst member's ping (mean of the last ten ping-to-pong round trips, ms; NM+0xb337c) and loss (10000 minus the ratio of
-// pongs taken to pings sent, 1/10000; NM+0xb3378) give the level NM+0xb336c (0 good, 1 and 2 unstable, 3 the 20 s self-disconnect).
+// the loss window pair of 0x1b6d95c, 1/10000; NM+0xb3378) give the level NM+0xb336c (0 good, 1 and 2 unstable, 3 the 20 s self-disconnect).
 // Nothing here changes the level. At the simulation step's entry (after the network tick, before the HUD reads it) this says:
-//   - when the level changes, with every member's link record: its ping, loss, pings sent, pongs taken, pings waiting for a pong
-//     and the newest round trip;
+//   - when the level changes, with every member's ping, loss (and the window pair it divides) and link record: its datagram count
+//     sent, its second counter, the pings waiting for a pong and the newest round trip;
 //   - each single round trip over the game's first threshold (kSlowTrip), so a notice can be tied to a moment (a request, a save,
 //     a stall) in a run's log.
 // The members are walked the way the step walks them: the member list (NM+0xb3298 handle, cached at +0xb32a0 under the generation
@@ -39,13 +39,21 @@ constexpr int kMaxDepth = 32;          // the link tree is small (one record per
 constexpr uint64_t kHandles = 0x3484e38, kIterEnd = 0x3485a50;
 constexpr uint64_t kResolve = 0x1adc580, kIterFirst = 0x66ae40, kIterNext = 0x692c60;
 constexpr uint64_t kQualityRatio = 0x1b6d95c, kPingMean = 0x1b6e534, kKeyLess = 0x1b7f9d0, kKeyGreater = 0x1b7f960;
+// 0x1b19c60's key handling: 0x1b7fc80(key) & 1 = no usable address (no record); otherwise the key (0x18 bytes: +0 / +8 address words,
+// +0x10 u16 port, +0x12 u8 kind 1..3) is copied twice through 0x1b7f1d0(dst, src) (each dst's +0x10 / +0x12 zeroed first) and the
+// second copy is what the tree compares.
+constexpr uint64_t kKeyUnset = 0x1b7fc80, kKeyCopy = 0x1b7f1d0;
+// The loss window of 0x1b6d95c: object = *(member + 0x2b0); its part at object + u32 [object + 0x28] returns, through vt+0x18, a pair
+// {u32 taken, u32 sent}; ratio = taken / sent * 10000 (10000 with no object, no sends, or taken >= sent).
+constexpr uint64_t kMemberWindow = 0x2b0;
 // NM fields of the step: its state (>= 3 runs it), the member list's cached pointer and generation (its handle is NM+0xb3298).
 constexpr uint64_t kNmStepState = 0xb3360, kNmMembersPtr = 0xb32a0, kNmMembersGen = 0xb32a8;
 // Member fields: +0x3b0 u8 this process's own entry; +0x128 handle / +0x130 cached object / +0x138 generation of the link owner;
 // +0x348 the link key. Registry = object + 0x190, tree root at registry + 0xd8, node children +0 (less) / +8 (greater).
 constexpr uint64_t kMemberSelf = 0x3b0, kMemberOwner = 0x128, kMemberOwnerPtr = 0x130, kMemberOwnerGen = 0x138, kMemberKey = 0x348;
 constexpr uint64_t kOwnerRegistry = 0x190, kRegistryRoot = 0xd8;
-// Link record (node) fields: +0xb8 key, +0xf0 u32 pings waiting (cleared by a pong), +0x118 u64 pings sent, +0x120 u64 pongs taken,
+// Link record (node) fields: +0xb8 key, +0xf0 u32 pings waiting (cleared by a pong), +0x118 u64 datagrams sent on the link (0x1b17240:
+// the pings 0x1b15e60 sends and the pongs 0x1b17b40 answers with), +0x120 u64 a second counter (its writer is not read),
 // +0x344 u32 sum of the ring, +0x348 u16[10] round trips (ms), +0x35c u16 next ring index, +0x35e u16 samples.
 constexpr uint64_t kNodeKey = 0xb8, kNodeWaiting = 0xf0, kNodeSent = 0x118, kNodeTaken = 0x120, kNodeRing = 0x348;
 constexpr uint64_t kNodeRingNext = 0x35c, kNodeRingCount = 0x35e;
@@ -58,6 +66,8 @@ struct Peer {
     uint64_t sent = 0, taken = 0;
     uint32_t waiting = 0;
     uint16_t next = 0, count = 0, newest = 0;
+    uint32_t win_taken = 0, win_sent = 0;   // the pair 0x1b6d95c divides
+    bool window = false;
 };
 
 struct Seen {
@@ -70,6 +80,7 @@ struct State {
     double logged = -100.0;
     double trip_logged = -100.0;
     Seen seen[kMaxMembers];
+    int walked = -1, linked = -1;   // members and link records of the last walk line
 };
 State& st() {
     static State s;
@@ -78,8 +89,8 @@ State& st() {
 
 uint64_t generation(uint64_t table) { return guest::rd<uint8_t>(table + 0xc) ? guest::rd<uint64_t>(table + 0x10) : 0; }
 
-// The link record of one member, or 0.
-uint64_t link_record(::Ctx* c, uint64_t table, uint64_t member, uint64_t sp) {
+// The link record of one member, or 0. `keys` = 0x40 bytes of guest stack above sp for the two key copies.
+uint64_t link_record(::Ctx* c, uint64_t table, uint64_t member, uint64_t keys, uint64_t sp) {
     uint64_t owner = guest::rd<uint64_t>(member + kMemberOwnerPtr);
     if (guest::rd<uint64_t>(member + kMemberOwnerGen) != generation(table)) {
         owner = guest::call(c, base() + kResolve, table, guest::rd<uint64_t>(member + kMemberOwner), member + kMemberOwnerGen, 0, 0, sp);
@@ -87,7 +98,14 @@ uint64_t link_record(::Ctx* c, uint64_t table, uint64_t member, uint64_t sp) {
     }
     if (!guest::ok(owner + kOwnerRegistry, kRegistryRoot + 8)) return 0;
     uint64_t node = guest::rd<uint64_t>(owner + kOwnerRegistry + kRegistryRoot);
-    const uint64_t key = member + kMemberKey;
+    if (guest::call(c, base() + kKeyUnset, member + kMemberKey, 0, 0, 0, 0, sp) & 1) return 0;
+    const uint64_t k1 = keys, key = keys + 0x20;
+    for (uint64_t k : {k1, key}) {
+        guest::wr<uint16_t>(k + 0x10, 0);
+        guest::wr<uint8_t>(k + 0x12, 0);
+    }
+    guest::call(c, base() + kKeyCopy, k1, member + kMemberKey, 0, 0, 0, sp);
+    guest::call(c, base() + kKeyCopy, key, k1, 0, 0, 0, sp);
     for (int depth = 0; node && depth < kMaxDepth; ++depth) {
         if (!guest::ok(node, kNodeRingCount + 2)) return 0;
         if (guest::call(c, base() + kKeyLess, node + kNodeKey, key, 0, 0, 0, sp) & 1)
@@ -109,9 +127,10 @@ int members(::Ctx* c, uint64_t nm, Peer (&out)[kMaxMembers]) {
     const uint64_t list = guest::rd<uint64_t>(nm + kNmMembersPtr);
     const uint64_t end_obj = guest::rd<uint64_t>(base() + kIterEnd);
     if (!guest::ok(list, 8) || !guest::ok(end_obj, 0x10)) return 0;
-    // guest stack: the iterator (0x20 bytes) below the caller's frame, the calls below it
+    // guest stack: the iterator (0x20 bytes) below the caller's frame, two key copies below it, the calls below them
     const uint64_t iter = (c->x[31] - 0x100) & ~0xfull;
-    const uint64_t sp = iter - 0x100;
+    const uint64_t keys = iter - 0x40;
+    const uint64_t sp = keys - 0x100;
     guest::call(c, base() + kIterFirst, iter, list, 0xffffffffull, 0, 0, sp);
     int n = 0;
     for (int guard = 0; guard < 64 && n < kMaxMembers; ++guard) {
@@ -126,7 +145,18 @@ int members(::Ctx* c, uint64_t nm, Peer (&out)[kMaxMembers]) {
             Peer& p = out[n++];
             p.ping = static_cast<uint32_t>(guest::call(c, base() + kPingMean, member, 0, 0, 0, 0, sp));
             p.loss = 10000u - static_cast<uint32_t>(guest::call(c, base() + kQualityRatio, member, 0, 0, 0, 0, sp));
-            p.node = link_record(c, table, member, sp);
+            p.node = link_record(c, table, member, keys, sp);
+            const uint64_t win = guest::rd<uint64_t>(member + kMemberWindow);
+            if (guest::ok(win, 0x30)) {
+                const uint64_t part = win + guest::rd<uint32_t>(win + 0x28);
+                const uint64_t fn = guest::ok(part, 8) ? guest::deref(guest::rd<uint64_t>(part) + 0x18) : 0;
+                const uint64_t pair = fn ? guest::call(c, fn, part, 0, 0, 0, 0, sp) : 0;
+                if (guest::ok(pair, 8)) {
+                    p.window = true;
+                    p.win_taken = guest::rd<uint32_t>(pair);
+                    p.win_sent = guest::rd<uint32_t>(pair + 4);
+                }
+            }
             if (p.node) {
                 p.waiting = guest::rd<uint32_t>(p.node + kNodeWaiting);
                 p.sent = guest::rd<uint64_t>(p.node + kNodeSent);
@@ -143,15 +173,20 @@ int members(::Ctx* c, uint64_t nm, Peer (&out)[kMaxMembers]) {
 
 std::string describe(const Peer* peers, int n) {
     std::string s;
-    char buf[200];
+    char buf[240];
     for (int i = 0; i < n; ++i) {
         const Peer& p = peers[i];
+        std::snprintf(buf, sizeof(buf), "; peer %d: ping %u ms, loss %u", i, p.ping, p.loss);
+        s += buf;
+        if (p.window) {
+            std::snprintf(buf, sizeof(buf), " (window %u of %u)", p.win_taken, p.win_sent);
+            s += buf;
+        }
         if (p.node)
-            std::snprintf(buf, sizeof(buf), "; peer %d: ping %u ms, loss %u, pings sent %llu, pongs taken %llu, waiting %u, newest trip %u ms",
-                          i, p.ping, p.loss, static_cast<unsigned long long>(p.sent), static_cast<unsigned long long>(p.taken), p.waiting,
-                          p.newest);
+            std::snprintf(buf, sizeof(buf), ", link sends %llu, link count %llu, waiting %u, newest trip %u ms",
+                          static_cast<unsigned long long>(p.sent), static_cast<unsigned long long>(p.taken), p.waiting, p.newest);
         else
-            std::snprintf(buf, sizeof(buf), "; peer %d: ping %u ms, loss %u, no link record", i, p.ping, p.loss);
+            std::snprintf(buf, sizeof(buf), ", no link record");
         s += buf;
     }
     return s;
@@ -169,6 +204,16 @@ int on_sim_step(::Ctx* c) {
     State& s = st();
     const double now = qpc::seconds();
 
+    // which members the walk sees (once per change: shows the walk runs and finds the records)
+    int linked = 0;
+    for (int i = 0; i < n; ++i) linked += peers[i].node != 0;
+    if (n != s.walked || linked != s.linked) {
+        s.walked = n;
+        s.linked = linked;
+        NXLOG_I(kTag, "Co-op link: the game's quality step sees %d other member%s, %d with a link record%s", n, n == 1 ? "" : "s", linked,
+                describe(peers, n).c_str());
+    }
+
     // each new round trip over kSlowTrip (the ring moved since the last frame)
     for (int i = 0; i < n; ++i) {
         const Peer& p = peers[i];
@@ -176,7 +221,7 @@ int on_sim_step(::Ctx* c) {
         const bool moved = p.node && seen.node == p.node && (p.next != seen.next || p.count != seen.count);
         if (moved && p.newest >= kSlowTrip && now - s.trip_logged >= kTripGap) {
             s.trip_logged = now;
-            NXLOG_I(kTag, "Co-op link: a slow round trip, %u ms, to peer %d (mean %u ms, pings sent %llu, pongs taken %llu, waiting %u)",
+            NXLOG_I(kTag, "Co-op link: a slow round trip, %u ms, to peer %d (mean %u ms, link sends %llu, link count %llu, waiting %u)",
                     p.newest, i, p.ping, static_cast<unsigned long long>(p.sent), static_cast<unsigned long long>(p.taken), p.waiting);
         }
         seen.node = p.node;
