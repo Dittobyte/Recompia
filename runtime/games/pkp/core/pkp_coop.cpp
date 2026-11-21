@@ -155,6 +155,9 @@ enum class Site : uintptr_t {
     // ---- gimmick ownership, a grant that starts no use (pkp_coop_owner.cpp) ----
     GrantNoUse,       // a member's ownership grant after which no use runs (its data apply vt+0x2f8 failed, or the class runs none
                       // from a grant): the object is given back
+    // ---- a member's take-out of its Ordered Items and Gifts (pkp_coop_takeout.cpp) ----
+    TakeoutStore,     // the shared move's choice of the store a taken item is removed from: the take-out screen's removal of a
+                      // member's ordered item or gift uses the own store it listed, not the visitor's temp list
 };
 
 struct CoopSite {
@@ -270,6 +273,8 @@ constexpr CoopSite kSites[] = {
     {{0x4c0574, 0x36000140u, false}, Site::TalkOwn},         // tbz w0, #0, 0x4c059c (w0 = 0x332c80's answer)
     // gimmick ownership, a grant that starts no use (pkp_coop_owner.cpp)
     {{0x539b44, 0x36000120u, false}, Site::GrantNoUse},      // tbz w0, #0, 0x539b68 (w0 = vt+0x2f8's answer, x23 the gimmick)
+    // a member's take-out of its Ordered Items and Gifts (pkp_coop_takeout.cpp)
+    {{0x2eea74, 0x12000003u, false}, Site::TakeoutStore},    // and w3, w0, #0x1 (w0 = IsVisitor's answer, w21 = the container kind)
 };
 constexpr size_t kSiteCount = sizeof kSites / sizeof kSites[0];
 
@@ -352,6 +357,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::SharedLeave: return coop::gimmicks::on_shared_leave(c, addr - st().base);
         case Site::TalkOwn: return coop::talk::on_talk_own(c);
         case Site::GrantNoUse: return coop::owner::on_grant_no_use(c);
+        case Site::TakeoutStore: return coop::takeout::on_remove_store(c);
         default: return 0;
     }
 }
