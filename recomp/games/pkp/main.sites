@@ -772,3 +772,6 @@ midhook 0x71004a1adc
 #   the event start 0x710047bf80 the `and w24, w24, w0` after each character's IsMine (x20 = &actor id)
 midhook 0x71004774e8
 midhook 0x710047bfe4
+#   Seamless co-op, the game's other own-creature test (pkp_coop_talk.cpp): 0x7100284ef4 (x0 the creature's component; "its parents
+#   are this player"), whose 47 call sites include the "Wanna move in here?" option 0x71004db9f4: a member answers as the host
+entryhook 0x7100284ef4

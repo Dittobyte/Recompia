@@ -200,6 +200,9 @@ enum class Site : uintptr_t {
     TalkRecArmed,     // script callback 195's set of the talk record's +0x10: a member's is set in the authority's record too
     // ---- the Star Piece swap in a member's talk (pkp_coop_talk.cpp) ----
     TalkSwapParent,   // script callback slot 119's parent term: a member's is the group's record of the creature, as for the host
+    // ---- the game's other own-creature test (pkp_coop_talk.cpp) ----
+    OwnTest,          // "this player befriended the creature": a member did, for a resident of the group's town, so its talk
+                      // options (asking a creature to move into a house), conditions and friendship reads follow the host's
     // ---- an event's end, an object's use on a member (pkp_coop_feed.cpp) ----
     ContentsNotice,   // the contents notifier, called by the three "event ended" notifiers and the two "object used" ones: a member's
                       // is posted on the authority too, so content records waiting on a scene a member played or an object a member
@@ -361,6 +364,8 @@ constexpr CoopSite kSites[] = {
     {{0x1353a0, kPacibsp, true}, Site::ContentsNotice},
     {{0x4774e8, 0x3600013cu, false}, Site::SceneTake},       // tbz w28, #0, 0x47750c (w28 = all characters ready, x19 = the runner)
     {{0x47bfe4, 0x0a000318u, false}, Site::SceneStart},      // and w24, w24, w0 (w0 = IsMine, x20 = &actor id, x19 = the runner)
+    // the game's other own-creature test (pkp_coop_talk.cpp)
+    {{0x284ef4, kPacibsp, true}, Site::OwnTest},             // x0 = the creature's component, x30 = the caller
 };
 constexpr size_t kSiteCount = sizeof kSites / sizeof kSites[0];
 
@@ -470,6 +475,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::PartyRequest: return coop::follow::on_party_request(c);
         case Site::TalkRecArmed: return coop::talkrec::on_armed(c);
         case Site::TalkSwapParent: return coop::talk::on_swap_parent(c);
+        case Site::OwnTest: return coop::talk::on_own_test(c);
         case Site::ContentsNotice: return coop::feed::on_notice(c);
         case Site::SceneTake: return coop::contents::on_scene_take(c);
         case Site::SceneStart: return coop::contents::on_scene_start(c);

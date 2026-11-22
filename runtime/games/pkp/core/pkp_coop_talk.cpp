@@ -57,6 +57,30 @@
 //                                     a member whose copy holds a resident's parents gets talk id 4 for it, and for 0x52 / 0x72 /
 //                                     0xaf the host path 0x4c06e0, where the host goes on to the later stages for all of them.
 //                                     w0 is not read after the tbz
+//   0x284ef4(comp) (entry hook)       the sibling own test: the creature's record as selected (Cloud Island's, else on a visitor the
+//                                     copy of the host's, else the own) has parents (+0x8) == the local user id R+0x13d3a89; on Cloud
+//                                     Island also record +0x178 == 0. 47 sites in 30 functions (calls.tsv), all `bl` or `b` tails,
+//                                     none through a pointer: the "Wanna move in here?" option 0x4db9f4 (0x4dbaf8), the talk
+//                                     conditions 0x7 / 0x26 / 0x27 / 0x46 / 0x47 / 0x52, the friendship getters 0x31fb00 / 0x3b7ee8,
+//                                     script callback slot 175 0x4ab268 (behind which the friendship midhook 0x4ab358 sits), the
+//                                     "Come hang out with me next time!" option and notice 0x4bdde8, the talk balloon 0x3af3ec and UI
+//                                     lists. On a member it is false for every resident (its parents are the authority's id), so a
+//                                     member answers 1 for a creature with parents, as the host does, except where the answer would
+//                                     run a step the member must not: the return addresses (x30) of
+//                                       0x3bb744  the friendship store 0x3bb660: own goes on to 0x3bb7a4 `bl 0x281360` and loads
+//                                                 through its answer with no null check (an unloaded actor), and stores nothing on a
+//                                                 visitor anyway (0x3bb838)
+//                                       0x3bc118  the meter store 0x3bc034: no effect either way (returns at 0x3bc170 on a visitor)
+//                                       0x3b8ee8  0x3b88b4's second site and
+//                                       0x3b9500  0x3b91c0, both steps of the talk-end walk 0x481e2c that the authority applies
+//                                                 itself from the talk-end record
+//                                       0x23f2c8  the per-frame actor scan 0x23f000, which queues events on the local runner
+//                                     The tail-call wrapper 0x23fb4c (callers 0x1bfec0, 0x29d910) never runs on a network member.
+//                                     Talk condition 0x52's and slot 119's 0x284ef4 terms (0x4d35c0, 0x4a1b3c) then agree with the
+//                                     midhooks below, which already answer for the group's record: the same outcome, nothing twice
+// on_talk_own and the entry hook share one test (member_owns): in the session as a member, GM+0x11 bit 0 clear (the game's "online in
+// the host's world" state, the one the talk conditions read before their role tests), outside Cloud Island, a creature that is not
+// the stand-in and whose record has parents (0x285100).
 // Inside a talk, the selector's later stages read talk conditions (the table main+0x34c2958 + id*8, by the condition-set readers;
 // condition 0x52 also straight from script callback slot 208 0x4afa24 at 0x4afbe8, whose true starts talk script 0x1b3). Two answer
 // a member differently from the host for the same creature:
@@ -72,7 +96,8 @@
 //                                     the host's answer is not a role flip: here x0 = 1 (IsHost) and x19 = w22 | the creature's
 //                                     record in the member's copy of the host's (R+0x14c2d28 + (data id w21 + 4) * 0x180, the
 //                                     chara index 0x3b7948 uses) has parents, compared with the null id main+0x3566a38 as 0x285100
-//                                     does. Off Cloud Island only the host writes parents (later-talks.md), and the game's
+//                                     does (the 0x284ef4 term in w19 is then the same answer, through the entry hook above). Off
+//                                     Cloud Island only the host writes parents (later-talks.md), and the game's
 //                                     replication (kind 0xb, +0x8..+0x1a) keeps them current in the copy, so this is "the host is its
 //                                     parent". w21 (the data id, 0x4d3538) and w22 (0x4d3594) are set on the one path to 0x4d35f8;
 //                                     x19 is read only by the `orr` at 0x4d3604
@@ -93,8 +118,8 @@
 //                                     record of the creature (the member's copy of the host's) has parents", as at 0x4d35f8, so a
 //                                     member is refused where the host is, for the town's residents, and accepted for a creature
 //                                     with none. w8 is read by this `orr` alone (0x4a1ae8 calls out, 0x4a1af0 loads x8). The
-//                                     0x284ef4 term that follows compares the copy's parents with the member's own id (false off
-//                                     Cloud Island, where only the host writes parents). The IsHost answer at 0x4a1b70 that picks
+//                                     0x284ef4 term that follows gives the same answer through the entry hook above (the game's own
+//                                     test compares the copy's parents with the member's id). The IsHost answer at 0x4a1b70 that picks
 //                                     line 438 is a role row (pkp_coop_role_table.inc)
 // Condition 0x22 (0x4d04fc, `b IsOnline 0x207b0`, reached only through the table) is the stand-in line's: #1093 row 7 (conditions
 // +6 0x4f own creature, +7 0x24 no parents, +8 0x22 online) gives event 3682, "they want to meet <world owner>", to anyone online
@@ -119,6 +144,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <optional>
 #include <unordered_map>
 
@@ -160,6 +186,9 @@ constexpr uint64_t kSwapDataReg = 24, kSwapParentReg = 8;   // at 0x4a1adc (talk
 constexpr uint64_t kCondActors = 0x3561928;    // main + : -> the actor manager the talk conditions pass to 0x281360
 constexpr uint64_t kCondComp = 0x2ca0;         // resident part + : the component conditions 0x24 / 0x27 / 0x4f read
 constexpr double kOnlineLogEvery = 60.0;   // the selector probes every frame: one line, then one a minute with the count
+constexpr uint64_t kCompChara = 0xc;       // component + : u32, the chara (data id + 4)
+// 0x284ef4's callers (main + the return address of their call) that keep the game's answer on a member, see the header.
+constexpr uint64_t kOwnTestKept[] = {0x3bb744, 0x3bc118, 0x3b8ee8, 0x3b9500, 0x23f2c8};
 
 constexpr double kLease = 5.0;        // a grant not used for a talk by then is given back
 constexpr double kAskAgain = 2.0;     // a press on the same character asks again after this long without an answer
@@ -183,6 +212,8 @@ struct State {
     bool chained = false;                            // the talk start running now came from inside an event (w3 = 0)
     double online_logged = -kOnlineLogEvery;         // condition 0x22's offline answer: its last journal line, and the answers since
     uint32_t online_since = 0;
+    double own_logged = -kOnlineLogEvery;            // 0x284ef4 answered for a member: its last journal line, and the answers since
+    uint32_t own_since = 0;
 };
 State& st() {
     static State s;
@@ -258,6 +289,15 @@ bool in_running_event(uint8_t slot, uint64_t id) {
     for (uint64_t i = 0; i < count; ++i)
         if (guest::rd<uint16_t>(list + i * 2) == actor) return true;
     return false;
+}
+
+// This process is a member and owns the group's creature whose component is comp, as the host owns it (the header: member_owns).
+bool member_owns(::Ctx* c, uint64_t comp) {
+    if (!quests::member_rules() || comp == base() + kNoComponent) return false;
+    const uint64_t gm = guest::rd<uint64_t>(base() + layout::kGameState);
+    if (!gm || !guest::ok(gm + layout::kStateOwnBag, 1) || (guest::rd<uint8_t>(gm + layout::kStateOwnBag) & 1)) return false;
+    if (guest::call(c, base() + kCloudIsland, 0) & 1) return false;
+    return guest::call(c, base() + kHasParents, comp) & 1;
 }
 
 }  // namespace
@@ -346,10 +386,7 @@ int on_talk_kind(::Ctx* c) {
 int on_talk_own(::Ctx* c) {
     // Only where the game said no, for a member, on a creature with parents outside Cloud Island: a creature with none keeps false
     // (its first talk is the IsHost split above, on_talk_kind and pkp_coop_newcomer.cpp), and Cloud Island keeps its own rules.
-    if ((c->x[kOwnReg] & 1) || !quests::member_rules()) return 0;
-    const uint64_t comp = c->x[kCompReg];
-    if (comp == base() + kNoComponent || (guest::call(c, base() + kCloudIsland, 0) & 1)) return 0;
-    if (!(guest::call(c, base() + kHasParents, comp) & 1)) return 0;
+    if ((c->x[kOwnReg] & 1) || !member_owns(c, c->x[kCompReg])) return 0;
     State& s = st();
     if (s.held && s.held->talking && !s.held->owned) {   // once per talk, as on_talk_kind
         s.held->owned = true;
@@ -357,6 +394,30 @@ int on_talk_own(::Ctx* c) {
     }
     c->x[kOwnReg] = 1;
     return 0;
+}
+
+int on_own_test(::Ctx* c) {
+    // Entry 0x284ef4 (x0 = the component, x30 = the caller): many calls a frame, so the cheap tests first.
+    if (!quests::member_rules()) return 0;
+    const uint64_t from = c->x[30] - base();
+    if (std::find(std::begin(kOwnTestKept), std::end(kOwnTestKept), from) != std::end(kOwnTestKept)) return 0;
+    const uint64_t comp = c->x[0];
+    if (!member_owns(c, comp)) return 0;
+    State& s = st();
+    ++s.own_since;
+    const double now = qpc::seconds();
+    if (now - s.own_logged >= kOnlineLogEvery) {
+        journal::Rec(journal::Area::Talk, "own creature")
+            .in("test 0x284ef4 from main+0x%llx chara=%u, has parents", static_cast<unsigned long long>(from),
+                guest::ok(comp + kCompChara, 4) ? guest::rd<uint32_t>(comp + kCompChara) : 0u)
+            .out("1")
+            .expect("1 on a member for a resident of the group's town, as on the host")
+            .note("x%u since the last line", s.own_since);
+        s.own_logged = now;
+        s.own_since = 0;
+    }
+    c->x[0] = 1;
+    return 1;
 }
 
 int on_cond_parent(::Ctx* c) {
