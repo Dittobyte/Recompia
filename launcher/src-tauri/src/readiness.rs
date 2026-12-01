@@ -17,6 +17,10 @@ pub static UPDATED: AtomicBool = AtomicBool::new(false);
 /// Why the window start's `--profile` was not selected (cli::select_window_profile). launcher_state tells the page once.
 static PROFILE_REFUSAL: Mutex<Option<String>> = Mutex::new(None);
 
+/// The window start selected its player by `--profile` (cli::select_window_profile; Steam's per-player shortcuts), so the page skips
+/// its Who's playing? screen. Set once before the window opens and read on every look (launcher_state runs again on every refresh).
+pub static PROFILE_FROM_COMMAND_LINE: AtomicBool = AtomicBool::new(false);
+
 pub fn refuse_start_profile(why: String) {
     if let Ok(mut slot) = PROFILE_REFUSAL.lock() {
         *slot = Some(why);
@@ -241,6 +245,8 @@ pub struct LauncherState {
     pub updated: bool,
     /// the first look after a window start whose `--profile` could not be selected: why (shown once)
     pub profile_refusal: Option<String>,
+    /// the window start's `--profile` selected the player (PROFILE_FROM_COMMAND_LINE): no Who's playing? screen
+    pub profile_from_command_line: bool,
 }
 
 /// What the page's main button is built from. The same checks as Play, off the UI thread: they read the disk and can start Python.
@@ -249,7 +255,7 @@ pub async fn launcher_state(app: AppHandle) -> Result<LauncherState, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let cfg = load_config(&app);
         let probe = readiness(&cfg, &game_dir_of(&cfg));
-        LauncherState { readiness: probe.readiness, overview: overview_of(&cfg), dump: probe.dump, version: app.package_info().version.to_string(), updated: UPDATED.swap(false, Ordering::SeqCst), profile_refusal: PROFILE_REFUSAL.lock().ok().and_then(|mut r| r.take()) }
+        LauncherState { readiness: probe.readiness, overview: overview_of(&cfg), dump: probe.dump, version: app.package_info().version.to_string(), updated: UPDATED.swap(false, Ordering::SeqCst), profile_refusal: PROFILE_REFUSAL.lock().ok().and_then(|mut r| r.take()), profile_from_command_line: PROFILE_FROM_COMMAND_LINE.load(Ordering::SeqCst) }
     })
     .await
     .map_err(|e| e.to_string())
