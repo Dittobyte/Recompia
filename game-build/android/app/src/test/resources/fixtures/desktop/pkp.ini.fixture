@@ -1,0 +1,15 @@
+[fs]
+save_dir = save
+[account]
+nickname = Misty
+uid = fb9bba555c3aeddf5cc0828ed8163100
+[pkp]
+camera_aim = 0
+render_override = 0
+
+[net]
+uid = a9cb8f39232f6eb84472ae9d08b32b89
+
+[play]
+player_controls = profiles/pfb9bba55/controls.ini
+player_ini = profiles/pfb9bba55/player.ini

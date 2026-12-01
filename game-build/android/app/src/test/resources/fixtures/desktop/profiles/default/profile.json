@@ -1,0 +1,12 @@
+{
+  "id": "default",
+  "name": "Ash",
+  "uid": "",
+  "nickname": "Ash",
+  "net_uid": "1234567890abcdef1234567890abcdef",
+  "launcher": {
+    "discord_presence": true,
+    "online_name": "Ash",
+    "theme": "pack/blue"
+  }
+}
