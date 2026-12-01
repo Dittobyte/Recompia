@@ -285,7 +285,7 @@ function drawChrome() {
  */
 async function frontScreen(page, opts) {
   const home = GAMES.find((g) => g.home === page);
-  const askWho = whoDue && !!home;
+  const askWho = whoDue && home?.product === 'recompia';   // a start on Zonith keeps it for the first Recompia Home
   const askSignin = signinDue === 'next' || (signinDue === 'home' && !!home);
   if (!askWho && !askSignin) return false;
   const recompia = (home ?? gameForPage(shown, page) ?? shown).product === 'recompia';
