@@ -12,6 +12,10 @@
 //! A player joins as the name the creator gave them; a newer invite brings an existing copy's member list up to date.
 //! A split screen save starts with all its players on the creator's PC, each with their own copy. It has no relay or invite.
 //! Only the creator changes the member list in either mode.
+//!
+//! On a PC with several players (profiles.rs), a co-op save is listed under the player who made or joined it here (`owner_profile`,
+//! this PC's own: never in an invite). A save from before that, or of a player removed since, is the first player's (`owner`), so
+//! every save is always someone's; any player can still open the others' (the page lists them under "Other players' co-op saves").
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -55,9 +59,17 @@ pub struct Profile {
     /// All members play on this PC.
     #[serde(default)]
     pub split: bool,
+    /// The player (profiles.rs id) this save is listed under on this PC; empty in a save made before players had their own (`owner`).
+    #[serde(default)]
+    pub owner_profile: String,
 }
 
 impl Profile {
+    /// The player whose save this is, out of `players` (profiles.rs ids, first player first): `owner_profile` when it is one of them,
+    /// else the first player (an old save, or one whose player was removed). Read only: nothing is written for it.
+    pub fn owner<'a>(&'a self, players: &[&'a str]) -> &'a str {
+        players.iter().copied().find(|id| *id == self.owner_profile).or_else(|| players.first().copied()).unwrap_or(crate::profiles::DEFAULT_ID)
+    }
     /// This PC plays the creator (the first member), who alone changes the member list.
     pub fn is_creator(&self) -> bool {
         self.members.first().is_some_and(|m| m.id == self.me)
@@ -163,29 +175,29 @@ fn new_member(name: String, members: &[Member]) -> Result<Member, String> {
     Ok(Member { id: new_uid(&taken)?, name })
 }
 
-/// A new co-op save with its creator as the first member, in a new folder.
-pub fn create(root: &Path, name: &str, my_name: &str, relay: &str) -> Result<Profile, String> {
+/// A new co-op save with its creator as the first member, in a new folder, listed under player `owner` (a profiles.rs id).
+pub fn create(root: &Path, name: &str, my_name: &str, relay: &str, owner: &str) -> Result<Profile, String> {
     let name = name_of_save(name)?;
     let my_name = name_of_member(my_name)?;
     if !relay_ok(relay) {
         return Err("The relay needs an address like 192.0.2.10 or 192.0.2.10:47610.".into());
     }
-    create_profile(root, name, vec![my_name], relay.trim().to_string(), false)
+    create_profile(root, name, vec![my_name], relay.trim().to_string(), false, owner)
 }
 
 pub const SPLIT_PLAYER_COUNT: &str = "A split screen save needs 2 to 4 players.";
 
-/// A new split screen save with all local players in window order.
-pub fn create_split(root: &Path, name: &str, players: &[String]) -> Result<Profile, String> {
+/// A new split screen save with all local players in window order, listed under player `owner`.
+pub fn create_split(root: &Path, name: &str, players: &[String], owner: &str) -> Result<Profile, String> {
     let name = name_of_save(name)?;
     if !(2..=MAX_MEMBERS).contains(&players.len()) {
         return Err(SPLIT_PLAYER_COUNT.into());
     }
     let names = players.iter().map(|raw| name_of_member(raw)).collect::<Result<Vec<_>, _>>()?;
-    create_profile(root, name, names, String::new(), true)
+    create_profile(root, name, names, String::new(), true, owner)
 }
 
-fn create_profile(root: &Path, name: String, names: Vec<String>, relay: String, split: bool) -> Result<Profile, String> {
+fn create_profile(root: &Path, name: String, names: Vec<String>, relay: String, split: bool, owner: &str) -> Result<Profile, String> {
     if list(root).iter().any(|p| p.name.eq_ignore_ascii_case(&name)) {
         return Err(format!("There is already a co-op save called {}.", name));
     }
@@ -205,6 +217,7 @@ fn create_profile(root: &Path, name: String, names: Vec<String>, relay: String, 
         members,
         me,
         split,
+        owner_profile: owner.to_string(),
     };
     coop_save::make_coop_folder(&coop_save::folder_of(root, &p.id), &p.id)?;
     write(root, &p)?;
@@ -310,7 +323,8 @@ fn parse_invite(text: &str) -> Result<Invite, String> {
 /// Joins a co-op save from its invite, as the player the creator added for you (`member`), in a new folder of this PC. The creator's own
 /// place is not joined: that would be a second copy of the creator. When this PC has the save already, the invite only brings its name,
 /// relay and players up to date (the creator added or removed one): this PC stays the player it was, and `member` is ignored.
-pub fn accept(root: &Path, text: &str, member: &str) -> Result<Profile, String> {
+/// A new copy is listed under player `owner`; an update keeps the player it was listed under.
+pub fn accept(root: &Path, text: &str, member: &str, owner: &str) -> Result<Profile, String> {
     let inv = parse_invite(text)?;
     if let Some(mut have) = read(&coop_save::folder_of(root, &inv.id)) {
         if have.split {
@@ -334,7 +348,7 @@ pub fn accept(root: &Path, text: &str, member: &str) -> Result<Profile, String> 
     if inv.members.first().is_some_and(|m| m.id == member) || !inv.members.iter().any(|m| m.id == member) {
         return Err("That player is not in the invite.".into());
     }
-    let p = Profile { version: VERSION, id: inv.id, name: inv.name, account_uid: inv.account_uid, room_code: inv.room_code, relay: inv.relay, members: inv.members, me: member.to_string(), split: false };
+    let p = Profile { version: VERSION, id: inv.id, name: inv.name, account_uid: inv.account_uid, room_code: inv.room_code, relay: inv.relay, members: inv.members, me: member.to_string(), split: false, owner_profile: owner.to_string() };
     coop_save::make_coop_folder(&coop_save::folder_of(root, &p.id), &p.id)?;
     write(root, &p)?;
     Ok(p)
@@ -366,6 +380,9 @@ pub fn invite_members(text: &str) -> Option<Vec<Member>> {
 mod tests {
     use super::*;
 
+    /// The player the tests' saves are made by.
+    const ME: &str = crate::profiles::DEFAULT_ID;
+
     fn tmp(tag: &str) -> PathBuf {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let d = std::env::temp_dir().join(format!("pkp-coop-{}-{}-{}", tag, std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
@@ -377,7 +394,7 @@ mod tests {
     #[test]
     fn a_co_op_save_gets_its_own_marked_folder_and_a_private_room() {
         let root = tmp("create");
-        let p = create(&root, "Island", "Ash", "192.0.2.10").unwrap();
+        let p = create(&root, "Island", "Ash", "192.0.2.10", ME).unwrap();
         let dir = coop_save::folder_of(&root, &p.id);
         assert_eq!(coop_save::marker_group(&dir).as_deref(), Some(p.id.as_str()));
         assert!(room_code_ok(&p.room_code), "{}", p.room_code);
@@ -386,26 +403,26 @@ mod tests {
         assert_eq!(p.account_uid.len(), 32);
         assert_eq!(list(&root), vec![p.clone()]);
         // two saves never share a room, an account or a member id
-        let q = create(&root, "Beach", "Ash", "192.0.2.10").unwrap();
+        let q = create(&root, "Beach", "Ash", "192.0.2.10", ME).unwrap();
         assert_ne!((&p.room_code, &p.account_uid, &p.me), (&q.room_code, &q.account_uid, &q.me));
-        assert!(create(&root, "island", "Ash", "192.0.2.10").is_err());
+        assert!(create(&root, "island", "Ash", "192.0.2.10", ME).is_err());
     }
 
     #[test]
     fn names_and_relays_are_checked() {
         let root = tmp("checks");
-        assert!(create(&root, "  ", "Ash", "192.0.2.10").is_err());
-        assert!(create(&root, "A", "", "192.0.2.10").is_err());
+        assert!(create(&root, "  ", "Ash", "192.0.2.10", ME).is_err());
+        assert!(create(&root, "A", "", "192.0.2.10", ME).is_err());
         for bad in ["", "relay.example.org", "192.0.2.10:0", "192.0.2.10:70000", "0.1.2.3", "224.0.0.1", "1.2.3", "1.2.3.4.5"] {
-            assert!(create(&root, "A", "Ash", bad).is_err(), "{}", bad);
+            assert!(create(&root, "A", "Ash", bad, ME).is_err(), "{}", bad);
         }
-        assert!(create(&root, "A", "Ash", "127.0.0.1:47610").is_ok());
+        assert!(create(&root, "A", "Ash", "127.0.0.1:47610", ME).is_ok());
     }
 
     #[test]
     fn a_split_save_starts_with_all_local_players_and_has_no_invite() {
         let root = tmp("split");
-        let p = create_split(&root, "  Island  ", &["  Alpha  ".into(), "Beta".into()]).unwrap();
+        let p = create_split(&root, "  Island  ", &["  Alpha  ".into(), "Beta".into()], ME).unwrap();
         assert!(p.split && p.is_creator() && p.relay.is_empty());
         assert_eq!(p.name, "Island");
         assert_eq!(p.members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["Alpha", "Beta"]);
@@ -422,7 +439,7 @@ mod tests {
         let root = tmp("split-invalid");
         for names in [vec![], vec!["Alpha"], vec!["A", "B", "C", "D", "E"], vec!["Alpha", " alpha "], vec!["Alpha", ""], vec!["Alpha", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]] {
             let players = names.into_iter().map(String::from).collect::<Vec<_>>();
-            assert!(create_split(&root, "Island", &players).is_err());
+            assert!(create_split(&root, "Island", &players, ME).is_err());
         }
         assert!(list(&root).is_empty());
         assert!(fs::read_dir(root).unwrap().next().is_none());
@@ -431,7 +448,7 @@ mod tests {
     #[test]
     fn existing_profiles_without_the_split_field_stay_online() {
         let root = tmp("old-profile");
-        let p = create(&root, "Island", "Alpha", "192.0.2.10").unwrap();
+        let p = create(&root, "Island", "Alpha", "192.0.2.10", ME).unwrap();
         let path = coop_save::folder_of(&root, &p.id).join(FILE);
         let mut json: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         json.as_object_mut().unwrap().remove("split");
@@ -441,9 +458,51 @@ mod tests {
     }
 
     #[test]
+    fn a_save_is_listed_under_the_player_who_made_or_joined_it() {
+        let (a, b) = (tmp("owner-host"), tmp("owner-guest"));
+        let p = create(&a, "Island", "Ash", "192.0.2.10", "p00112233").unwrap();
+        assert_eq!(get(&a, &p.id).unwrap().owner_profile, "p00112233");
+        assert_eq!(create_split(&a, "Local", &["Alpha".into(), "Beta".into()], "p44556677").unwrap().owner_profile, "p44556677");
+        let p = add_member(&a, &p.id, "Misty").unwrap();
+        assert_eq!(p.owner_profile, "p00112233", "a change keeps the owner");
+        // the owner stays on this PC: a joined copy is the joining player's, and a newer invite keeps it
+        let text = invite(&a, &p.id).unwrap();
+        let sent = String::from_utf8(base64_of(&text)).unwrap();
+        assert!(!sent.contains("p00112233") && !sent.contains("owner"), "{}", sent);
+        let q = accept(&b, &text, &p.members[1].id, "p8899aabb").unwrap();
+        assert_eq!(q.owner_profile, "p8899aabb");
+        let p = add_member(&a, &p.id, "Brock").unwrap();
+        assert_eq!(accept(&b, &invite(&a, &p.id).unwrap(), "", ME).unwrap().owner_profile, "p8899aabb");
+    }
+
+    fn base64_of(invite_text: &str) -> Vec<u8> {
+        use base64::Engine;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(invite_text.strip_prefix(INVITE_PREFIX).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_save_without_an_owner_or_with_a_removed_one_is_the_first_players() {
+        let root = tmp("owner-old");
+        let p = create(&root, "Island", "Alpha", "192.0.2.10", "p00112233").unwrap();
+        // a coop.json from before players had their own saves: no owner_profile at all
+        let path = coop_save::folder_of(&root, &p.id).join(FILE);
+        let mut json: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        json.as_object_mut().unwrap().remove("owner_profile");
+        fs::write(&path, json.to_string()).unwrap();
+        let old = get(&root, &p.id).unwrap();
+        assert_eq!(old.owner_profile, "");
+        assert_eq!(old.owner(&["default", "p00112233"]), "default");
+        assert_eq!(old.owner(&["default"]), "default", "one player: every save is theirs");
+        assert_eq!(old.owner(&[]), crate::profiles::DEFAULT_ID);
+        assert_eq!(p.owner(&["default", "p00112233"]), "p00112233");
+        assert_eq!(p.owner(&["default", "p44556677"]), "default", "a removed player's save goes to the first player");
+        assert_eq!(fs::read_to_string(&path).unwrap(), json.to_string(), "reading writes nothing");
+    }
+
+    #[test]
     fn members_are_added_and_removed_with_limits() {
         let root = tmp("members");
-        let p = create(&root, "Island", "Ash", "192.0.2.10").unwrap();
+        let p = create(&root, "Island", "Ash", "192.0.2.10", ME).unwrap();
         let p = add_member(&root, &p.id, "Misty").unwrap();
         assert!(add_member(&root, &p.id, "misty").is_err());
         let p = add_member(&root, &p.id, "Brock").unwrap();
@@ -460,44 +519,44 @@ mod tests {
     #[test]
     fn an_invite_makes_the_same_save_on_another_pc() {
         let (a, b) = (tmp("host"), tmp("guest"));
-        let p = create(&a, "Island", "Ash", "192.0.2.10:47610").unwrap();
+        let p = create(&a, "Island", "Ash", "192.0.2.10:47610", ME).unwrap();
         let p = add_member(&a, &p.id, "Misty").unwrap();
         let text = invite(&a, &p.id).unwrap();
         assert_eq!(invite_members(&text).unwrap(), p.members);
         let misty = p.members[1].id.clone();
-        let q = accept(&b, &text, &misty).unwrap();
+        let q = accept(&b, &text, &misty, ME).unwrap();
         assert!(!q.split);
         assert_eq!((&q.id, &q.room_code, &q.account_uid, &q.relay, &q.members), (&p.id, &p.room_code, &p.account_uid, &p.relay, &p.members));
         assert_eq!(q.me, misty);
         assert_eq!(q.members[0], p.members[0], "the creator is first on every PC");
         // the same invite again changes nothing; one with a new player brings the list up to date, still as Misty
-        assert_eq!(accept(&b, &text, "").unwrap().members.len(), 2);
+        assert_eq!(accept(&b, &text, "", ME).unwrap().members.len(), 2);
         let p = add_member(&a, &p.id, "Brock").unwrap();
         let newer = invite(&a, &p.id).unwrap();
-        let q = accept(&b, &newer, "").unwrap();
+        let q = accept(&b, &newer, "", ME).unwrap();
         assert_eq!((q.members.len(), q.me.as_str()), (3, misty.as_str()));
         assert!(add_member(&b, &q.id, "Dawn").is_err(), "only the creator adds players");
         // a new relay (#1071): the creator's next invite moves the member's copy; a member may move theirs first
         let p = set_relay(&a, &p.id, "198.51.100.7:47611").unwrap();
-        assert_eq!(accept(&b, &invite(&a, &p.id).unwrap(), "").unwrap().relay, "198.51.100.7:47611");
+        assert_eq!(accept(&b, &invite(&a, &p.id).unwrap(), "", ME).unwrap().relay, "198.51.100.7:47611");
         assert_eq!(set_relay(&b, &p.id, "203.0.113.8").unwrap().room_code, p.room_code, "the room stays");
         assert!(set_relay(&b, &p.id, "relay.example.org").is_err());
-        let split = create_split(&a, "Local", &["Alpha".into(), "Beta".into()]).unwrap();
+        let split = create_split(&a, "Local", &["Alpha".into(), "Beta".into()], ME).unwrap();
         assert!(set_relay(&a, &split.id, "192.0.2.10").is_err(), "a split save has no relay");
-        assert!(accept(&a, &newer, "").is_err(), "the creator does not join their own save");
+        assert!(accept(&a, &newer, "", ME).is_err(), "the creator does not join their own save");
         let p = remove_member(&a, &p.id, &misty).unwrap();
-        assert!(accept(&b, &invite(&a, &p.id).unwrap(), "").is_err(), "removed from the save");
+        assert!(accept(&b, &invite(&a, &p.id).unwrap(), "", ME).is_err(), "removed from the save");
         // not as the creator, not as a stranger
-        assert!(accept(&tmp("c"), &text, &p.members[0].id).is_err());
-        assert!(accept(&tmp("d"), &text, "ffff").is_err());
+        assert!(accept(&tmp("c"), &text, &p.members[0].id, ME).is_err());
+        assert!(accept(&tmp("d"), &text, "ffff", ME).is_err());
         assert_eq!(list(&b).len(), 1);
     }
 
     #[test]
     fn a_save_is_deleted_with_its_folder_and_nothing_else() {
         let root = tmp("delete");
-        let p = create(&root, "Island", "Ash", "192.0.2.10").unwrap();
-        let q = create(&root, "Beach", "Ash", "192.0.2.10").unwrap();
+        let p = create(&root, "Island", "Ash", "192.0.2.10", ME).unwrap();
+        let q = create(&root, "Beach", "Ash", "192.0.2.10", ME).unwrap();
         fs::create_dir_all(coop_save::folder_of(&root, &p.id).join("account").join("k")).unwrap();
         assert_eq!(delete(&root, &p.id).unwrap().id, p.id);
         assert!(!coop_save::folder_of(&root, &p.id).exists());
@@ -515,7 +574,7 @@ mod tests {
     fn a_text_that_is_not_an_invite_is_refused() {
         let root = tmp("badinvite");
         for t in ["", "hello", "PKCOOP1.", "PKCOOP1.!!!", "PKCOOP1.e30"] {
-            assert!(accept(&root, t, "x").is_err(), "{}", t);
+            assert!(accept(&root, t, "x", ME).is_err(), "{}", t);
             assert!(invite_members(t).is_none(), "{}", t);
         }
     }
@@ -523,7 +582,7 @@ mod tests {
     #[test]
     fn a_folder_without_the_marker_is_not_a_profile() {
         let root = tmp("nomarker");
-        let p = create(&root, "Island", "Ash", "192.0.2.10").unwrap();
+        let p = create(&root, "Island", "Ash", "192.0.2.10", ME).unwrap();
         fs::remove_file(coop_save::folder_of(&root, &p.id).join(coop_save::MARKER)).unwrap();
         assert!(list(&root).is_empty());
         assert!(get(&root, &p.id).is_err());

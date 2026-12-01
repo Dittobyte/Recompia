@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn locking_again_removes_co_op_group_exceptions() {
         let dir = game("lock-coop", true);
-        let g = crate::coop::create(&crate::coop::root_of(&dir), "Island", "Ash", "192.0.2.10").unwrap();
+        let g = crate::coop::create(&crate::coop::root_of(&dir), "Island", "Ash", "192.0.2.10", "default").unwrap();
         let group = mods::Scope::Coop(g.id);
         mods::set_enabled_in(&dir, MOD_ID, false, false, &group, false).unwrap();
         mods::set_setting_in(&dir, MOD_ID, SHARE, Some(0.0), None, &group, false).unwrap();

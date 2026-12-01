@@ -282,7 +282,7 @@ mod tests {
     fn setup() -> (Profile, std::path::PathBuf, std::path::PathBuf) {
         let sp = temp_save_dir();
         let croot = crate::coop::root_beside(&sp);
-        let p = crate::coop::create(&croot, "Island", "Ash", "192.0.2.10").unwrap();
+        let p = crate::coop::create(&croot, "Island", "Ash", "192.0.2.10", "default").unwrap();
         let p = crate::coop::add_member(&croot, &p.id, "Misty").unwrap();
         let dir = coop_save::folder_of(&croot, &p.id);
         (p, dir, sp)
@@ -367,7 +367,7 @@ mod tests {
         let sp = temp_save_dir();
         let root = coop::root_beside(&sp);
         let names: Vec<_> = (1..=count).map(|n| format!("Local {}", n)).collect();
-        let p = coop::create_split(&root, "Local world", &names).unwrap();
+        let p = coop::create_split(&root, "Local world", &names, "default").unwrap();
         (p, root, sp)
     }
 

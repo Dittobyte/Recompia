@@ -315,7 +315,7 @@ pub fn set_enabled(game_dir: &Path, id: &str, on: bool, allow: bool) -> Result<M
     set_enabled_in(game_dir, id, on, allow, &Scope::Global, false)
 }
 pub fn set_enabled_in(game_dir: &Path, id: &str, on: bool, allow: bool, scope: &Scope, inherit: bool) -> Result<ModsView, String> {
-    if inherit && scope.is_global() { return Err("Select a profile to remove an override.".into()); }
+    if inherit && scope.is_global() { return Err("Select a player to remove an override.".into()); }
     change_in(game_dir, scope, |core| {
         known(core, id)?;
         let m = core.mods().into_iter().find(|m| m.id == id).unwrap();
@@ -361,7 +361,7 @@ pub fn set_setting(game_dir: &Path, id: &str, key: &str, number: Option<f64>, te
     set_setting_in(game_dir, id, key, number, text, &Scope::Global, false)
 }
 pub fn set_setting_in(game_dir: &Path, id: &str, key: &str, number: Option<f64>, text: Option<&str>, scope: &Scope, inherit: bool) -> Result<ModsView, String> {
-    if inherit && scope.is_global() { return Err("Select a profile to remove an override.".into()); }
+    if inherit && scope.is_global() { return Err("Select a player to remove an override.".into()); }
     change_in(game_dir, scope, |core| {
         let m = known(core, id)?;
         let i = core.settings(m).iter().position(|s| s.key == key).ok_or_else(|| format!("{} has no setting {}.", id, key))? as i32;
@@ -611,7 +611,7 @@ mod tests {
     #[test]
     fn a_co_op_group_has_a_layer_of_its_own() {
         let (dir, a, _) = override_fixture("coop-layer");
-        let g = crate::coop::create(&crate::coop::root_of(&dir), "Island", "Ash", "192.0.2.10").unwrap();
+        let g = crate::coop::create(&crate::coop::root_of(&dir), "Island", "Ash", "192.0.2.10", "default").unwrap();
         let group = Scope::Coop(g.id.clone());
         set_setting_in(&dir, "demo", "server", None, Some("group"), &group, false).unwrap();
         set_enabled_in(&dir, "demo", false, false, &group, false).unwrap();
@@ -640,7 +640,7 @@ mod tests {
         manifest.push_str("\n[[hooks.\"2.0.1\"]]\nname = \"probe\"\ntarget = \"main+0x100\"\nword = 0xd503201f\nkind = \"observe\"\n");
         fs::write(folder.join("mod.toml"), manifest).unwrap();
         set_enabled(&dir, "demo", false, false).unwrap();
-        let g = crate::coop::create(&crate::coop::root_of(&dir), "Island", "Ash", "192.0.2.10").unwrap();
+        let g = crate::coop::create(&crate::coop::root_of(&dir), "Island", "Ash", "192.0.2.10", "default").unwrap();
         let group = Scope::Coop(g.id);
         set_enabled_in(&dir, "demo", true, true, &group, false).unwrap();
         assert_eq!(ensure_points_built(&dir, &group), Err(POINTS_NOT_BUILT.to_string()), "only the group has it on: never built in");
