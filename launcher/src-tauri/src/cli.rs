@@ -124,9 +124,9 @@ pub const DOCS_PAGE: &str = "docs/command-line.md";
 /// `--help`: the modes and their options, the relay's options, and the page with the rest.
 fn help() -> String {
     format!(
-        "Without a mode the launcher opens its window, which checks for updates. --profile alone opens it with that profile selected.\n\n\
+        "Without a mode the launcher opens its window, which checks for updates. --profile alone opens it with that player selected.\n\n\
          Usage:\n  Recompia [--profile <name>]\n  Recompia {}\n  Recompia {}\n  Recompia --host {}\n  Recompia --help\n\n\
-         --play starts singleplayer without the window and returns the game's exit code. --profile plays that profile's save\n\
+         --play starts singleplayer without the window and returns the game's exit code. --profile plays that player's save\n\
          (the name in any case). --set-up builds the game without the window. --host runs the Link Play relay until Ctrl+C.\n\
          None of them checks for launcher updates. Exit code 2: a wrong option.\n\n\
          Every option, with examples: {} in the source code (launcher: Settings > About > Command line options).",
@@ -280,7 +280,7 @@ fn play(options: InstallArgs) -> Result<i32, String> {
     if let Some(name) = &options.profile {
         guard::idle_without_app(PROFILE_GAME_RUNNING)?;
         let p = profiles::select_named(&dir, name)?;
-        println!("Profile: {}", p.name);
+        println!("Player: {}", p.name);
     }
     // the settings of the player who plays, in the install played (`--game` can name another than launcher.json's)
     let cfg = config::load_config_for(&dir)?;

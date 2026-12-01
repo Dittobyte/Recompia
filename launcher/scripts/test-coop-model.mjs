@@ -1,6 +1,6 @@
 // Tests for what the co-op Home says (src/coop-model.js). Run: node scripts/test-coop-model.mjs   (exit 1 on a failure)
 import { PUBLIC_RELAY } from '../src/linkplay-model.js';
-import { askOnce, choosePad, chooseScreen, hosting, isSplit, mismatchText, needsPlayers, others, ownRelay, relayGuess, relayProblem, roleLine, runningLine, windowPads, windowScreens } from '../src/coop-model.js';
+import { askOnce, byOwner, choosePad, memberNamed, chooseScreen, hosting, isSplit, mismatchText, needsPlayers, others, ownRelay, relayGuess, relayProblem, roleLine, runningLine, windowPads, windowScreens } from '../src/coop-model.js';
 
 let bad = 0;
 const check = (ok, what) => { if (!ok) { console.log(`FAIL ${what}`); bad++; } };
@@ -68,6 +68,15 @@ check(mismatchText({ mismatch: 'mods' }).title.includes('mods') && mismatchText(
   check(relayGuess({ lan: [{ ip: '198.51.100.5' }], overlay: [] }) === '198.51.100.5:47610' && relayGuess(null) === '', 'guess: the LAN, or nothing');
   check(relayProblem('192.0.2.10') === '' && relayProblem('192.0.2.10:47611') === '' && relayProblem('') === '', 'problem: none');
   check(relayProblem('127.0.0.1:47610').startsWith('Your friends cannot reach') && relayProblem('relay.example.org') !== '', 'problem: loopback and names');
+}
+
+// whose saves come first (coop_cmds.rs CoopView mine): the active player's, then the others'; a save without the flag is the player's
+{
+  const s = (id, mine) => ({ profile: { id }, ...(mine === undefined ? {} : { mine }) });
+  const { mine, theirs } = byOwner([s('a', true), s('b', false), s('c'), s('d', false)]);
+  check(mine.map((v) => v.profile.id).join() === 'a,c' && theirs.map((v) => v.profile.id).join() === 'b,d', 'mine first, in order');
+  check(byOwner([s('a', true)]).theirs.length === 0, 'one player: nothing under other players');
+  check(memberNamed([A, B], ' misty ') === 'b' && memberNamed([A, B], '') === '' && memberNamed([A, B], 'Gary') === '', 'join picks the player by name');
 }
 
 console.log(bad ? `${bad} failed` : 'coop model tests passed');

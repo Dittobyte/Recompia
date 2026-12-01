@@ -28,7 +28,7 @@ Every mode exits with 2 when an option is wrong or unknown.
 | Option | With | What it does |
 |---|---|---|
 | `--game <dir>` | `--play`, `--set-up` | The game folder for this start. Without it, the launcher's usual game folder. Quote paths with spaces. |
-| `--profile <name>` / `--profile=<name>` | `--play`, *(none)* | Plays that profile's save, or, without `--play`, opens the window with it selected (no **Who's playing?** screen). The name as on the **Players** page, in any case: `--profile jake` plays "Jake". The profile's id works too, and goes before a name that looks like one. Quote names with spaces. The profile stays selected afterwards, as when you pick it in the window. A name that matches no profile prints the profiles there are (the window shows it). Refused while the game is running. |
+| `--profile <name>` / `--profile=<name>` | `--play`, *(none)* | Plays that player's save, or, without `--play`, opens the window with that player selected (no **Who's playing?** screen). The name as on the **Players** page, in any case: `--profile jake` plays "Jake". The player's id works too, and goes before a name that looks like one. Quote names with spaces. The player stays selected afterwards, as when you pick them in the window. A name that matches no player prints the players there are (the window shows it). Refused while the game is running. |
 | `--dump=<file or folder>` | `--set-up` | The game files: a decrypted `.nup` or `.nx` package, or a dump folder. Remembered, so later runs can leave it out. |
 | `--dlc=<.nsp file>` | `--set-up` | Adds the add-on (DLC) from a decrypted `.nsp`. |
 
@@ -63,7 +63,7 @@ Every mode exits with 2 when an option is wrong or unknown.
 **One shortcut per player.** Add the players in the launcher (**Players**, from the player button on the rail or Settings > Saves).
 In Steam you need nothing else: with two or more players, **Add to Steam** (Settings) makes one shortcut per player by itself, such
 as "Recompia Launcher (Jake)". Each opens the window with that player selected and without the Who's playing? screen, so the update
-check still runs, and you press Play. After you add, rename or remove a profile,
+check still runs, and you press Play. After you add, rename or remove a player,
 press **Update** there.
 
 For shortcuts that start the game straight away, without the window and its update check, make one each:

@@ -269,7 +269,7 @@ const TEXTS = [
   msg('The save was being written. Nothing was copied; try again in a moment.'),
   msg('That is not a backup name.'),
   msg('That backup does not exist (any more).'),
-  msg("That backup belongs to another profile's save."),
+  msg("That backup belongs to another player's save."),
   msg('That backup is incomplete.'),
   msg('Your current progress could not be saved first, so nothing was changed: {1}'),
   msg('Cannot copy the backup: {1}. Your save was not changed.'),
@@ -315,7 +315,7 @@ const TEXTS = [
 
   // releases.rs, update.rs, update_cmds.rs
   msg('The launcher\'s file was renamed Recompia.exe (Recompia.AppImage on Linux, Recompia on macOS) in 0.16.0. An older version goes back to the old file name, so Steam shortcuts that start the new name stop working: use Add to Steam again after going back.'),
-  msg('Profiles (a separate save and name for each player) arrived in 0.8.0. An older version ignores profiles.json and uses one save, so a second player\'s save may not be found.'),
+  msg('Players (a separate save and name for each) arrived in 0.8.0. An older version ignores profiles.json and uses one save, so a second player\'s save may not be found.'),
   msg('The one-click updater arrived in 0.7.5. An older launcher cannot update itself, so moving forward again would mean extracting a release by hand.'),
   msg('That version could not be compared with the one you have.'),
   msg('The game code may have to be built again for the older version, before it is installed or with Set up again after it: from a few minutes to an hour, depending on your PC.'),

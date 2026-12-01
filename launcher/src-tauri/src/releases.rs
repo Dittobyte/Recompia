@@ -372,7 +372,7 @@ pub struct Build {
 /// Facts about what an older version does not know, by the version that introduced them: going back across one of them is a risk.
 const BOUNDARIES: [(&str, &str); 3] = [
     ("0.16.0", "The launcher's file was renamed Recompia.exe (Recompia.AppImage on Linux, Recompia on macOS) in 0.16.0. An older version goes back to the old file name, so Steam shortcuts that start the new name stop working: use Add to Steam again after going back."),
-    ("0.8.0", "Profiles (a separate save and name for each player) arrived in 0.8.0. An older version ignores profiles.json and uses one save, so a second player's save may not be found."),
+    ("0.8.0", "Players (a separate save and name for each) arrived in 0.8.0. An older version ignores profiles.json and uses one save, so a second player's save may not be found."),
     ("0.7.5", "The one-click updater arrived in 0.7.5. An older launcher cannot update itself, so moving forward again would mean extracting a release by hand."),
 ];
 
@@ -627,7 +627,7 @@ mod channel_tests {
         assert_eq!(r("0.7.9", "v0.7.5"), "low");
         assert_eq!(r("0.8.0", "not-a-version"), "high");
         let (_, reasons) = downgrade_risk("0.8.0", "v0.7.9");
-        assert!(reasons.iter().any(|x| x.contains("Profiles")) && reasons.iter().any(|x| x.contains("Set up again")), "{:?}", reasons);
+        assert!(reasons.iter().any(|x| x.contains("Players (")) && reasons.iter().any(|x| x.contains("Set up again")), "{:?}", reasons);
         assert!(downgrade_risk("0.8.1", "v0.8.0").1.iter().any(|x| x.contains("Set up again")));
         assert!(downgrade_risk("0.8.1", "v0.9.0").1.is_empty(), "nothing to warn about going forward");
         let (risk, reasons) = downgrade_risk("0.16.0", "v0.15.2");
