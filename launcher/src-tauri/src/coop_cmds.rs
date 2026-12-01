@@ -13,7 +13,7 @@ use crate::coop_save::{self, HostChoice, StartAs};
 use crate::error::{self, CmdError};
 use crate::guard::{ensure_idle, Need};
 use crate::states::States;
-use crate::{coop_code, launch, play, saveimport};
+use crate::{coop_code, launch, play, profiles, saveimport};
 
 /// A co-op save as the page shows it: the profile, who would host if it started now, and where it lives.
 #[derive(Serialize)]
@@ -27,20 +27,41 @@ pub struct CoopView {
     pub saved_at: u64,
     /// Unix seconds the save was made or joined on this PC (its marker's time); 0 when unknown.
     pub created: u64,
+    /// The save is the active player's (coop::Profile::owner): the page lists these first, the others under "Other players'".
+    pub mine: bool,
+    /// The name of the player whose save it is (profiles.rs), for a save that is not `mine`.
+    pub owner_name: String,
 }
 
 fn file_time(path: &Path) -> u64 {
     std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
 }
 
-fn view(root: &Path, p: Profile) -> CoopView {
+fn view(root: &Path, p: Profile, players: &profiles::Store) -> CoopView {
     let dir = coop_save::folder_of(root, &p.id);
     let host = coop_save::host_of(root, &p);
-    CoopView { folder: crate::dump::fwd(&dir), creator: p.is_creator(), saved_at: host.own.saved_at, created: file_time(&dir.join(coop_save::MARKER)), profile: p, host }
+    let ids: Vec<&str> = players.profiles.iter().map(|x| x.id.as_str()).collect();
+    let owner = p.owner(&ids).to_string();
+    CoopView {
+        folder: crate::dump::fwd(&dir),
+        creator: p.is_creator(),
+        saved_at: host.own.saved_at,
+        created: file_time(&dir.join(coop_save::MARKER)),
+        mine: owner == players.active_profile().id,
+        owner_name: players.get(&owner).map(|x| x.name.clone()).unwrap_or_default(),
+        profile: p,
+        host,
+    }
 }
 
-fn views(root: &Path) -> Vec<CoopView> {
-    coop::list(root).into_iter().map(|p| view(root, p)).collect()
+fn views(app: &AppHandle, root: &Path) -> Vec<CoopView> {
+    let players = profiles::load(&game_dir(app));
+    coop::list(root).into_iter().map(|p| view(root, p, &players)).collect()
+}
+
+/// The player who plays now: a save made or joined here is listed under them.
+fn active_player(app: &AppHandle) -> String {
+    profiles::load(&game_dir(app)).active_profile().id.clone()
 }
 
 /// A change to a co-op save waits for the game: it reads coop.json while it runs.
@@ -51,15 +72,15 @@ fn guarded_root(app: &AppHandle) -> Result<PathBuf, String> {
 
 #[tauri::command]
 pub fn coop_list(app: AppHandle) -> Vec<CoopView> {
-    views(&coop::root_of(&game_dir(&app)))
+    views(&app, &coop::root_of(&game_dir(&app)))
 }
 
 #[tauri::command]
 pub fn coop_create(app: AppHandle, name: String, my_name: String, relay: String) -> Result<Vec<CoopView>, String> {
     let root = guarded_root(&app)?;
-    let p = coop::create(&root, &name, &my_name, &relay)?;
+    let p = coop::create(&root, &name, &my_name, &relay, &active_player(&app))?;
     run_own_relay(&app, &p);
-    Ok(views(&root))
+    Ok(views(&app, &root))
 }
 
 /// Moves online save `id` to relay `relay` on this PC (coop::set_relay); the creator then sends the new invite.
@@ -68,7 +89,7 @@ pub fn coop_set_relay(app: AppHandle, id: String, relay: String) -> Result<Vec<C
     let root = guarded_root(&app)?;
     let p = coop::set_relay(&root, &id, &relay)?;
     run_own_relay(&app, &p);
-    Ok(views(&root))
+    Ok(views(&app, &root))
 }
 
 /// The relay of a save whose relay is this PC's own address runs from the moment there is such a save, not from this player's Play:
@@ -113,22 +134,22 @@ const RELAY_PROBE: std::time::Duration = std::time::Duration::from_millis(1500);
 #[tauri::command]
 pub fn coop_create_split(app: AppHandle, name: String, players: Vec<String>) -> Result<Vec<CoopView>, String> {
     let root = guarded_root(&app)?;
-    coop::create_split(&root, &name, &players)?;
-    Ok(views(&root))
+    coop::create_split(&root, &name, &players, &active_player(&app))?;
+    Ok(views(&app, &root))
 }
 
 #[tauri::command]
 pub fn coop_add_member(app: AppHandle, id: String, name: String) -> Result<Vec<CoopView>, String> {
     let root = guarded_root(&app)?;
     coop::add_member(&root, &id, &name)?;
-    Ok(views(&root))
+    Ok(views(&app, &root))
 }
 
 #[tauri::command]
 pub fn coop_remove_member(app: AppHandle, id: String, member: String) -> Result<Vec<CoopView>, String> {
     let root = guarded_root(&app)?;
     coop::remove_member(&root, &id, &member)?;
-    Ok(views(&root))
+    Ok(views(&app, &root))
 }
 
 /// An invite: the long text, and its short code when relay `relay` (the one joiners' launchers ask) keeps one (coop_code.rs). Both carry
@@ -180,9 +201,9 @@ pub fn coop_invite_members(invite: String) -> Option<InviteView> {
 #[tauri::command]
 pub fn coop_accept(app: AppHandle, invite: String, member: String) -> Result<Vec<CoopView>, String> {
     let root = guarded_root(&app)?;
-    let p = coop::accept(&root, &invite, &member)?;
+    let p = coop::accept(&root, &invite, &member, &active_player(&app))?;
     run_own_relay(&app, &p);   // the group's relay may be this PC's
-    Ok(views(&root))
+    Ok(views(&app, &root))
 }
 
 /// Deletes co-op save `id` from this PC: its folder (this PC's copy of the world) and its own mod settings. The other players keep theirs.
@@ -200,7 +221,7 @@ pub fn coop_delete(app: AppHandle, id: String, relay: String) -> Result<Vec<Coop
     if let Some((invite, p)) = code {
         std::thread::spawn(move || coop_code::forget(&p, &relay, &invite));
     }
-    Ok(views(&root))
+    Ok(views(&app, &root))
 }
 
 /// Why the co-op start the page made at `since` (unix seconds) found no host, from the game's log; None when the log says nothing of it.
@@ -243,14 +264,42 @@ pub fn coop_play(app: AppHandle, id: String, start_as: Option<StartAs>, split: O
 mod tests {
     use super::*;
 
+    /// A list of players named after their ids, `active` playing.
+    fn players(active: &str, ids: &[&str]) -> profiles::Store {
+        let p = |id: &str| profiles::Profile { id: id.into(), name: format!("Name of {}", id), uid: String::new(), nickname: String::new(), net_uid: String::new() };
+        profiles::Store { active: active.into(), profiles: ids.iter().map(|id| p(id)).collect() }
+    }
+
+    #[test]
+    fn the_active_players_saves_are_mine_and_the_others_name_their_player() {
+        let root = std::env::temp_dir().join(format!("pkp-coopowner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let old = coop::create(&root, "Old", "Ash", "192.0.2.10", "").unwrap();   // a save from before owner_profile
+        let jake = coop::create(&root, "Jake's", "Jake", "192.0.2.10", "p00112233").unwrap();
+        let gone = coop::create(&root, "Gone", "Brock", "192.0.2.10", "p99999999").unwrap();
+        let first = players("default", &["default", "p00112233"]);
+        let second = players("p00112233", &["default", "p00112233"]);
+        let at = |p: &Profile, s: &profiles::Store| { let v = view(&root, p.clone(), s); (v.mine, v.owner_name) };
+        assert_eq!(at(&old, &first), (true, "Name of default".into()), "an old save is the first player's");
+        assert_eq!(at(&old, &second), (false, "Name of default".into()));
+        assert_eq!(at(&jake, &first), (false, "Name of p00112233".into()));
+        assert_eq!(at(&jake, &second), (true, "Name of p00112233".into()));
+        assert_eq!(at(&gone, &second), (false, "Name of default".into()), "a removed player's save is the first player's");
+        // one player (or none made yet): every save is theirs, whoever it was made by
+        let alone = players("default", &["default"]);
+        assert!([&old, &jake, &gone].iter().all(|p| at(p, &alone).0));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     // the page (src/pages/coop.js) reads these keys and values: a rename here must be made there too
     #[test]
     fn the_view_has_the_shape_the_page_reads() {
         let root = std::env::temp_dir().join(format!("pkp-coopview-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let p = coop::create(&root, "Island", "Ash", "192.0.2.10").unwrap();
-        let v = serde_json::to_value(view(&root, p)).unwrap();
-        for k in ["profile", "host", "folder", "creator", "saved_at", "created"] {
+        let one = players("default", &["default"]);
+        let p = coop::create(&root, "Island", "Ash", "192.0.2.10", "default").unwrap();
+        let v = serde_json::to_value(view(&root, p, &one)).unwrap();
+        for k in ["profile", "host", "folder", "creator", "saved_at", "created", "mine", "owner_name"] {
             assert!(v.get(k).is_some(), "{}", k);
         }
         for k in ["host", "role", "own", "peers_known"] {
@@ -263,12 +312,13 @@ mod tests {
             assert!(v["profile"].get(k).is_some(), "profile.{}", k);
         }
         assert_eq!(v["profile"]["split"], false);
-        let split = coop::create_split(&root, "Local world", &["Alpha".into(), "Beta".into()]).unwrap();
+        assert_eq!(v["mine"], true);
+        let split = coop::create_split(&root, "Local world", &["Alpha".into(), "Beta".into()], "default").unwrap();
         coop_save::ensure_split_folders(&root, &split).unwrap();
         let second = &split.members[1].id;
         let copy = coop_save::split_folder_of(&root, &split.id, second);
         std::fs::write(copy.join(coop_save::STAMP), r#"{"seq":2,"saved_at":42}"#).unwrap();
-        let v = serde_json::to_value(view(&root, split.clone())).unwrap();
+        let v = serde_json::to_value(view(&root, split.clone(), &one)).unwrap();
         assert_eq!(v["profile"]["split"], true);
         assert_eq!(v["profile"]["relay"], "");
         assert_eq!(v["profile"]["members"].as_array().unwrap().len(), 2);

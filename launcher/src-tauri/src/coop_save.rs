@@ -359,7 +359,7 @@ mod tests {
     #[test]
     fn player_one_always_hosts_a_split_save() {
         let root = tmp("split-host");
-        let p = crate::coop::create_split(&root, "Island", &ids(&["Alpha", "Beta", "Gamma"])).unwrap();
+        let p = crate::coop::create_split(&root, "Island", &ids(&["Alpha", "Beta", "Gamma"]), "default").unwrap();
         ensure_split_folders(&root, &p).unwrap();
         // another player's copy is newer: player 1 still hosts
         fs::write(split_folder_of(&root, &p.id, &p.members[2].id).join(STAMP), r#"{"seq":9,"saved_at":99}"#).unwrap();
@@ -371,7 +371,7 @@ mod tests {
     #[test]
     fn each_split_copy_is_marked_and_keeps_its_files() {
         let root = tmp("split-folders");
-        let p = crate::coop::create_split(&root, "Island", &ids(&["Alpha", "Beta", "Gamma"])).unwrap();
+        let p = crate::coop::create_split(&root, "Island", &ids(&["Alpha", "Beta", "Gamma"]), "default").unwrap();
         let first = folder_of(&root, &p.id);
         let second = first.join("split").join(&p.members[1].id);
         let third = first.join("split").join(&p.members[2].id);

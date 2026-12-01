@@ -8,16 +8,14 @@ import { fromBackend } from '../backend-text.js';
 import { errText, esc, field, group, icon, row, segmented, toast, toggle } from '../ui.js';
 import { store } from '../store.js';
 import { gamePhase } from '../action.js';
+import { playerMemory } from '../player-memory.js';
 import {
   HOST_PORT, RELAY_PORT, addrProblem, addressRows, applyEdits, editsFor, interactEdits, internetShare, pathParts, protocolEdits, readIni,
   relayPort, uiFrom,
 } from '../linkplay-model.js';
 
-const LS = 'pkp.linkplay';
+const LS = 'pkp.linkplay';   // the player's own (player-memory.js); Repair forgets it
 const POLL_MS = 3000;   // this PC's relay and its link count, while the own-relay Host view is on screen
-
-const stored = () => { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch { return {}; } };
-const keep = (patch) => { try { localStorage.setItem(LS, JSON.stringify({ ...stored(), ...patch })); } catch { /* private window: fine */ } };
 
 const gameActive = (s) => ['starting', 'running', 'finishing'].includes(gamePhase(s.game));
 
@@ -26,6 +24,9 @@ const FIELDS = { 'lp-join': 'lanJoin', 'lp-relay': 'relay', 'lp-addr': 'visitAdd
 
 export async function render(el, ctx) {
   let pkp = { ...(await api.readSettings()).pkp };
+  // the page memory of the player who plays now (player-memory.js); a change of player reads theirs (reload)
+  let memory = playerMemory(store.state.players);
+  const stored = () => { try { return JSON.parse(memory.read(LS)) || {}; } catch { return {}; } };
   const mem = stored();
   const ui = uiFrom(pkp, mem);
   let relay = await api.relayStatus().catch(() => null);
@@ -42,7 +43,7 @@ export async function render(el, ctx) {
   let tail = Promise.resolve();
   const inOrder = (fn) => { tail = tail.then(fn).catch((e) => toast(errText(e), 'error')); return tail; };
 
-  const remember = (patch) => { Object.assign(mem, patch); keep(patch); };
+  const remember = (patch) => { Object.assign(mem, patch); memory.write(LS, JSON.stringify({ ...stored(), ...patch })); };
   const isOwn = () => ui.view === 'internet' && ui.server === 'own';   // Advanced: an own relay, or a direct address
   // Host or Visit is only asked under Advanced: through the public relay both write the same file and the game decides
   const isHost = () => isOwn() && ui.role === 'host';
@@ -385,7 +386,26 @@ export async function render(el, ctx) {
     else if (t.dataset.act === 'switch') inOrder(async () => { await save(protocolEdits()); draw(); });
   });
 
-  ctx.on(() => drawChrome());
+  // another player plays now (store.playerChanged): after the commits on their way, the file as it is and that player's memory
+  const reload = () => inOrder(async () => {
+    pkp = { ...(await api.readSettings()).pkp };
+    memory = playerMemory(store.state.players);
+    for (const k of Object.keys(mem)) delete mem[k];
+    Object.assign(mem, stored());
+    Object.assign(ui, uiFrom(pkp, mem));
+    if (!relay && /^127\./.test(ui.relay.trim())) ui.relay = '';
+    advOpen = ui.server === 'own';
+    problems = {};
+    part('lp-body').dataset.html = '';
+    checkFormat();
+    draw();
+    enter();
+  });
+
+  ctx.on((_s, why) => {
+    if (why === 'player') reload();
+    else drawChrome();
+  });
 
   const timer = setInterval(async () => {
     if (document.hidden || !isHost()) return;

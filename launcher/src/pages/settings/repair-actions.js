@@ -2,6 +2,7 @@
 import { api } from '../../api.js';
 import { num, t } from '../../i18n.js';
 import { store } from '../../store.js';
+import { forgetForEveryone } from '../../player-memory.js';
 import { toast } from '../../ui.js';
 import { runRepair, runUndo } from '../repair.js';
 
@@ -21,7 +22,8 @@ export function createRepairActions(h) {
         const r = await runRepair();
         if (!r) return;
         if (r.launcher) {
-          try { localStorage.removeItem('theme'); localStorage.removeItem('userTheme'); localStorage.removeItem('pkp.linkplay'); localStorage.removeItem('language'); } catch { /* nothing to clear */ }
+          try { localStorage.removeItem('theme'); localStorage.removeItem('userTheme'); localStorage.removeItem('language'); } catch { /* nothing to clear */ }
+          forgetForEveryone('pkp.linkplay');   // each player's Link Play memory (player-memory.js), and the one from before players had their own
           location.reload();
           return;
         }

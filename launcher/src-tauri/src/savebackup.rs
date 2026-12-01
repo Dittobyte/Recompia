@@ -332,7 +332,7 @@ pub fn restore(game_dir: &Path, name: &str) -> Result<Restored, String> {
     let (sd, key) = locate(game_dir);
     let entry = list_key(game_dir, &key).into_iter().find(|e| e.name == name).ok_or("That backup does not exist (any more).")?;
     if entry.key != key {
-        return Err("That backup belongs to another profile's save.".into());
+        return Err("That backup belongs to another player's save.".into());
     }
     let src = root_of(game_dir, &key).join(name);
     if !src.join(DATA).is_dir() {

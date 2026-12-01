@@ -202,18 +202,20 @@ const mockBackups = [
   { version: 1, name: '20261108-142000-auto', created: '2026-11-08T19:20:00Z', kind: 'auto', key: 'k', profile: 'Player', files: 6, bytes: 17825000, hash: 'b' },
 ];
 // co-op saves as coop_cmds.rs CoopView sends them. &coop=<state>: none | solo (one player) | many (default: one joined, one made here) |
-// long (long names) | mismatch (the last start found a host with other mods) | build (another version)
+// theirs (another player's save too) | long (long names) | mismatch (the last start found a host with other mods) | build (another version)
 const coopState = params.get('coop') || 'many';
 const ASH = { id: 'a1', name: 'Ash' }, MISTY = { id: 'b2', name: 'Misty' }, BROCK = { id: 'c3', name: 'Brock' }, DAWN = { id: 'd4', name: 'Dawn' };
-const coopView = (name, members, me, { hostId = members[0].id, split = false, peers = split, savedAt = 0 } = {}) => ({
+const coopView = (name, members, me, { hostId = members[0].id, split = false, peers = split, savedAt = 0, owner = 'Player', mine = true } = {}) => ({
   profile: { version: 1, id: `c${name.replace(/\W/g, '').toLowerCase()}`, name, account_uid: '0'.repeat(32), room_code: 'K7QM-2XRA-9DPH-TV4E', relay: split ? '' : '192.0.2.10:47610', members, me, split },
   host: { host: hostId, role: hostId === me ? 'host' : 'visit', own: { seq: 0, saved_at: savedAt }, peers_known: peers },
-  folder: `D:/Games/coop-saves/c${name}`, creator: members[0].id === me, saved_at: savedAt, created: 1763300000,
+  folder: `D:/Games/coop-saves/c${name}`, creator: members[0].id === me, saved_at: savedAt, created: 1763300000, mine, owner_name: owner,
 });
 const mockCoop = {
   none: [],
   solo: [coopView('Our island', [ASH], 'a1')],
   many: [coopView('Island', [ASH, MISTY], 'b2', { savedAt: 1763390000 }), coopView('Beach weekend', [ASH, BROCK, DAWN], 'a1', { hostId: 'c3', peers: true, savedAt: 1763200000 })],
+  // &coop=theirs&players=2: the active player's save first, then another player's under their own title
+  theirs: [coopView('Island', [ASH, MISTY], 'b2', { savedAt: 1763390000 }), coopView('Beach weekend', [ASH, BROCK], 'a1', { owner: 'Player 2', mine: false })],
   long: [coopView('The very long island name', [{ id: 'a1', name: 'Bartholomew the 3rd' }, { id: 'b2', name: 'Maximiliana Rose' }, { id: 'c3', name: 'Christopherson' }, { id: 'd4', name: 'Anastasia-Marie' }], 'b2')],
   mismatch: [coopView('Island', [ASH, MISTY], 'b2', { savedAt: 1763390000 })],
   build: [coopView('Island', [ASH, MISTY], 'b2', { savedAt: 1763390000 })],

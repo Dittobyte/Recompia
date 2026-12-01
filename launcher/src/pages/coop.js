@@ -4,15 +4,18 @@
 // game; the host starts first. After a start the game's log is read for a host hidden by another build or other mods (coop_diag.rs).
 // Co-op plays the install Recompia (Solo) sets up: until it is ready, this page says so and leads there.
 // A split screen save is the third way in: all its players play on this PC, one window each (coop_launch.rs build_split). Its card has
-// the windows' choices (screen, controllers, sound; kept in this launcher, the same for every such save) and no invite or Start as.
+// the windows' choices (screen, controllers, sound; kept in this launcher for each player, the same for every such save) and no invite
+// or Start as. With two or more players, the saves the active player made or joined come first and the others' under their own title.
 import './coop.css';
 import { api } from '../api.js';
 import { t } from '../i18n.js';
 import { PUBLIC_RELAY, RELAY_PORT, addressRows } from '../linkplay-model.js';
 import { formatDate } from '../markdown.js';
-import { MAX_PLAYERS, MAX_SCREENS, START_AS, askOnce, choosePad, chooseScreen, creatorName, hosting, isSplit, mismatchText, nameOf, needsPlayers, others, ownRelay, relayGuess, relayProblem, roleLine, runningLine, windowPads, windowScreens } from '../coop-model.js';
+import { MAX_PLAYERS, MAX_SCREENS, START_AS, askOnce, byOwner, choosePad, chooseScreen, creatorName, hosting, isSplit, memberNamed, mismatchText, nameOf, needsPlayers, others, ownRelay, relayGuess, relayProblem, roleLine, runningLine, windowPads, windowScreens } from '../coop-model.js';
 import { askText, confirm, errCode, errText, esc, formDialog, icon, segmented, select, toast, toggle } from '../ui.js';
 import { store } from '../store.js';
+import { playerMemory } from '../player-memory.js';
+import { choiceName } from '../players-model.js';
 import { saveLogs } from '../log-bundle.js';
 import { gamePhase } from '../action.js';
 import { brandImg } from '../branding.js';
@@ -35,21 +38,23 @@ let poll = null;
 
 // split screen's choices (coop_launch.rs SplitOptions): how two or three windows share the screen, whether the players have
 // their own screens and which (by window number, coop-model.js windowScreens), what each window plays with (windowPads), and whether
-// the other windows play sound
+// the other windows play sound. Each player's own (player-memory.js): read when the page opens and when another player plays.
+const memory = () => playerMemory(store.state.players);
 const SPLIT_LS = 'pkp.coop.split';
-const split = (() => {
+const readSplit = () => {
   try {
-    const m = JSON.parse(localStorage.getItem(SPLIT_LS)) || {};
+    const m = JSON.parse(memory().read(SPLIT_LS)) || {};
     return { side: !!m.side, own: !!m.own, screens: Array.isArray(m.screens) ? m.screens : [], pads: Array.isArray(m.pads) ? m.pads : [], sound: !!m.sound };
   } catch { return { side: false, own: false, screens: [], pads: [], sound: false }; }
-})();
+};
+let split = readSplit();
 const splitOptions = (n) => ({ side: split.side, screens: split.own ? windowScreens(n, split.screens) : [], pads: windowPads(n, split.pads), sound: split.sound });
-const keepSplit = () => { try { localStorage.setItem(SPLIT_LS, JSON.stringify(split)); } catch { /* private window: kept for this run */ } };
+const keepSplit = () => memory().write(SPLIT_LS, JSON.stringify(split));
 
 // a save on the player's own relay (#1071): the address last typed, offered first next time; this PC's addresses come from lan_report
 const RELAY_LS = 'pkp.coop.relay';
-const lastRelay = () => { try { return localStorage.getItem(RELAY_LS) || ''; } catch { return ''; } };
-const keepRelay = (addr) => { try { localStorage.setItem(RELAY_LS, addr); } catch { /* private window */ } };
+const lastRelay = () => memory().read(RELAY_LS) || '';
+const keepRelay = (addr) => memory().write(RELAY_LS, addr);
 // how each own relay answers (coop_relay_state: here, up, down), asked while the page is on screen, so a card says when the group's
 // relay is off before anyone presses Play
 const relayStates = new Map();
@@ -94,6 +99,7 @@ function steps() {
 }
 
 export async function render(el, ctx) {
+  split = readSplit();
   let saves = await api.coopList();
   let tail = Promise.resolve();
   const inOrder = (fn) => { tail = tail.then(fn).catch((e) => toast(errText(e), 'error')); return tail; };
@@ -146,6 +152,7 @@ export async function render(el, ctx) {
     const choice = startAs.get(p.id) ?? 'auto';
     const running = playing?.id === p.id && busy(store.state);
     const meta = [
+      ...(v.mine === false ? [t('Belongs to {name}', { name: v.owner_name })] : []),
       isSplit(v) ? t('Split screen on this PC') : v.creator ? t('Made by you') : t('Made by {name}', { name: creatorName(v) }),
       v.saved_at ? t('Last played {date}', { date: formatDate(new Date(v.saved_at * 1000).toISOString()) }) : t('Not played yet'),
       ...(ownRelay(v) ? [t('Relay {addr}', { addr: p.relay })] : []),
@@ -199,6 +206,13 @@ export async function render(el, ctx) {
       ${steps()}
     </div>`;
 
+  // the active player's saves first; the other players' below their own title, still playable (coop_cmds.rs CoopView mine)
+  const savesHtml = () => {
+    const { mine, theirs } = byOwner(saves);
+    return mine.map(saveHtml).join('')
+      + (theirs.length ? `<h2 class="group-title coop-others">${esc(t('Other players\' co-op saves'))}</h2>${theirs.map(saveHtml).join('')}` : '');
+  };
+
   let lastHtml = '';
   function draw() {
     const s = store.state;
@@ -206,7 +220,7 @@ export async function render(el, ctx) {
       : `<div class="banner warn">${icon('triangle-alert')}<div class="grow">${esc(t('Co-op plays the game you set up under Solo, and it is not ready yet.'))}</div>`
         + `<button class="btn sm" data-act="recompia">${esc(t('Go to Solo'))}</button></div>`)
       + experimental()
-      + (saves.length ? saves.map(saveHtml).join('') + `<details class="coop-how"><summary>${icon('chevron-right')}${esc(t('How co-op works'))}</summary>${steps()}</details>` : emptyHtml());
+      + (saves.length ? savesHtml() + `<details class="coop-how"><summary>${icon('chevron-right')}${esc(t('How co-op works'))}</summary>${steps()}</details>` : emptyHtml());
     if (html === lastHtml) return;   // store events come often: redraw only what changed, so focus and the open details stay
     const open = el.querySelector('.coop-how')?.open;
     lastHtml = html;
@@ -302,7 +316,7 @@ export async function render(el, ctx) {
       title: t('New co-op save'), ok: t('Create'), wide: true,
       html: `<p class="faint">${esc(t('This makes a new save that starts from the beginning. Your current save is not used or changed.'))}</p>
         <div class="form-grid">${field('coop-name', t('Name of the save'), { placeholder: t('For example: Our island') })}
-        ${field('coop-me', t('Your name'), { hint: t('(you host first)') })}</div>
+        ${field('coop-me', t('Your name'), { hint: t('(you host first)'), value: choiceName(store.state.players) })}</div>
         <p class="faint">${esc(t('Who else plays? Type each name once; each friend picks theirs when they join.'))}</p><div class="form-grid">${extra}</div>
         ${relayHtml(report)}`,
       check: (f) => {
@@ -358,7 +372,7 @@ export async function render(el, ctx) {
   // ---- split screen -------------------------------------------------------------------------------------------------------------
   // A save of its own whose players all play here: no invite, the players are named once and play in the windows in that order.
   const createSplit = () => inOrder(async () => {
-    const players = [1, 2, 3, 4].map((n) => field(`split-p${n}`, t('Player {n}', { n }), { placeholder: n > 2 ? t('Optional') : '' })).join('');
+    const players = [1, 2, 3, 4].map((n) => field(`split-p${n}`, t('Player {n}', { n }), { placeholder: n > 2 ? t('Optional') : '', value: n === 1 ? choiceName(store.state.players) : '' })).join('');
     const ids = ['split-name', 'split-p1', 'split-p2', 'split-p3', 'split-p4'];
     const form = await formDialog({
       title: t('Split screen on this PC'), ok: t('Create'), wide: true,
@@ -424,9 +438,10 @@ export async function render(el, ctx) {
         if (parsed?.id !== inv.id) {
           parsed = inv;
           const choices = inv.members.slice(1);
+          const guess = memberNamed(choices, choiceName(store.state.players));   // the player who plays now, when the creator typed that name
           who.innerHTML = have
             ? `<p class="coop-note">${icon('refresh-cw')}${esc(t('You have this save already. Joining again brings its players and relay up to date.'))}</p>`
-            : choices.length ? `<fieldset class="coop-who"><legend>${esc(t('Which player are you?'))}</legend>${choices.map((m) => `<label class="backup-choice"><input type="radio" name="coop-who" value="${esc(m.id)}" /> <span>${esc(m.name)}</span></label>`).join('')}</fieldset>` : '';
+            : choices.length ? `<fieldset class="coop-who"><legend>${esc(t('Which player are you?'))}</legend>${choices.map((m) => `<label class="backup-choice"><input type="radio" name="coop-who" value="${esc(m.id)}" ${m.id === guess ? 'checked' : ''} /> <span>${esc(m.name)}</span></label>`).join('')}</fieldset>` : '';
         }
         if (have) return have.creator ? t('You made this save. Send the code to the others instead.') : true;
         if (inv.members.length < 2) return t('{name} has not added any players yet. Ask them to add you and send a new code.', { name: inv.members[0]?.name ?? '' });
@@ -512,7 +527,12 @@ export async function render(el, ctx) {
     draw();
   });
 
-  ctx.on(() => draw());
+  ctx.on((_s, why) => {
+    if (why !== 'player') { draw(); return; }
+    // another player plays now (store.playerChanged): their split screen choices, and whose saves are listed first
+    split = readSplit();
+    inOrder(async () => { saves = await api.coopList(); draw(); });
+  });
   redraw = draw;
   return () => { clearInterval(relayPoll); if (redraw === draw) redraw = () => {}; };
 }

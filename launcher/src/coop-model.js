@@ -1,6 +1,6 @@
 // What the co-op Home (pages/coop.js) says about a co-op save: who hosts this start and why, what to do before and while playing, and
 // why a start found nobody. A save is the view coop_cmds.rs CoopView sends: { profile, host: { host, role, own, peers_known }, folder,
-// creator, saved_at, created }; profile.split marks a split screen save, whose players all play on this PC, one window each (window i
+// creator, saved_at, created, mine, owner_name }; profile.split marks a split screen save, whose players all play on this PC, one window each (window i
 // plays members[i - 1]). Pure: no DOM and no Tauri, so node scripts/test-coop-model.mjs runs it.
 import { t } from './i18n.js';
 import { PUBLIC_RELAY, RELAY_PORT, addrProblem, loopbackAddr } from './linkplay-model.js';
@@ -13,6 +13,16 @@ export const nameOf = (v, id) => v.profile.members.find((m) => m.id === id)?.nam
 export const creatorName = (v) => v.profile.members[0]?.name ?? '';
 /** The other players' names, in list order. */
 export const others = (v) => v.profile.members.filter((m) => m.id !== v.profile.me).map((m) => m.name);
+/** The active player's saves (`mine`, coop_cmds.rs: one whose player is unknown counts as theirs) and the other players' (`theirs`),
+ *  each in the order given. With one player every save is `mine`. */
+export const byOwner = (saves) => ({ mine: saves.filter((v) => v.mine !== false), theirs: saves.filter((v) => v.mine === false) });
+
+/** The id of the member called `name` (any case), '' when none or no name: Join picks the player who plays now when the creator typed that name. */
+export function memberNamed(members, name) {
+  const want = String(name ?? '').trim().toLowerCase();
+  return (want && members.find((m) => m.name.trim().toLowerCase() === want)?.id) || '';
+}
+
 /** A save of one player cannot be played together yet: the creator adds the others first (the game would wait for nobody). */
 export const needsPlayers = (v) => v.profile.members.length < 2;
 

@@ -433,8 +433,8 @@ mod tests {
     fn the_bundle_has_the_logs_and_no_secrets_or_saves() {
         let game = temp("game");
         let root = temp("root");
-        let p = coop::create(&root, "Island", "Misty", "192.0.2.10").unwrap();
-        let q = coop::create(&root, "Cave", "Misty", "192.0.2.11:47610").unwrap();
+        let p = coop::create(&root, "Island", "Misty", "192.0.2.10", "default").unwrap();
+        let q = coop::create(&root, "Cave", "Misty", "192.0.2.11:47610", "default").unwrap();
         let member = &p.members[0].id;
         let own = "00112233445566778899aabbccddeeff"; // the profile's [account] uid, and the account folder the runtime names after it
         let folder = saveimport::uid_key(own).unwrap();
@@ -464,7 +464,7 @@ mod tests {
     fn a_split_save_card_reports_local_players_and_the_host_slot() {
         let game = temp("split-game");
         let root = temp("split-root");
-        let p = coop::create_split(&root, "Local world", &["Alpha".into(), "Beta".into()]).unwrap();
+        let p = coop::create_split(&root, "Local world", &["Alpha".into(), "Beta".into()], "default").unwrap();
         coop_save::ensure_split_folders(&root, &p).unwrap();
         let second = &p.members[1].id;
         let copy = coop_save::split_folder_of(&root, &p.id, second);

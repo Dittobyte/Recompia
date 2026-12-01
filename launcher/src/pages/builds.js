@@ -81,10 +81,10 @@ function strongWarning(b) {
     dlg.innerHTML = `
       <div class="modal-body">
         <h2 id="modal-title">${esc(t('Go back to {version}?', { version: versionOf(b) }))}</h2>
-        <p><strong>${esc(t('This is a long way back.'))}</strong> ${esc(t('Things from the newer version may not work in the older one, and your saves, profiles or the folder layout can end up in a state the older version does not understand.'))}</p>
+        <p><strong>${esc(t('This is a long way back.'))}</strong> ${esc(t('Things from the newer version may not work in the older one, and your saves, players or the folder layout can end up in a state the older version does not understand.'))}</p>
         ${reasons(b)}
         <p>${esc(SAFE())}</p>
-        <label class="build-tick"><input type="checkbox" id="build-tick" /><span>${esc(t('I understand my saves, profiles and settings may not work in the older version.'))}</span></label>
+        <label class="build-tick"><input type="checkbox" id="build-tick" /><span>${esc(t('I understand my saves, players and settings may not work in the older version.'))}</span></label>
       </div>
       <div class="modal-actions">
         <button class="btn quiet" type="button" data-answer="">${esc(t('Cancel'))}</button>

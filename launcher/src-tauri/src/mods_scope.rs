@@ -88,7 +88,7 @@ mod tests {
     fn a_co_op_group_is_the_layer_of_its_shared_account() {
         let dir = crate::mods::testkit::temp_game_dir("scope-coop");
         let root = crate::coop::root_of(&dir);
-        let g = crate::coop::create(&root, "Island", "Ash", "192.0.2.10").unwrap();
+        let g = crate::coop::create(&root, "Island", "Ash", "192.0.2.10", "default").unwrap();
         let profile = crate::profiles::load(&dir).active_profile().id.clone();
         let group_key = Scope::Coop(g.id.clone()).account(&dir).unwrap().unwrap();
         assert_eq!(group_key, account_key_of(&g.account_uid), "the key the game gets through NXRT_ACCOUNT_UID");

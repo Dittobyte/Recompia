@@ -7,7 +7,7 @@ import { confirm, errText, esc, icon, toast } from '../ui.js';
 import { GAME_GROUPS, canReview, groupLabels, groupsPayload } from '../repair-model.js';
 
 const CHOICES = [
-  { id: 'game_settings', label: t('Reset game settings'), note: t('Graphics, performance, network and timing choices (pkp.ini) go back to the defaults. Your game files, profile and shader folders are kept.') },
+  { id: 'game_settings', label: t('Reset game settings'), note: t('Graphics, performance, network and timing choices (pkp.ini) go back to the defaults. Your game files, players and shader folders are kept.') },
   { id: 'controls', label: t('Reset controls'), note: t('The game makes its default key and pad bindings again the next time it starts.') },
   { id: 'launcher_prefs', label: t('Reset launcher settings'), note: t('Launcher options go back to the defaults. The game folder, the game files folder and the update channel are kept.') },
   { id: 'caches', label: t('Clear caches'), note: t('Cache files the game builds again. The first start afterwards may stutter once. Your shaders are not touched.') },
@@ -40,7 +40,7 @@ function choose() {
       <form method="dialog">
         <div class="modal-body">
           <h2 id="modal-title">${esc(t('Repair and reset'))}</h2>
-          <p>${esc(t('Pick what to fix. Nothing changes until you have seen the list of files on the next step. Your saves, profiles, shaders and game files are never touched.'))}</p>
+          <p>${esc(t('Pick what to fix. Nothing changes until you have seen the list of files on the next step. Your saves, players, shaders and game files are never touched.'))}</p>
           <ul class="repair-list">
             ${CHOICES.map((c) => `
               <li><label class="repair-choice">
