@@ -1,4 +1,5 @@
-// The save folder's buttons: import a save from another place, back up and restore.
+// The Saves section's buttons: the way to the Players page (each player has a save of their own), import a save from another place,
+// back up and restore.
 import { api } from '../../api.js';
 import { num, t } from '../../i18n.js';
 import { confirm, errText, esc, toast } from '../../ui.js';
@@ -46,6 +47,7 @@ export function createSaveActions(h) {
       }).catch((e) => console.warn('save_sources', e));
     },
     actions: {
+      'players-open': () => h.ctx.go('players'),
       import: (arg, name) => runImport(t('from {name}', { name }), arg),
       async 'import-folder'() {
         const picked = await api.pickFolder({ title: t('Choose a folder with the save'), start: null });

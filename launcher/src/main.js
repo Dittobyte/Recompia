@@ -11,6 +11,8 @@ import { errText, esc, icon } from './ui.js';
 import { store } from './store.js';
 import { isFirstRun } from './action.js';
 import { welcomeOwed } from './cloud-signin.js';
+import { activePlayer, hasChoice, hueOf, initialOf } from './players-model.js';
+import './player-avatar.css';
 import { padGlyph, startGamepadNav } from './gamepad-nav.js';
 import { zonithBadge } from './zonith-model.js';
 import { channelOf } from './version-model.js';
@@ -21,14 +23,17 @@ import * as linkplay from './pages/linkplay.js';
 import * as achievements from './pages/achievements.js';
 import * as mods from './pages/mods.js';
 import * as news from './pages/news.js';
+import * as players from './pages/players.js';
 import * as saveedit from './pages/saveedit.js';
 import * as settings from './pages/settings.js';
 import * as setup from './pages/setup.js';
 import * as welcome from './pages/welcome.js';
+import * as who from './pages/who.js';
 import * as zonith from './pages/zonith.js';
 import * as zonithNews from './pages/zonith-news.js';
 
-// nav: shown as a tab in the top bar. art: 'sharp' shows the game's picture, otherwise the blurred copy. Which game offers a page is games.js.
+// nav: shown as a tab in the top bar. art: 'sharp' shows the game's picture, otherwise the blurred copy. full: a full-window screen (the
+// page tabs go, the rail stays). Which game offers a page is games.js; a page of no game (welcome, who) is shown in the game on screen.
 const PAGES = {
   home: { mod: home, nav: t('Home'), art: 'sharp' },
   coop: { mod: coop, nav: t('Home'), art: 'sharp' },   // Recompia: Co-op's Home opens on its own hero
@@ -41,7 +46,9 @@ const PAGES = {
   'zonith-news': { mod: zonithNews, nav: t("What's New") },
   settings: { mod: settings, nav: t('Settings') },
   setup: { mod: setup },
-  welcome: { mod: welcome, art: 'clear' },   // the online account's sign-in screen (pages/welcome.js; at start, and Home's account chip): the picture without scrims
+  players: { mod: players },   // the rail's switcher and Settings > Saves lead here
+  welcome: { mod: welcome, art: 'clear', full: true },   // the online account's sign-in screen (pages/welcome.js; at start, and Home's account chip): the picture without scrims
+  who: { mod: who, art: 'clear', full: true },   // Who's playing? (pages/who.js; at start with two or more players, and the rail's switcher)
 };
 
 // Dev in a plain browser only: the mock stands in for Rust, ?page=<id> opens a page directly (&from=chip: the sign-in screen as Home's
@@ -70,10 +77,14 @@ const nav = document.getElementById('nav');
 const tools = document.getElementById('tools');
 const view = document.getElementById('view');
 let current = null;
+let currentOpts = {};    // the opts the current page was shown with (the sign-in after a change of player comes back to it)
 let token = 0;           // the newest navigation; older ones drop what they rendered
 let leaving = [];        // run when the page goes
 let shown = gameOf();    // the game the launcher shows (games.js; launcher.json `game`)
-let welcomeAsked = false;   // the sign-in screen is a question for the first Home of a launcher start only
+// The screens in front of a page (frontScreen): Who's playing? is a question for the first Home of a launcher start only; the sign-in
+// screen for the first Home too ('home'), and for the next page after a change of player ('next'), so the player who plays now is asked.
+let whoDue = true;
+let signinDue = 'home';
 
 // Hide sidebar: a per-PC preference kept in localStorage like the theme. When hidden the rail and the tabs go so the art is
 // unobstructed; the floating #show-sidebar button (index.html) is the only way back. data-sidebar="hide" on <html> drives the CSS.
@@ -108,6 +119,7 @@ function drawRail() {
     <div class="rail-spacer"></div>
     <button class="rail-tool" id="theme-btn">${icon('palette')}${tip('')}</button>
     <button class="rail-tool" id="ui-hide-btn" aria-label="${esc(t('Hide sidebar'))}">${icon('eye-off')}${tip(t('Hide sidebar'))}</button>
+    <button class="rail-tool rail-player" id="player-btn" data-page="who" hidden></button>
     <button class="rail-tool" id="settings-btn" data-page="settings" aria-label="${esc(t('Settings'))}">${icon('settings')}${tip(t('Settings'))}</button>`;
   applyTheme();
 }
@@ -146,6 +158,11 @@ function listen() {
       applySidebar(hide);
     }
     if (e.target.closest('#settings-btn') && current !== 'settings') go('settings');
+    // the switcher opens Who's playing?, which comes back here (a full-window screen has nothing to come back to: the game's Home)
+    if (e.target.closest('#player-btn') && current !== 'who') {
+      const full = !current || PAGES[current].full || document.body.dataset.shell === 'full';
+      go('who', { from: 'switcher', next: full ? shown.home : current, nextOpts: full ? {} : currentOpts });
+    }
   });
   nav.addEventListener('click', (e) => {
     const page = e.target.closest('[data-page]')?.dataset.page;
@@ -199,6 +216,22 @@ function pillTask() {
   return null;
 }
 
+/** The rail's switcher: the active player's letter (their name beside the rail on hover), only with two or more players and only in
+ *  Recompia's games (players are its install's). Redrawn when what it shows changed, so its focus and hover stay. */
+function drawSwitcher() {
+  const b = document.getElementById('player-btn');
+  const list = store.state.players;
+  const p = activePlayer(list);
+  b.hidden = !p || !hasChoice(list) || shown.product !== 'recompia';
+  if (b.hidden) return;
+  const say = t('Player: {name}', { name: p.name });
+  const html = `<span class="player-avatar" style="--hue: ${hueOf(p.id)}" aria-hidden="true">${esc(initialOf(p.name))}</span><span class="rail-label" aria-hidden="true">${esc(p.name)}</span>${tip(say)}`;
+  if (b.dataset.html === html) return;
+  b.innerHTML = html;
+  b.dataset.html = html;
+  b.setAttribute('aria-label', say);
+}
+
 function drawChrome() {
   for (const b of document.querySelectorAll('#nav [data-page], #rail [data-page]')) {
     if (b.dataset.page === current) b.setAttribute('aria-current', 'page');
@@ -222,6 +255,7 @@ function drawChrome() {
     badge.hidden = !say;
     if (say) { badge.textContent = say.text; badge.classList.toggle('busy', !!say.busy); }
   }
+  drawSwitcher();
 
   const pill = document.getElementById('task-pill');
   // the page the task belongs to shows it already (a Home's Play button and bar): the pill is for every other page
@@ -240,22 +274,43 @@ function drawChrome() {
 
 /** Shows a page. opts land on the page's ctx (ctx.firstRun, ctx.tag...); firstRun on setup and the sign-in screen hide the tabs (the rail
  *  stays). */
-async function go(page, opts = {}) {
-  if (!PAGES[page]) return;
-  // the first Home of a launcher start, when it is one of Recompia's (the online account is for its Cloud Islands; a start on Zonith is not
-  // asked): Cloud Islands switched on and signed out (and not skipped), the sign-in screen comes first and the start questions (freeing shader
-  // space) wait behind it (cloud-signin.js welcomeOwed, pages/welcome.js)
-  const firstHome = !welcomeAsked && GAMES.find((g) => g.home === page);
-  if (firstHome) {
-    welcomeAsked = true;
-    if (firstHome.product === 'recompia') {
-      let release;
-      store.holdQuestions(new Promise((r) => { release = r; }));
-      const before = token;
-      if (await welcomeOwed().catch(() => false) && token === before) return go('welcome', { next: page, nextOpts: opts, release });
-      release();
+/**
+ * The screens that come in front of `page`, in order, each going on to `page` when it is done (ctx.next), which brings the next one:
+ * - Who's playing? (pages/who.js whoOwed), at the first Home of a launcher start when it is one of Recompia's: two or more players and
+ *   the window was not opened for one by `--profile`;
+ * - the sign-in screen (cloud-signin.js welcomeOwed: Cloud Islands switched on, signed out and not skipped; pages/welcome.js), at that
+ *   first Home, and at the next page after a change of player (store.playerChanged), for the player who plays now.
+ * The online account is for Recompia's Cloud Islands: a start on Zonith is not asked. While a screen is up the start questions (freeing
+ * shader space) wait behind it. True when a screen was shown instead of `page`.
+ */
+async function frontScreen(page, opts) {
+  const home = GAMES.find((g) => g.home === page);
+  const askWho = whoDue && !!home;
+  const askSignin = signinDue === 'next' || (signinDue === 'home' && !!home);
+  if (!askWho && !askSignin) return false;
+  const recompia = (home ?? gameForPage(shown, page) ?? shown).product === 'recompia';
+  let release;
+  store.holdQuestions(new Promise((r) => { release = r; }));
+  const before = token;
+  if (askWho) {
+    whoDue = false;
+    if (recompia && who.whoOwed(store.state)) {   // the sign-in stays due: the pick goes on to `page`, which asks it then
+      go('who', { next: page, nextOpts: opts, release });
+      return true;
     }
   }
+  signinDue = null;
+  if (recompia && await welcomeOwed().catch(() => false) && token === before) {
+    go('welcome', { next: page, nextOpts: opts, release });
+    return true;
+  }
+  release();
+  return false;
+}
+
+async function go(page, opts = {}) {
+  if (!PAGES[page]) return;
+  if (!PAGES[page].full && await frontScreen(page, opts)) return;
   // a page the shown game lacks (Set up from Co-op, Settings from Zonith, the task pill, first run) is shown in the game that has it
   const owner = gameForPage(shown, page);
   if (owner && owner !== shown) return switchGame(owner.id, page, opts);
@@ -263,7 +318,8 @@ async function go(page, opts = {}) {
   leaving.forEach((fn) => fn());
   leaving = [];
   current = page;
-  document.body.dataset.shell = (page === 'setup' && opts.firstRun) || page === 'welcome' ? 'full' : '';
+  currentOpts = opts;
+  document.body.dataset.shell = (page === 'setup' && opts.firstRun) || PAGES[page].full ? 'full' : '';
   document.body.dataset.art = PAGES[page].art || 'soft';
   sayBack(page, opts);
   drawChrome();
@@ -367,6 +423,13 @@ async function start() {
   });
   store.subscribe(() => { if (current) drawChrome(); });
   store.subscribe((_s, why) => { if (why === 'news') syncLook(); });
+  // another player plays now (store.playerChanged): their sign-in is owed at the next page, or at once over a page that stays (the
+  // Players page); Who's playing? goes on to its next page by itself, which asks it then
+  store.subscribe((_s, why) => {
+    if (why !== 'player') return;
+    signinDue = 'next';
+    if (current && !PAGES[current].full) frontScreen(current, currentOpts).catch((e) => console.error(e));
+  });
   syncLook();
   store.start().catch((e) => console.error(e));
   const once = store.subscribe((s, why) => {

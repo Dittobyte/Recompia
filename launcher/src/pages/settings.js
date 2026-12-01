@@ -15,7 +15,6 @@ import { createWriter } from './settings/writer.js';
 import { createControls } from './settings/controls.js';
 import { createDlss } from './settings/dlss.js';
 import { createOnlineActions } from './settings/online.js';
-import { createProfileActions } from './settings/profiles.js';
 import { createSaveActions } from './settings/saves.js';
 import { createSteamActions } from './settings/steam.js';
 import { createRepairActions } from './settings/repair-actions.js';
@@ -62,7 +61,7 @@ export async function render(el, ctx) {
   const dlssModule = createDlss(h);
   const controls = createControls(h, dlssModule);
   const steam = createSteamActions(h);
-  const modules = [controls, dlssModule, createProfileActions(h, steam), createSaveActions(h), steam,
+  const modules = [controls, dlssModule, createSaveActions(h), steam,
     createRepairActions(h), createUpdateActions(h), createGameActions(h), createOnlineActions(h), createThemeActions(h)];
   const ACTIONS = Object.assign({}, ...modules.map((m) => m.actions));
 
@@ -97,7 +96,10 @@ export async function render(el, ctx) {
     const active = h.env().gameBusy;
     const dlssEnded = hadDlss && !s.dlss;
     hadDlss = !!s.dlss;
-    if ((wasActive && !active) || dlssEnded) h.reload().catch((e) => console.error(e));   // the game writes its settings as it leaves
+    // the players' Steam shortcuts may be out of step after any change of the players; another player plays with values of their own
+    if (why === 'players' || why === 'player') steam.load();
+    if (why === 'player') h.reload().catch((e) => console.error(e));
+    else if ((wasActive && !active) || dlssEnded) h.reload().catch((e) => console.error(e));   // the game writes its settings as it leaves
     else if (why !== 'setup' || st.section === 'game') h.draw();
     wasActive = active;
   });

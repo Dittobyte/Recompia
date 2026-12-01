@@ -1,0 +1,8 @@
+/* The Players page (players.js): one row per player, the one who plays now marked with the accent; a removal asks in its own row. */
+.players .banner[hidden] { display: none; }   /* .banner is a flex box: [hidden] alone does not hide it */
+.players-list { display: flex; flex-direction: column; gap: var(--space-2); }
+.players-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); }
+.players-row .grow { display: flex; flex-direction: column; gap: 2px; min-width: 160px; }
+.players-row .grow p { margin: 0; font-size: var(--text-sm); }
+.players-row.active { box-shadow: var(--glass-highlight), inset 3px 0 0 var(--color-accent), var(--shadow-md); }
+.players-row.asking { box-shadow: var(--glass-highlight), inset 3px 0 0 var(--color-danger-solid), var(--shadow-md); }

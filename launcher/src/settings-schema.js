@@ -20,11 +20,11 @@
 //   lock     (env) => true disables the row for now
 //   replaces true: writes other fields too, so the page closes any Custom number field it holds open
 //   quality  'value' | 'frame': a value quality presets set, so changing it by hand makes the preset Custom (see markCustom)
+//   player   true: the value is the active player's own (config.rs PLAYER_FIELDS), so with two or more players the row says "for {name}"
 // A choice is a list of presets plus Custom with a number field (custom: { min, max, suffix, start, label }), a size likewise with two.
 // Rows that are not fields: info (label, value, actions), keycap (label, key), note (a line of text), and { expand } for rows made from env.
 
 import { num, t } from './i18n.js';
-import { playTimeLine } from './play-time-model.js';
 import { previewItem } from './prompt-pack-model.js';
 import { shownIn } from './games.js';
 import controlsSchema from '../../runtime/docs/controls_schema.json' with { type: 'json' };
@@ -579,35 +579,19 @@ export const SECTIONS = [
     label: t('Saves'),
     groups: [
       {
-        title: t('Profiles'),
+        title: '',
         rows: [
-          { id: 'profiles_note', type: 'note', note: () => ({ text: t('Each profile has its own save, so two people can share one install. They share the game files and the shaders. Switch profiles with the game closed.') }) },
           {
-            expand: (env) => (env.profiles?.profiles ?? []).map((p) => {
-              const on = p.id === env.profiles.active;
-              return {
-                id: `profile_${p.id}`, label: p.name, type: 'info',
-                value: [on ? t('Playing') : '', playTimeLine(env.playTimes, p.id)].filter(Boolean).join(' · '),
-                actions: [
-                  ...(on ? [] : [{ act: 'profile-use', arg: p.id, name: p.name, label: t('Use'), icon: 'user-check', disabled: env.gameBusy }]),
-                  { act: 'profile-rename', arg: p.id, name: p.name, label: t('Rename'), icon: 'pencil', disabled: env.gameBusy },
-                  ...(p.id === 'default' ? [] : [{ act: 'profile-remove', arg: p.id, name: p.name, label: t('Remove'), icon: 'trash-2', disabled: env.gameBusy || on }]),
-                ],
-              };
-            }),
+            // each player has a save of their own (profiles.rs, profile_store.rs); the list and its changes are the Players page
+            // (pages/players.js). Always shown: with one player it is the way to add a second
+            id: 'players', label: t('Players'), type: 'info', value: (env) => (env.playerName ? t('Playing as {name}', { name: env.playerName }) : ''),
+            actions: [{ act: 'players-open', label: t('Manage players'), icon: 'users' }],
           },
           {
-            id: 'profile_new', label: t('New profile'), type: 'info',
-            actions: (env) => [{ act: 'profile-new', label: t('Add'), icon: 'plus', disabled: env.gameBusy }],
+            id: 'save_dir', label: t('Save folder'), type: 'path', at: pkp('fs', 'save_dir'), pick: t('Choose the save folder'), open: 'save',
+            placeholder: (env) => `${env.gameDir}/save`,
           },
         ],
-      },
-      {
-        title: '',
-        rows: [{
-          id: 'save_dir', label: t('Save folder'), type: 'path', at: pkp('fs', 'save_dir'), pick: t('Choose the save folder'), open: 'save',
-          placeholder: (env) => `${env.gameDir}/save`,
-        }],
       },
       {
         title: t('Backups'),
@@ -665,7 +649,7 @@ export const SECTIONS = [
         rows: [
           { id: 'online_presence', label: t('Share that I am online'), type: 'toggle', ...fromSchema(pkp('pkp', 'online_presence')) },
           {
-            id: 'online_name', label: t('Online name'), type: 'text', at: config('online_name'), def: '', placeholder: () => t('anonymous'),
+            id: 'online_name', label: t('Online name'), type: 'text', at: config('online_name'), def: '', placeholder: () => t('anonymous'), player: true,
             enabled: (src) => truthy(rawOf(src, pkp('pkp', 'online_presence')) ?? '0'),
           },
           {
@@ -684,7 +668,7 @@ export const SECTIONS = [
           // account gateway runs with it; cloud_signin.rs, cloud-signin.js: Home's account chip and the sign-in screen). Off unless the player
           // switches it on; switched on, the sign-in screen opens at once (controls.js, guard 'signin'). Switching it off keeps the sign-in.
           // A test server: pkp.ini [net] cloud_server / cloud_portal (docs/cloud-island/README.md).
-          { id: 'cloud_islands', label: t('Cloud Islands'), badge: t('Experimental'), type: 'toggle', at: config('cloud_islands'), def: false, guard: 'signin' },
+          { id: 'cloud_islands', label: t('Cloud Islands'), badge: t('Experimental'), type: 'toggle', at: config('cloud_islands'), def: false, guard: 'signin', player: true },
           {
             id: 'cloud_islands_note', type: 'note',
             note: () => ({ text: t('Online islands, with an optional account. It may break; turn it off to get the plain launcher.') }),
@@ -765,7 +749,7 @@ export const SECTIONS = [
             note: () => ({ text: t("Choose the folder that holds the same files and folders as the game's romfs (for example LD_C0_R.BIN at its top level), not the folder around it. Its files replace the game's files with the same path.") }),
           },
           { id: 'minimize_on_play', label: t('Minimise while playing'), type: 'toggle', at: config('minimize_on_play'), def: false },
-          { id: 'discord_presence', label: t('Show on Discord while playing'), type: 'toggle', at: config('discord_presence'), def: false },
+          { id: 'discord_presence', label: t('Show on Discord while playing'), type: 'toggle', at: config('discord_presence'), def: false, player: true },
         ],
       },
       {
@@ -834,14 +818,15 @@ export const SECTIONS = [
         ],
       },
       {
-        // the launcher's colours and pictures (themes.js, src-tauri/src/themes.rs); per PC, so no row has an `at`
+        // the launcher's colours and pictures (themes.js, src-tauri/src/themes.rs); no row has an `at`. A theme pack's theme is the player's
+        // (launcher.json `theme`, a player field); the launcher's own looks are per PC (localStorage)
         title: t('Themes'),
         rows: [
           {
             id: 'themes_note', type: 'note',
             note: () => ({ text: t('A theme changes the colours, the background and the logo, and also the icon of this window, of the exes and of the Steam shortcut. Add a theme pack as a folder or a .zip that holds a theme.json. The pictures stay on this PC.') }),
           },
-          { id: 'theme_pick', label: t('Theme'), type: 'theme' },
+          { id: 'theme_pick', label: t('Theme'), type: 'theme', player: true },
           {
             id: 'theme_add', label: t('Add a theme pack'), type: 'info',
             actions: (env) => [

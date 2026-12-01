@@ -1,0 +1,27 @@
+/* A player's avatar: the name's first letter on a colour of its own (players-model.js initialOf, hueOf), shared by the Who's playing?
+   screen (pages/who.css), the Players page and the rail's switcher (main.js). Size from --avatar. */
+.player-avatar {
+  --avatar: 40px;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--avatar);
+  height: var(--avatar);
+  border-radius: 50%;
+  background: hsl(var(--hue, 210) 48% 40%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .18);
+  color: #fff;
+  font-size: calc(var(--avatar) * .46);
+  font-weight: var(--weight-bold);
+  line-height: 1;
+  letter-spacing: 0;
+}
+.player-avatar.add { background: var(--surface-2); color: var(--color-text-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.player-avatar.add .icon { width: calc(var(--avatar) * .42); height: calc(var(--avatar) * .42); }
+
+/* the switcher on the rail, above Settings: the active player's letter and name (the name only where the rail shows its labels, beside
+   the rail on hover everywhere) */
+.rail-tool.rail-player { gap: 3px; width: calc(var(--rail-w) - 16px); height: auto; padding: 4px 0; font-size: 11px; font-weight: var(--weight-semi); }
+.rail-tool.rail-player[hidden] { display: none; }
+.rail-player .player-avatar { --avatar: 30px; }
+.rail-player[aria-current="page"] .player-avatar { box-shadow: 0 0 0 2px var(--color-accent); }
