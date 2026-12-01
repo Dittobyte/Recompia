@@ -34,7 +34,7 @@ object Players {
 
     /** Before a singleplayer start: pkp.ini names the active player (PlayerChanges.beforePlay). Null when it does, else why not. */
     fun beforePlay(ctx: Context): String? = try {
-        synchronized(Ini.FILES_LOCK) { PlayerChanges.beforePlay(Paths.dataRoot) }
+        synchronized(Ini.FILES_LOCK) { PlayerChanges.beforePlay(Paths.dataRoot, scopes(ctx)) }
         null
     } catch (e: ProfileError) {
         Log.w(Paths.TAG, "players: the active player could not be written to pkp.ini before the start", e)

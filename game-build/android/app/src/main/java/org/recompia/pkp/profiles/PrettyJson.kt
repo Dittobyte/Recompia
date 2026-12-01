@@ -35,19 +35,21 @@ internal object PrettyJson {
             is Number -> out.append(JSONObject.numberToString(v))
             is Obj -> obj(out, v.fields.toList(), indent)
             is JSONObject -> obj(out, v.keys().asSequence().map { it to v.opt(it) }.toList(), indent)
-            is List<*> -> value(out, JSONArray(v), indent)
-            is JSONArray -> {
-                if (v.length() == 0) { out.append("[]"); return }
-                val inner = "$indent  "
-                out.append("[\n")
-                for (i in 0 until v.length()) {
-                    out.append(inner); value(out, v.opt(i), inner)
-                    out.append(if (i < v.length() - 1) ",\n" else "\n")
-                }
-                out.append(indent).append(']')
-            }
+            is List<*> -> array(out, v, indent)
+            is JSONArray -> array(out, (0 until v.length()).map { v.opt(it) }, indent)
             else -> string(out, v.toString())
         }
+    }
+
+    private fun array(out: StringBuilder, items: List<*>, indent: String) {
+        if (items.isEmpty()) { out.append("[]"); return }
+        val inner = "$indent  "
+        out.append("[\n")
+        items.forEachIndexed { i, item ->
+            out.append(inner); value(out, item, inner)
+            out.append(if (i < items.lastIndex) ",\n" else "\n")
+        }
+        out.append(indent).append(']')
     }
 
     /** serde_json's escaping: the quote, the backslash and control characters; everything else as it is (UTF-8 on disk). */

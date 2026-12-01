@@ -9,9 +9,12 @@ import java.io.File
  * them for the active player (Profiles.applyActive writes the two keys; without them everything stays in the shared files):
  *   `[play] player_controls = profiles/<id>/controls.ini`   the player's part of controls.ini (runtime play_config_io.cpp)
  *   `[play] player_ini = profiles/<id>/player.ini`          the player's [pkp] keys, layered over pkp.ini (runtime config_load_layer)
- * Paths are relative to the game folder (the game's working directory). Which keys are the player's: [PlayerScopes]. The game reads
- * every key of player.ini over pkp.ini, so a reading here does the same. A player's controls file that is not there yet is made from
- * the shared file's player part, as the game makes it at its start.
+ * Paths are relative to the game folder (the game's working directory). Which keys are the player's: [PlayerScopes].
+ *
+ * Copy, never move: an older release reads the shared files only, so they keep every value they had. Once a player's file is named,
+ * the player's keys are read from it alone (the game's rule) and written only there; the shared files' copies of them stay as they
+ * were and are used only to make a file that is not there yet (a controls file from the shared file's player sections, as the game
+ * makes it at its start; player.ini by [migrateFirstPlayer]).
  */
 object PlayerFiles {
     const val PKP_INI = "pkp.ini"
@@ -41,11 +44,15 @@ object PlayerFiles {
         return Files(controls, under(dir, pkp.get("play", "player_ini")))
     }
 
-    /** pkp.ini with the player's file over it: every key of player.ini wins, as in the game (env aside). */
-    fun effectivePkp(dir: File): Ini? {
+    /** pkp.ini as the game reads it (env aside). With a player's file named: pkp.ini without the player's keys, and the player's file
+     *  over it (a player key it lacks reads its default, as in the game, whatever pkp.ini still holds of it). Without one: pkp.ini as
+     *  it is. */
+    fun effectivePkp(dir: File, scopes: PlayerScopes): Ini? {
         val shared = read(File(dir, PKP_INI))
-        val layer = files(dir).ini?.let(::read)
-        return if (shared != null && layer != null) shared.joined(layer) else shared ?: layer
+        val layerPath = files(dir).ini ?: return shared
+        val rest = shared?.let(scopes::pkpSharedPart)
+        val layer = read(layerPath)
+        return if (rest != null && layer != null) rest.joined(layer) else rest ?: layer
     }
 
     /** controls.ini as the game reads it: the shared file's part with the player's part over it (from the player's file, or the shared
@@ -81,11 +88,16 @@ object PlayerFiles {
     private fun controlsOf(dir: File, id: String) = File(dir, ProfileStore.rel(id, ProfileStore.CONTROLS))
     private fun layerOf(dir: File, id: String) = File(dir, ProfileStore.rel(id, ProfileStore.PLAYER_INI))
 
+    /** Whether player [id] has its player.ini: a player who has one is past [seedNewPlayer] or [migrateFirstPlayer]. */
+    fun hasPlayerIni(dir: File, id: String): Boolean = layerOf(dir, id).exists()
+
     /** A new player [toId] starts with the controls of player [fromId] (bindings, mouse, pad, prompts, timing, tweaks; from the shared
-     *  controls.ini while [fromId] has no file of its own) and no player.ini at all, so every [pkp] key, every extra included, reads its
-     *  default. A [toId] that already has a controls file keeps it. Nothing to copy (no controls.ini yet): the game makes the file at its
-     *  first start. */
+     *  controls.ini while [fromId] has no file of its own) and an empty player.ini, so every [pkp] key, every extra included, reads its
+     *  default (the game reads none of them from pkp.ini once player.ini is named). A file [toId] already has is kept. No controls.ini
+     *  yet: the game makes the controls file at its first start. */
     fun seedNewPlayer(dir: File, scopes: PlayerScopes, fromId: String, toId: String) {
+        val layer = layerOf(dir, toId)
+        if (!layer.exists()) Ini.empty().save(layer)
         val dest = controlsOf(dir, toId)
         if (dest.exists()) return
         val source = read(controlsOf(dir, fromId)) ?: read(File(dir, CONTROLS_INI)) ?: return
@@ -93,42 +105,21 @@ object PlayerFiles {
     }
 
     /**
-     * The first player [id] takes the player keys that are still in the shared files: the player's [pkp] keys of pkp.ini go to its
-     * player.ini (a key it already has keeps its value), the player's sections of controls.ini to its controls file (unless it has one).
-     * Only after those files are written are the keys taken out of pkp.ini and controls.ini, so a key left in the shared file cannot
-     * become every other player's default (an extra switched off included). Safe to run again: the second run moves nothing.
+     * A player who played before the files were split (the first profile, and every profile of a version 1 list: they all shared the
+     * shared files) gets copies of the player keys the shared files hold: pkp.ini's player [pkp] keys become its player.ini (empty when
+     * there are none), controls.ini's player sections its controls file. Copies only: pkp.ini and controls.ini are not changed, so an
+     * older release still reads every value there. A file the player already has is kept as it is, so running it again changes nothing.
+     * Done before pkp.ini names the files (Profiles.applyActive), so the game never reads the player's keys from a file that misses them.
+     * A pkp.ini that exists and cannot be read is refused (an empty player.ini would lose the player's keys).
      */
     fun migrateFirstPlayer(dir: File, scopes: PlayerScopes, id: String) {
-        val pkpFile = File(dir, PKP_INI)
-        val controlsFile = File(dir, CONTROLS_INI)
-        val pkp = read(pkpFile)
-        val controls = read(controlsFile)
-
-        // 1. the player's files
-        if (pkp != null) {
-            val moving = scopes.pkpPlayerPart(pkp)
-            if (!moving.isEmpty()) {
-                val path = layerOf(dir, id)
-                val layer = (if (path.exists()) Ini.loadForEdit(path) else Ini.empty()) ?: throw ProfileError(ProfileError.Kind.UNREADABLE, path.path)
-                for ((sk, v) in moving.all()) {
-                    val s = sk.substringBefore('.', "")
-                    val k = sk.substringAfter('.')
-                    if (layer.get(s, k) == null) layer.set(s, k, v)
-                }
-                layer.save(path)
-            }
+        val layer = layerOf(dir, id)
+        if (!layer.exists()) {
+            val pkpFile = File(dir, PKP_INI)
+            val pkp = if (pkpFile.exists()) read(pkpFile) ?: throw ProfileError(ProfileError.Kind.UNREADABLE, pkpFile.path) else null
+            (pkp?.let(scopes::pkpPlayerPart) ?: Ini.empty()).save(layer)
         }
-        val playerControls = controlsOf(dir, id)
-        if (controls != null && !playerControls.exists()) scopes.controlsPlayerPart(controls).save(playerControls)
-
-        // 2. out of the shared files, only now
-        if (pkp != null) {
-            val rest = scopes.pkpSharedPart(pkp)
-            if (rest.text() != pkp.text()) rest.save(pkpFile)
-        }
-        if (controls != null) {
-            val rest = scopes.controlsSharedPart(controls)
-            if (playerControls.exists() && rest.text() != controls.text()) rest.save(controlsFile)
-        }
+        val controls = controlsOf(dir, id)
+        if (!controls.exists()) read(File(dir, CONTROLS_INI))?.let { scopes.controlsPlayerPart(it).save(controls) }
     }
 }

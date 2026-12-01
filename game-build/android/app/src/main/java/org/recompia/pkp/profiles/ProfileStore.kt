@@ -18,10 +18,14 @@ import java.util.TimeZone
  * Where the players live in the game folder, the PC launcher's layout (launcher/src-tauri/src/profile_store.rs), so a game folder
  * copied between a PC and this phone keeps its players. Profiles.kt holds the list logic; this file owns the layout and the files:
  *
- *   <game>/profiles.json                 { "version": 2, "active", "order": [ids] }: the list, nothing about a player
+ *   <game>/profiles.json                 { "version": 2, "active", "order": [ids], "profiles": [...] }: the list
  *   <game>/profiles/<id>/profile.json    { "id", "name", "uid", "nickname", "net_uid", "launcher": {...} }: one player
  *   <game>/profiles/<id>/controls.ini    the player's controls, <game>/profiles/<id>/player.ini the player keys of pkp.ini (the
  *                                        runtime's content; pkp.ini [play] names them, Profiles.applyActive)
+ *
+ * profiles.json also keeps version 1's fields (`active` and `profiles`: each player's id, name, uid, nickname and Link Play uid),
+ * rewritten from the records at every save, so an older launcher still reads the list. The records are the truth here: `profiles` of a
+ * version 2 file is never read. A list an older launcher wrote back has no `version` and is migrated again, its records' values kept.
  *
  * `launcher` is the PC launcher's own per-player values: kept as it is through every write here, never read. Version 1 (the PC launcher
  * 0.8.0 on) kept every record in profiles.json; the first load migrates it as the PC does. Without profiles.json nothing is read or
@@ -190,8 +194,11 @@ object ProfileStore {
     }
 
     /** The record in the PC's field order (profile_store.rs Record: the profile's five fields, then `launcher` when there is one). */
-    private fun recordJson(r: Record) = PrettyJson.Obj(*listOfNotNull("id" to r.profile.id, "name" to r.profile.name, "uid" to r.profile.uid,
-        "nickname" to r.profile.nickname, "net_uid" to r.profile.netUid, r.launcher?.let { "launcher" to it }).toTypedArray())
+    private fun profileFields(p: Profile) =
+        listOf("id" to p.id, "name" to p.name, "uid" to p.uid, "nickname" to p.nickname, "net_uid" to p.netUid)
+
+    private fun recordJson(r: Record) =
+        PrettyJson.Obj(*(profileFields(r.profile) + listOfNotNull(r.launcher?.let { "launcher" to it })).toTypedArray())
 
     /** Writes the list: each profile's record (its launcher values kept; a profile without a Link Play uid gets one first), then
      *  profiles.json. A record that would not change is not rewritten. Returns the store as written. */
@@ -205,7 +212,9 @@ object ProfileStore {
             val old = readRecord(dir, p.id)
             if (old?.profile != p) write(recordFile(dir, p.id), recordJson(Record(p, old?.launcher)))
         }
-        write(File(dir, FILE), PrettyJson.Obj("version" to VERSION, "active" to s.active, "order" to profiles.map { it.id }))
+        // version 1's `profiles` beside the list, for an older launcher (never read here)
+        val v1 = profiles.map { PrettyJson.Obj(*profileFields(it).toTypedArray()) }
+        write(File(dir, FILE), PrettyJson.Obj("version" to VERSION, "active" to s.active, "order" to profiles.map { it.id }, "profiles" to v1))
         return Store(s.active, profiles)
     }
 

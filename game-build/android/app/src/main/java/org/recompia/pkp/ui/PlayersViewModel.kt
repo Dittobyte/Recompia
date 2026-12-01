@@ -52,14 +52,14 @@ class PlayersViewModel(app: Application) : AndroidViewModel(app) {
         if (r.isSuccess) done()
     }
 
-    fun add(name: String, done: () -> Unit) {
-        val ctx = getApplication<Application>()
-        change("add", done) { PlayerChanges.add(Paths.dataRoot, Players.scopes(ctx), name) }
-    }
+    private val scopes get() = Players.scopes(getApplication<Application>())
 
-    fun rename(id: String, name: String, done: () -> Unit) = change("rename $id", done) { PlayerChanges.rename(Paths.dataRoot, id, name) }
+    fun add(name: String, done: () -> Unit) = change("add", done) { PlayerChanges.add(Paths.dataRoot, scopes, name) }
 
-    fun remove(id: String) = change("remove $id") { PlayerChanges.remove(Paths.dataRoot, id) }
+    fun rename(id: String, name: String, done: () -> Unit) =
+        change("rename $id", done) { PlayerChanges.rename(Paths.dataRoot, scopes, id, name) }
 
-    fun select(id: String, done: () -> Unit = {}) = change("select $id", done) { PlayerChanges.select(Paths.dataRoot, id) }
+    fun remove(id: String) = change("remove $id") { PlayerChanges.remove(Paths.dataRoot, scopes, id) }
+
+    fun select(id: String, done: () -> Unit = {}) = change("select $id", done) { PlayerChanges.select(Paths.dataRoot, scopes, id) }
 }

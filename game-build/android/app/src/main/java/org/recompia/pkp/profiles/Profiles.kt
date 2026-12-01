@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.recompia.pkp.profiles
 
+import android.util.Log
+import org.recompia.pkp.Paths
 import org.recompia.pkp.profiles.ProfileStore.DEFAULT_ID
 import org.recompia.pkp.profiles.ProfileStore.MAX_NAME
 import org.recompia.pkp.profiles.ProfileStore.Profile
@@ -60,14 +62,20 @@ object Profiles {
     /** The shape of a profile id: the first profile's, or the one [add] makes ("p" and 8 lower-case hex digits). */
     fun isId(s: String): Boolean = s == DEFAULT_ID || (s.length == 9 && s[0] == 'p' && s.drop(1).all { it in '0'..'9' || it in 'a'..'f' })
 
-    fun add(dir: File, name: String): Store {
+    /** A new profile. The player who is active now keeps what they have ([takeOverShared]: on the first add, the first profile gets its
+     *  copies of today's settings), and the new one starts with that player's controls and every other player setting at its default
+     *  (PlayerFiles.seedNewPlayer), its files written before it is in the list. */
+    fun add(dir: File, scopes: PlayerScopes, name: String): Store {
         val n = cleanName(name)
         val s = load(dir)
         if (taken(s, n, null)) throw ProfileError(ProfileError.Kind.NAME_TAKEN, n)
+        takeOverShared(dir, scopes, s)
         val uids = s.profiles.flatMap { listOf(it.uid, it.netUid) }
         val uid = ProfileStore.newUid(uids)
         val netUid = ProfileStore.newUid(uids)
-        return save(dir, Store(s.active, s.profiles + Profile("p" + uid.take(8), n, uid, nicknameOf(n), netUid)))
+        val id = "p" + uid.take(8)
+        PlayerFiles.seedNewPlayer(dir, scopes, s.activeProfile.id, id)
+        return save(dir, Store(s.active, s.profiles + Profile(id, n, uid, nicknameOf(n), netUid)))
     }
 
     fun rename(dir: File, id: String, name: String): Store {
@@ -81,21 +89,35 @@ object Profiles {
     }
 
     /** Drops the entry only; its save folder stays on disk. The first profile (the existing save) cannot be removed. */
-    fun remove(dir: File, id: String): Store {
+    fun remove(dir: File, scopes: PlayerScopes, id: String): Store {
         val s = load(dir)
         if (id == DEFAULT_ID) throw ProfileError(ProfileError.Kind.FIRST_STAYS)
         if (s.get(id) == null) throw ProfileError(ProfileError.Kind.NOT_FOUND, id)
         val saved = save(dir, Store(if (s.active == id) DEFAULT_ID else s.active, s.profiles.filter { it.id != id }))
-        applyActive(dir)
+        applyActive(dir, scopes)
         return saved
     }
 
-    fun select(dir: File, id: String): Store {
+    fun select(dir: File, scopes: PlayerScopes, id: String): Store {
         val s = load(dir)
         if (s.get(id) == null) throw ProfileError(ProfileError.Kind.NOT_FOUND, id)
         val saved = save(dir, s.copy(active = id))
-        applyActive(dir)
+        applyActive(dir, scopes)
         return saved
+    }
+
+    /** Before pkp.ini names a player's files, the player has them, so the game never reads that player's keys from files that miss
+     *  them. A player without a player.ini played before the files were split (the first profile when profiles come into being, every
+     *  profile of a version 1 list, one an older launcher added: they all shared the shared files): it gets copies of the shared files'
+     *  player keys (PlayerFiles.migrateFirstPlayer; the shared files are not changed). A player added here has its own files already
+     *  ([add]). Safe to run again. (The PC launcher also copies the achievements so far to the first profile here; this app does not
+     *  handle the achievements mod's files, and the mod makes the same copy itself at its first start.) */
+    private fun takeOverShared(dir: File, scopes: PlayerScopes, s: Store) {
+        // an id that cannot be a folder name is only there while a version 1 list could not be migrated: no files for it then
+        for (p in s.profiles.filter { ProfileStore.safeId(it.id) && !PlayerFiles.hasPlayerIni(dir, it.id) }) {
+            PlayerFiles.migrateFirstPlayer(dir, scopes, p.id)
+            Log.i(Paths.TAG, "profiles: profile ${p.id} got copies of the shared settings files' player keys.")
+        }
     }
 
     /** pkp.ini [play] keys that name the active player's files, relative to the game folder (ProfileStore). Only the names are written
@@ -104,8 +126,8 @@ object Profiles {
 
     /** Writes the active profile's uid, nickname and Link Play uid into pkp.ini, and the names of its files. Until the player has made
      *  a profile only the file names are removed, if there are any (a profiles.json deleted by hand). A pkp.ini that exists and cannot
-     *  be read is refused, never written over. */
-    fun applyActive(dir: File) {
+     *  be read is refused, never written over. Every player gets its own files first ([takeOverShared]). */
+    fun applyActive(dir: File, scopes: PlayerScopes) {
         val path = File(dir, PlayerFiles.PKP_INI)
         if (!ProfileStore.exists(dir)) {
             if (!path.isFile) return
@@ -115,7 +137,9 @@ object Profiles {
             if (changed) ini.save(path)
             return
         }
-        val p = load(dir).activeProfile
+        val s = load(dir)
+        takeOverShared(dir, scopes, s)
+        val p = s.activeProfile
         val ini = (if (path.exists()) Ini.loadForEdit(path) else Ini.empty()) ?: throw ProfileError(ProfileError.Kind.UNREADABLE, path.path)
         var changed = !path.exists()
         for ((sec, key, v) in listOf(Triple("account", "uid", p.uid), Triple("account", "nickname", p.nickname), Triple("net", "uid", p.netUid))) {

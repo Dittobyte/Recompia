@@ -138,8 +138,6 @@ class Ini private constructor(private val lines: MutableList<String>, private va
         return Ini(out, eol, finalEol)
     }
 
-    fun isEmpty(): Boolean = lines.all { it.isBlank() }
-
     fun text(): String = lines.joinToString(eol) + if (finalEol && lines.isNotEmpty()) eol else ""
 
     /** Written in one step ([org.recompia.pkp.FileWrite.atomic]). Not for an ini loaded from a file that could not be read ([unreadable]). */

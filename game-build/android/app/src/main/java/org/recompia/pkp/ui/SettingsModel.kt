@@ -233,7 +233,7 @@ object SettingsModel {
     fun read(groups: List<Group>, scopes: PlayerScopes): Map<String, String> {
         val root = Paths.dataRoot
         val inis = mapOf(
-            File.PKP to (PlayerFiles.effectivePkp(root) ?: Ini.load(fileOf(File.PKP))),
+            File.PKP to (PlayerFiles.effectivePkp(root, scopes) ?: Ini.load(fileOf(File.PKP))),
             File.CONTROLS to (PlayerFiles.effectiveControls(root, scopes) ?: Ini.load(fileOf(File.CONTROLS))),
         )
         return groups.flatMap { it.rows }.associate { readOne(it, inis) }

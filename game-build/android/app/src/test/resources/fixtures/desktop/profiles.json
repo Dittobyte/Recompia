@@ -5,5 +5,28 @@
     "default",
     "pfb9bba55",
     "p71816923"
+  ],
+  "profiles": [
+    {
+      "id": "default",
+      "name": "Ash",
+      "uid": "",
+      "nickname": "Ash",
+      "net_uid": "1234567890abcdef1234567890abcdef"
+    },
+    {
+      "id": "pfb9bba55",
+      "name": "Misty",
+      "uid": "fb9bba555c3aeddf5cc0828ed8163100",
+      "nickname": "Misty",
+      "net_uid": "a9cb8f39232f6eb84472ae9d08b32b89"
+    },
+    {
+      "id": "p71816923",
+      "name": "Ágata \"A\"",
+      "uid": "718169231cb810ad4e31ac5341024cf8",
+      "nickname": "Ágata \"A\"",
+      "net_uid": "ca11ba1540b6f4dd66d33df655b5faf5"
+    }
   ]
 }
