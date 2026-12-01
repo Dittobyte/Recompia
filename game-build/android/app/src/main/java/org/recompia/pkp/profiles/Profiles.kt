@@ -109,7 +109,7 @@ object Profiles {
         val path = File(dir, PlayerFiles.PKP_INI)
         if (!ProfileStore.exists(dir)) {
             if (!path.isFile) return
-            val ini = Ini.loadForEdit(path) ?: throw ProfileError(ProfileError.Kind.UNREADABLE, path.path)
+            val ini = Ini.loadForEdit(path) ?: return   // nothing to remove from a file that cannot be read; a start goes on as before
             var changed = false
             for ((key, _) in POINTERS) changed = ini.removeEvery("play", key) or changed
             if (changed) ini.save(path)
