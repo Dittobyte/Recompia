@@ -31,27 +31,37 @@ import androidx.compose.ui.unit.dp
 import org.recompia.pkp.Paths
 import org.recompia.pkp.R
 import org.recompia.pkp.overlay.OverlayPrefs
+import org.recompia.pkp.profiles.PlayerScopes
+import org.recompia.pkp.profiles.ProfileStore
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 private val writer = Executors.newSingleThreadExecutor()
 
 /** Writes one ini key off the main thread, in order (the Ini line editor keeps every other line of the file). */
-fun writeSetting(row: SettingsModel.Row, value: String) = writer.execute { runCatching { SettingsModel.write(row, value) } }
+fun writeSetting(row: SettingsModel.Row, value: String, scopes: PlayerScopes) = writer.execute {
+    runCatching { SettingsModel.write(row, value, scopes) }.onFailure { android.util.Log.w(Paths.TAG, "settings: ${row.id} not written", it) }
+}
 
 @Composable
 fun SettingsScreen(onBack: () -> Unit, onUpdate: () -> Unit) {
     val ctx = LocalContext.current
     val configuration = LocalConfiguration.current
     val groups = remember(ctx, configuration) { SettingsModel.groups(ctx) }
-    var values by remember(groups) { mutableStateOf(runCatching { SettingsModel.read(groups) }.getOrDefault(emptyMap())) }
-    val set = { row: SettingsModel.Row, v: String -> writeSetting(row, v); values = values + (row.id to v) }
+    val scopes = remember(ctx) { Players.scopes(ctx) }
+    var values by remember(groups) { mutableStateOf(runCatching { SettingsModel.read(groups, scopes) }.getOrDefault(emptyMap())) }
+    // whose the player's rows are, once there are players to choose from (PROFILES-PLAN 3.7: "for {name}")
+    val player = remember { runCatching { Players.list().activeProfile.name.takeIf { ProfileStore.exists(Paths.dataRoot) } }.getOrNull() }
+    val set = { row: SettingsModel.Row, v: String -> writeSetting(row, v, scopes); values = values + (row.id to v) }
     val readable = values.isNotEmpty()
+    val card: @Composable (SettingsModel.Group) -> Unit = { g ->
+        GroupCard(g, values, set, player?.takeIf { g.rows.isNotEmpty() && g.rows.all { SettingsModel.playerRow(it, scopes) } })
+    }
     Page(
         stringResource(R.string.ui_settings), onBack,
         side = {
             if (!readable) Banner(stringResource(R.string.ui_set_unreadable), Rc.warn, Rc.tintWarn, Icons.Rounded.RestartAlt)
-            groups.take(2).forEach { GroupCard(it, values, set) }
+            groups.take(2).forEach { card(it) }
             TouchCard()
             CameraCard()
             LinkPlayCard()
@@ -60,14 +70,16 @@ fun SettingsScreen(onBack: () -> Unit, onUpdate: () -> Unit) {
             UpdateSettingsCard(onUpdate)
         },
     ) {
-        groups.drop(2).forEach { GroupCard(it, values, set) }
+        groups.drop(2).forEach { card(it) }
     }
 }
 
+/** [player]: the group's values are this player's own (every row is a player key). */
 @Composable
-private fun GroupCard(g: SettingsModel.Group, values: Map<String, String>, set: (SettingsModel.Row, String) -> Unit) {
+private fun GroupCard(g: SettingsModel.Group, values: Map<String, String>, set: (SettingsModel.Row, String) -> Unit, player: String?) {
     GlassCard(Modifier.fillMaxWidth(), padding = 12.dp) {
         SectionTitle(stringResource(g.title))
+        if (player != null) Text(stringResource(R.string.ui_players_for, player), style = MaterialTheme.typography.labelLarge, color = Rc.accent, modifier = Modifier.padding(horizontal = 12.dp))
         if (g.note != 0) Text(stringResource(g.note), style = MaterialTheme.typography.bodySmall, color = Rc.text3, modifier = Modifier.padding(horizontal = 12.dp))
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (r in g.rows) {
@@ -196,7 +208,7 @@ private fun LinkPlayCard() {
     var relay by remember { mutableStateOf(ini.get("net", "relay")?.trim().orEmpty().ifEmpty { PUBLIC_RELAY }) }
     val save = {
         val c = choice; val h = host.trim(); val r = relay.trim()
-        writer.execute { runCatching {
+        writer.execute { runCatching { synchronized(Ini.FILES_LOCK) {
             val f = Ini.load(Paths.pkpIni)
             f.set("net", "protocol", "native")
             when (c) {
@@ -205,7 +217,7 @@ private fun LinkPlayCard() {
                 else -> { f.set("net", "internet", "true"); f.set("net", "mode", "auto"); f.set("net", "relay", if (validAddr(r)) r else PUBLIC_RELAY) }
             }
             f.save(Paths.pkpIni)
-        } }
+        } } }
     }
     GlassCard(Modifier.fillMaxWidth(), padding = 12.dp) {
         SectionTitle(stringResource(R.string.ui_set_linkplay_group))

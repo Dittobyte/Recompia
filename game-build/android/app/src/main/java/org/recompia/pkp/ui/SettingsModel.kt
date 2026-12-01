@@ -7,6 +7,8 @@ import org.json.JSONObject
 import org.recompia.pkp.Paths
 import org.recompia.pkp.R
 import org.recompia.pkp.hdrDisplayCapabilities
+import org.recompia.pkp.profiles.PlayerFiles
+import org.recompia.pkp.profiles.PlayerScopes
 import org.recompia.pkp.reportedHdrPeak
 
 /**
@@ -214,9 +216,26 @@ object SettingsModel {
     const val PHONE_UPSCALER = "phone_upscaler"
     const val RESOLUTION = "resolution"
 
-    /** Current values by row id: the file's value, else the schema default. */
-    fun read(groups: List<Group>): Map<String, String> {
-        val inis = File.entries.associateWith { Ini.load(fileOf(it)) }
+    private fun which(f: File) = if (f == File.PKP) PlayerFiles.Which.PKP else PlayerFiles.Which.CONTROLS
+
+    /** The row's value is the active player's (their own file once there are players: PlayerScopes). */
+    fun playerRow(r: Row, scopes: PlayerScopes): Boolean {
+        val (file, section, key) = when (r) {
+            is Toggle -> Triple(r.file, r.section, r.key)
+            is Choice -> Triple(r.file, r.section, r.key)
+        }
+        return if (file == File.PKP) scopes.pkp(section, key) == PlayerScopes.Scope.PLAYER
+        else scopes.controls(section, key) == PlayerScopes.Scope.PLAYER
+    }
+
+    /** Current values by row id: the file's value as the game reads it (the active player's file over the shared one), else the schema
+     *  default. */
+    fun read(groups: List<Group>, scopes: PlayerScopes): Map<String, String> {
+        val root = Paths.dataRoot
+        val inis = mapOf(
+            File.PKP to (PlayerFiles.effectivePkp(root) ?: Ini.load(fileOf(File.PKP))),
+            File.CONTROLS to (PlayerFiles.effectiveControls(root, scopes) ?: Ini.load(fileOf(File.CONTROLS))),
+        )
         return groups.flatMap { it.rows }.associate { readOne(it, inis) }
     }
 
@@ -230,7 +249,9 @@ object SettingsModel {
                 }
             }
 
-    fun write(row: Row, value: String) {
+    /** Writes one row: a player key to the active player's file when pkp.ini names one (PlayerFiles.route, as the PC launcher's
+     *  settings.rs apply), every other key to the shared file. */
+    fun write(row: Row, value: String, scopes: PlayerScopes): Unit = synchronized(Ini.FILES_LOCK) {
         if (row.id == PHONE_UPSCALER) {   // SGSR 2 is the temporal mode in controls.ini; SGSR / Off are the game ini's key
             val controls = Ini.load(fileOf(File.CONTROLS))
             val sgsr2 = controls.get("upscale", "mode")?.trim()?.lowercase() == "sgsr2"
@@ -246,6 +267,11 @@ object SettingsModel {
         val (file, section, key) = when (row) {
             is Toggle -> Triple(row.file, row.section, row.key)
             is Choice -> Triple(row.file, row.section, row.key)
+        }
+        val mine = PlayerFiles.route(PlayerFiles.files(Paths.dataRoot), scopes, which(file), section, key)
+        if (mine != null) {
+            PlayerFiles.applyTo(Paths.dataRoot, scopes, which(file), mine, listOf(Triple(section, key, value)))
+            return
         }
         val ini = Ini.load(fileOf(file))
         ini.set(section, key, value)

@@ -68,7 +68,6 @@ data class UiState(
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx: Context get() = getApplication()
     private val prefs = app.getSharedPreferences("ui", Context.MODE_PRIVATE)
-    private val iniLock = Any()
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
     val job = BuildService.flow
@@ -202,7 +201,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * pkp.ini [fs] paths of the chosen dump, plus the phone's platform keys when they are missing (the same values as
      * a test setup that pushes them). Unknown keys and the player's own values are kept (Ini line editor).
      */
-    private fun writePlayPaths(c: DumpScanner.Candidate, r: DumpScanner.Report) = synchronized(iniLock) {
+    private fun writePlayPaths(c: DumpScanner.Candidate, r: DumpScanner.Report) = synchronized(Ini.FILES_LOCK) {
         val ini = Ini.loadForEdit(Paths.pkpIni) ?: run {
             Log.w(Paths.TAG, "pkp.ini could not be read: the dump paths are not written")
             return@synchronized
@@ -217,7 +216,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** [PhoneDefaults] on the two ini files. One at a time (refresh runs on resume, when a job ends and on Dismiss, and two could
      *  interleave a read with a save); an ini that exists but cannot be read is left as it is, never replaced with defaults. */
-    private fun ensurePhoneDefaults() = synchronized(iniLock) {
+    private fun ensurePhoneDefaults() = synchronized(Ini.FILES_LOCK) {
         val facts = DeviceFacts.read(ctx)
         update { it.copy(facts = facts) }
         ensurePromptIcons()
