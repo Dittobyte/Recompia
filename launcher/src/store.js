@@ -10,15 +10,18 @@ import { canInstall, canUpdate, gamePhase, needsFinish, taskOf } from './action.
 import { askOnlineOnce } from './online.js';
 import { feedNativePad } from './gamepad-nav.js';
 import { playable } from './zonith-model.js';
+import { reloadThemes } from './themes.js';
 
 const subs = new Set();
+const writes = new Set();   // a page's settings writes on their way (store.writing): a change of player waits for them
 let autoFinishDone = false;   // `updated` is acted on once
 let compactOffered = false;   // the "free up space" question is asked once per launcher start
 const GB = 2 ** 30;
 let questionsWait = Promise.resolve();   // holdQuestions(): the welcome screen keeps the start questions back while it is up
 const UPDATE_CANCELLED = 'update_cancelled';   // error.rs: the player stopped it, not a failure
 
-/** Applies a patch, derives `task`, tells subscribers. `why`: 'app' | 'setup' | 'game' | 'news' | 'task' | 'update' | 'drop' | 'storage'. */
+/** Applies a patch, derives `task`, tells subscribers. `why`: 'app' | 'setup' | 'game' | 'news' | 'task' | 'update' | 'drop' | 'storage' |
+ *  'players' (the list of players changed: added, renamed, removed) | 'player' (another player plays now: store.playerChanged). */
 function set(patch, why) {
   Object.assign(store.state, patch);
   store.state.task = taskOf(store.state);
@@ -97,6 +100,7 @@ export const store = {
     loadError: null,
     zonith: null,         // zonith_status with the last zonith-progress as `job` (zonith-model.js), null until it loads
     zonithStarting: false,   // a Zonith Play or Install click is on its way to Rust
+    players: null,        // profiles_list { active, profiles }: who can play and who plays (players-model.js), null until it loads
   },
 
   /** ctx.on(fn) wraps this for pages. fn(state, why). */
@@ -211,14 +215,41 @@ export const store = {
 
   cancelRepack: () => api.cancelShaderStorage().catch((e) => toast(errText(e), 'error')),
 
-  /** Reloads launcher_state, setup_status and game_status. A failed part keeps its last value. */
+  /** Reloads launcher_state, setup_status, game_status and the players. A failed part keeps its last value. */
   async refresh() {
-    const [app, setup, game] = await Promise.allSettled([api.launcherState(), api.setupStatus(), api.gameStatus()]);
+    const [app, setup, game, players] = await Promise.allSettled([api.launcherState(), api.setupStatus(), api.gameStatus(), api.profilesList()]);
     const patch = { loadError: app.status === 'rejected' ? errText(app.reason) : null };
     if (app.status === 'fulfilled') patch.app = app.value;
     if (setup.status === 'fulfilled') patch.setup = setup.value;
     if (game.status === 'fulfilled') patch.game = game.value;
+    if (players.status === 'fulfilled') patch.players = players.value;
     set(patch, 'app');
+  },
+
+  /** A settings write a page has on its way (settings/writer.js): a change of player waits for it, so it lands on the player it was
+   *  made for. */
+  writing(promise) {
+    writes.add(promise);
+    promise.finally(() => writes.delete(promise)).catch(() => {});
+  },
+
+  // The players (a player is a profile in the code). Every change goes through here, so the store's list is the one every view reads.
+  // Each rejects as its command does (the game runs, a name is taken): the caller says so.
+  selectPlayer: (id) => (id === store.state.players?.active ? Promise.resolve(store.state.players) : changePlayers(api.profileSelect, { id })),
+  addPlayer: (name) => changePlayers(api.profileAdd, { name }),
+  renamePlayer: (id, name) => changePlayers(api.profileRename, { id, name }),
+  removePlayer: (id) => changePlayers(api.profileRemove, { id }),
+
+  /**
+   * Another player plays now: the one place the page side follows a change of player. The theme (a theme pack is the player's,
+   * config.rs PLAYER_FIELDS) is painted again, then every view hears why 'player' and reads its part again (Home's chips, Settings and
+   * its Steam row, Achievements, the rail's switcher; main.js offers the player's Cloud Islands sign-in), and readiness is read again
+   * (the mods' hook plan follows the player).
+   */
+  async playerChanged(players) {
+    await reloadThemes();
+    set({ players }, 'player');
+    await store.refresh();
   },
 
   /** get_releases. refresh=false serves the cache, true asks GitHub. Silent on failure: patch notes are optional. */
@@ -403,6 +434,17 @@ export const store = {
     }
   },
 };
+
+/** One change of the players: the page's settings writes land first (on the player they were made for), then the command, whose answer
+ *  is the new list; another active player goes through playerChanged, anything else is why 'players'. */
+async function changePlayers(command, args) {
+  await Promise.allSettled([...writes]);
+  const before = store.state.players?.active;
+  const players = await command(args);
+  if (players.active !== before) await store.playerChanged(players);
+  else set({ players }, 'players');
+  return players;
+}
 
 const gb = (bytes) => `${(bytes / GB).toFixed(bytes >= 10 * GB ? 0 : 1)} GB`;
 
