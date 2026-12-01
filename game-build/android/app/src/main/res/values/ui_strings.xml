@@ -469,6 +469,9 @@
     <string name="ui_saves_exported">Exported %1$d files.</string>
     <string name="ui_saves_imported">Save imported. The previous save is in %1$s.</string>
     <string name="ui_saves_bad_zip">That zip does not hold a save folder.</string>
+    <string name="ui_confirm_saves_2_player">%1$s\'s save is deleted and cannot be brought back. The other players\' saves stay.</string>
+    <string name="ui_saves_player">Only %1$s\'s save: export, import and delete leave the other players\' saves alone.</string>
+    <string name="ui_saves_no_player_save">That zip does not hold one player\'s save. Export a single player\'s save and import that.</string>
     <string name="ui_logs_none">No logs yet. They appear after the game or a build runs.</string>
     <string name="ui_logs_empty">This log is empty.</string>
     <string name="ui_about_version">Version %1$s</string>

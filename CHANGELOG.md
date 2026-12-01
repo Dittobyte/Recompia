@@ -11,7 +11,7 @@
 - Added display, graphics, audio, controls and gameplay settings to the release's recomplauncher.json, so installs kept by RecompLauncher can change them there too (the same keys as the launcher's and the game's own Settings)
 - Added `--profile <name>` to `--play`, so a shortcut can start one profile's save directly (`--play --profile Jake`, one shortcut per player); the name works in any case
 - Added a page with every launcher command line option and examples (docs/command-line.md), `--help`, and a **Command line options** link in Settings > About
-- Android: players, as in the PC launcher. The app's new **Players** page adds, renames and removes players, and with two players or more the app asks who is playing when it starts. Each player has their own save, controls and gameplay settings; display and graphics stay the same for everyone on the phone, and a game folder copied between a PC and a phone keeps its players
+- Android: players, as in the PC launcher. The app's new **Players** page adds, renames and removes players, and with two players or more the app asks who is playing when it starts. Each player has their own save, controls and gameplay settings; display and graphics stay the same for everyone on the phone, and a game folder copied between a PC and a phone keeps its players. With players, export, import and delete on the Saves pages work on the active player's save only
 - Added one Steam shortcut per profile: with two or more profiles, **Add to Steam** also adds "Recompia Launcher (Jake)" and so on, which open the launcher with that profile selected (`--profile` without `--play`); press **Update** there after adding, renaming or removing a profile
 
 ### Changed

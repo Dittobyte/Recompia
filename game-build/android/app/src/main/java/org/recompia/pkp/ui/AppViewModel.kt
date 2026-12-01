@@ -23,6 +23,7 @@ import org.recompia.pkp.build.Copier
 import org.recompia.pkp.build.JobKind
 import org.recompia.pkp.build.RunState
 import org.recompia.pkp.build.ShaderCache
+import org.recompia.pkp.profiles.PlayerSaves
 import java.io.File
 
 /** Where the game stands, for Home's Play button. */
@@ -40,6 +41,8 @@ enum class DumpMode { IN_PLACE, COPIED }
 data class Sizes(
     val dump: Long = -1, val dumpInPlace: Boolean = true, val build: Long = -1, val library: Long = -1,
     val shaders: Long = -1, val saves: Long = -1, val logs: Long = -1, val free: Long = -1,
+    /** With players: the active player's name and save folder, which [saves] measures and the save screens work on (PlayerSaves). */
+    val savesPlayer: String? = null, val savesFolder: String? = null,
 )
 
 data class UiState(
@@ -283,15 +286,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val s = _ui.value
             val sizes = withContext(Dispatchers.IO) {
                 val c = s.report?.chosen
+                val key = PlayerSaves.activeKey(Paths.dataRoot)
                 Sizes(
                     dump = c?.let { it.romfsBytes + it.exefsBytes } ?: -1,
                     dumpInPlace = s.dumpMode == DumpMode.IN_PLACE,
                     build = dirSize(Paths.buildDir),
                     library = Paths.gameLibrary(ctx).takeIf { it.isFile }?.length() ?: -1,
                     shaders = dirSize(Paths.shaderCacheDir),
-                    saves = dirSize(Paths.saveDir),
+                    saves = key?.let { PlayerSaves.size(Paths.saveDir, it) } ?: dirSize(Paths.saveDir),
                     logs = dirSize(Paths.logsDir),
                     free = runCatching { Storage.freeBytes() }.getOrDefault(-1),
+                    savesPlayer = key?.let { Players.list().activeProfile.name },
+                    savesFolder = key?.let { PlayerSaves.folder(Paths.saveDir, it).path },
                 )
             }
             update { it.copy(sizes = sizes) }
@@ -313,8 +319,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
+    /** Deletes the save folder, or with players only the active player's save (PlayerSaves.delete). */
     fun deleteSaves() = viewModelScope.launch {
-        withContext(Dispatchers.IO) { Paths.saveDir.deleteRecursively(); Paths.saveDir.mkdirs() }
+        withContext(Dispatchers.IO) {
+            val key = PlayerSaves.activeKey(Paths.dataRoot)
+            if (key != null) PlayerSaves.delete(Paths.saveDir, key) else { Paths.saveDir.deleteRecursively(); Paths.saveDir.mkdirs() }
+        }
         refresh()
     }
 
