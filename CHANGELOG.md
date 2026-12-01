@@ -23,6 +23,10 @@
 - Once you have profiles, each profile keeps its own online name, Discord status, chosen theme pack, Cloud Islands on or off, sign-in choice and achievements sharing lock; your existing profiles keep your current ones, and a new profile starts from the defaults with the current profile's theme pack
 - Each profile now has its own folder in the game folder (`profiles`), kept by updates and Repair; removing a profile still keeps its folder and its save
 - Switching profiles now waits while the shader files are repacked or DLSS is downloaded
+- With two or more players, the Co-op page lists the active player's co-op saves first and the other players' below them, still playable; a new co-op save is listed under the player who made or joined it, and your existing co-op saves stay with your first player
+- With two or more players, New co-op save and Split screen fill in the active player's name, and Join picks that player when the creator typed the same name
+- Link Play's remembered choices and co-op's own relay address and split screen options are now each player's own; the ones you have stay with your first player, and other players start from them
+- Repair, Builds, the online note, the backup warning and `--help` now say "player" where they said "profile"
 
 ### Fixed
 - In co-op, a story talk step a visitor makes is no longer undone a few seconds later
