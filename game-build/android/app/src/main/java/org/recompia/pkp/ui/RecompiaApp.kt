@@ -11,6 +11,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -36,16 +37,27 @@ object Routes {
     const val HELP = "help"
     const val COOP = "coop"
     const val UPDATE = "update"
+    const val PLAYERS = "players"
+    const val WHO = "who"
 }
 
 @Composable
 fun RecompiaApp(keyNav: MutableState<Boolean>) {
     val vm: AppViewModel = viewModel()
+    val players: PlayersViewModel = viewModel()
     val ui by vm.ui.collectAsStateWithLifecycle()
     val nav = rememberNavController()
     val start = androidx.compose.runtime.remember { if (ui.setupDone) Routes.HOME else Routes.SETUP }
     val ctx = LocalContext.current
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh(); Updater.onResume(ctx) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh(); players.refresh(); Updater.onResume(ctx) }
+    // Who's playing? once per app start, with two players or more (a rotation or a return from the game does not ask again)
+    var asked by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (asked || !ui.setupDone) return@LaunchedEffect
+        asked = true
+        players.refresh().join()
+        if (players.ui.value.ask) nav.navigate(Routes.WHO)
+    }
     RecompiaTheme {
         ProvideKeyNav(keyNav) {
             Surface(Modifier.fillMaxSize(), color = Rc.bg) {
@@ -64,7 +76,9 @@ fun RecompiaApp(keyNav: MutableState<Boolean>) {
                             else nav.navigate(Routes.HOME) { popUpTo(Routes.SETUP) { inclusive = true } }
                         })
                     }
-                    composable(Routes.HOME) { HomeScreen(vm, nav) }
+                    composable(Routes.HOME) { HomeScreen(vm, players, nav) }
+                    composable(Routes.PLAYERS) { PlayersScreen(players, onBack = { nav.popBackStack() }) }
+                    composable(Routes.WHO) { WhoIsPlayingScreen(players, onDone = { nav.popBackStack() }) }
                     composable(Routes.BUILD) { BuildPage(vm, onBack = { nav.popBackStack() }, onChangeFiles = { openSetup(vm, nav, SetupStep.DUMP) }) }
                     composable(Routes.SETTINGS) { SettingsScreen(onBack = { nav.popBackStack() }, onUpdate = { nav.navigate(Routes.UPDATE) }) }
                     composable(Routes.STORAGE) { StorageScreen(vm, onBack = { nav.popBackStack() }) }
@@ -90,6 +104,8 @@ fun openSetup(vm: AppViewModel, nav: NavHostController, step: SetupStep) {
 
 /** Starts the game (GameActivity copies a PC-built library from <dataRoot>/build first, the dev shortcut). */
 fun play(activity: Activity, vm: AppViewModel) {
+    // pkp.ini names the active player first, or the game could start on another player's save (Players.beforePlay)
+    Players.beforePlay(activity)?.let { android.widget.Toast.makeText(activity, it, android.widget.Toast.LENGTH_LONG).show(); return }
     vm.played()
     GameLauncher.launch(activity)
 }

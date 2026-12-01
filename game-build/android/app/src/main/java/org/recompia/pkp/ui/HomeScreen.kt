@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Settings
@@ -58,8 +59,9 @@ import org.recompia.pkp.Storage
 
 /** Home: the game's state, a large Play button, controller status with the touch controls switch, and the way to everything else. */
 @Composable
-fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
+fun HomeScreen(vm: AppViewModel, players: PlayersViewModel, nav: NavHostController) {
     val ui by vm.ui.collectAsStateWithLifecycle()
+    val who by players.ui.collectAsStateWithLifecycle()
     val job by vm.job.collectAsStateWithLifecycle()
     val wide = isWide()
     val coop = remember { coopSaves() }   // read again each time Home comes back from Co-op
@@ -70,7 +72,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavHostController) {
             HeapNotice(ui)
             CoopEntry(coop) { nav.navigate(Routes.COOP) }
             ControllerCard()
-            Menu(nav, ui)
+            Menu(nav, ui, who)
         }
         if (wide) {
             Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 32.dp, vertical = 16.dp),
@@ -238,9 +240,13 @@ fun choiceOptions(c: SettingsModel.Choice, current: String): List<Pair<String, S
 }
 
 @Composable
-private fun Menu(nav: NavHostController, ui: UiState) {
+private fun Menu(nav: NavHostController, ui: UiState, who: PlayersUi) {
     val ctx = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // the player who plays now (only once there are players to choose from) and the way to switch, add or rename
+        val playing = who.active?.name?.takeIf { who.made }
+        if (ui.hasPermission) NavRow(Icons.Rounded.Person, stringResource(R.string.ui_players), { nav.navigate(Routes.PLAYERS) },
+            detail = if (playing != null) stringResource(R.string.ui_players_playing_as, playing) else stringResource(R.string.ui_players_detail))
         NavRow(Icons.Rounded.Settings, stringResource(R.string.ui_settings), { nav.navigate(Routes.SETTINGS) }, detail = stringResource(R.string.ui_settings_detail))
         NavRow(Icons.Rounded.Build, stringResource(R.string.ui_build_page), { nav.navigate(Routes.BUILD) }, detail = stringResource(R.string.ui_build_page_detail))
         NavRow(Icons.Rounded.Storage, stringResource(R.string.ui_storage), { nav.navigate(Routes.STORAGE) },
