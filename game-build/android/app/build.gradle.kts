@@ -115,6 +115,13 @@ android {
     lint {
         abortOnError = false
     }
+
+    // JVM tests of the plain file code (src/test: the players' files against folders the PC launcher wrote). android.util.Log answers
+    // nothing there; the tests read the runtime's generated schemas from the repo.
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        unitTests.all { it.systemProperty("recompia.repo", rootProject.file("../..").absolutePath) }
+    }
 }
 
 // Common dependencies of the UI and the overlay.
@@ -139,6 +146,9 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.9.5")
     implementation("androidx.documentfile:documentfile:1.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")   // android.jar's org.json is a stub in JVM tests
 }
 
 // The settings schemas, the supported dump's hashes and the credits/legal text, straight from the repo (the UI reads them).

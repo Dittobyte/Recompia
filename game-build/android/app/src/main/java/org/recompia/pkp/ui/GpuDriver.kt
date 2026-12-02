@@ -131,7 +131,7 @@ object GpuDriver {
         slot(ctx).deleteRecursively()
     }
 
-    private fun setKey(v: String) {
+    private fun setKey(v: String) = synchronized(Ini.FILES_LOCK) {
         val ini = Ini.load(Paths.pkpIni)
         ini.set(KEY_SECTION, KEY, v)
         ini.save(Paths.pkpIni)

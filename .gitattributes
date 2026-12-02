@@ -7,3 +7,6 @@
 
 # A patch applies byte for byte (launcher/pokohex/launcher.patch): never converted, so a Windows checkout keeps its LF lines.
 *.patch -text
+
+# Files the PC launcher wrote, which the Android app's tests compare byte for byte (game-build/android/app/src/test): never converted.
+game-build/android/app/src/test/resources/fixtures/** -text

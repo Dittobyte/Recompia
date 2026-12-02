@@ -76,31 +76,87 @@ class Ini private constructor(private val lines: MutableList<String>, private va
         find(section, key)?.let { lines.removeAt(it) }
     }
 
+    /** Removes every line of the key (a repeated key too). Returns whether one was there (ini.rs remove). */
+    fun removeEvery(section: String, key: String): Boolean {
+        var removed = false
+        while (true) {
+            val i = find(section, key) ?: return removed
+            lines.removeAt(i)
+            removed = true
+        }
+    }
+
+    /** Every `section.key` (lower case) with its value, in file order; a repeated key keeps the last value (ini.rs all). */
+    fun all(): List<Pair<String, String>> {
+        var cur = ""
+        val out = LinkedHashMap<String, String>()
+        for (line in lines) {
+            val name = sectionName(line)
+            if (name != null) { cur = name; continue }
+            val eq = keyEq(line) ?: continue
+            if (cur.isEmpty()) continue
+            out["$cur.${line.substring(0, eq).trim().lowercase()}"] = unquote(splitValue(line.substring(eq + 1).trimStart()).first)
+        }
+        return out.toList()
+    }
+
+    /**
+     * The lines [keep] takes, as an ini of their own (same line endings; ini.rs filtered). `keep(section, key)` decides each
+     * `key = value` line (names lower case); `keep(section, null)` the section's other lines (header, comments, blanks, lines that are
+     * no key), which also go with it when it keeps any key. Lines before the first section are section "".
+     */
+    fun filtered(keep: (String, String?) -> Boolean): Ini {
+        val out = mutableListOf<String>()
+        val block = mutableListOf<String>()
+        var cur = ""
+        var whole = keep("", null)
+        var any = false
+        fun flush() { if (whole || any) out.addAll(block); block.clear() }
+        for (line in lines) {
+            val name = sectionName(line)
+            if (name != null) {
+                flush()
+                cur = name; whole = keep(cur, null); any = false
+                block.add(line)
+                continue
+            }
+            val eq = keyEq(line)
+            if (eq == null) block.add(line)
+            else if (keep(cur, line.substring(0, eq).trim().lowercase())) { block.add(line); any = true }
+        }
+        flush()
+        return Ini(out, eol, finalEol || lines.isEmpty())
+    }
+
+    /** This ini with [other]'s lines after its own, a blank line between (ini.rs joined). */
+    fun joined(other: Ini): Ini {
+        val out = lines.toMutableList()
+        if (other.lines.isNotEmpty()) {
+            if (out.isNotEmpty() && out.last().isNotBlank()) out.add("")
+            out.addAll(other.lines)
+        }
+        return Ini(out, eol, finalEol)
+    }
+
     fun text(): String = lines.joinToString(eol) + if (finalEol && lines.isNotEmpty()) eol else ""
 
-    /** Written next to the file under a name of its own (two saves at once never share one) and moved over it in one step, so a crash
-     *  or another save never leaves half a file. Not for an ini loaded from a file that could not be read ([unreadable]). */
+    /** Written in one step ([org.recompia.pkp.FileWrite.atomic]). Not for an ini loaded from a file that could not be read ([unreadable]). */
     fun save(file: File) {
         if (unreadable) {
             android.util.Log.w(org.recompia.pkp.Paths.TAG, "${file.name} could not be read when it was loaded: it is not written back")
             return
         }
-        file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, "${file.name}.${Thread.currentThread().id}.${System.nanoTime()}.tmp")
-        try {
-            tmp.writeText(text())
-            try {
-                java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE)
-            } catch (e: Exception) {
-                if (!tmp.renameTo(file)) file.writeText(text())
-            }
-        } finally {
-            tmp.delete()
-        }
+        org.recompia.pkp.FileWrite.atomic(file, text())
     }
 
     companion object {
+        /** Held by every load-modify-save of the game folder's ini files in the app process (settings, phone defaults, the dump paths,
+         *  the GPU driver, the players' switch), so no edit is lost to another one that read the file before it was saved. */
+        val FILES_LOCK = Any()
+
+        /** An empty ini that [save] writes (a file to be made). */
+        fun empty(): Ini = Ini(mutableListOf(), "\n", true)
+
         /** Throws if the editor loses a line it must keep. The debug fake builder runs it before every fake build. */
         fun selfCheck() {
             val i = parse("; c\r\n[Display]\r\nVsync = 1 ; keep\r\nunknown=x\r\n")

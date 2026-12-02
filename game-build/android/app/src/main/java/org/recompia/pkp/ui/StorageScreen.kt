@@ -36,6 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.recompia.pkp.Paths
 import org.recompia.pkp.R
+import org.recompia.pkp.profiles.PlayerSaves
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -110,7 +111,9 @@ fun StorageScreen(vm: AppViewModel, onBack: () -> Unit) {
         // saves: two separate questions, the second one names what is lost
         "saves" -> Confirm(stringResource(R.string.ui_storage_delete_saves), stringResource(R.string.ui_confirm_saves_1), stringResource(R.string.ui_continue),
             { ask = "saves2" }, { if (ask == "saves") ask = null })
-        "saves2" -> Confirm(stringResource(R.string.ui_confirm_saves_2_title), stringResource(R.string.ui_confirm_saves_2), stringResource(R.string.ui_confirm_saves_2_yes),
+        "saves2" -> Confirm(stringResource(R.string.ui_confirm_saves_2_title),
+            s.savesPlayer?.let { stringResource(R.string.ui_confirm_saves_2_player, it) } ?: stringResource(R.string.ui_confirm_saves_2),
+            stringResource(R.string.ui_confirm_saves_2_yes),
             { vm.deleteSaves() }, { ask = null })
     }
 }
@@ -138,7 +141,8 @@ fun SavesScreen(vm: AppViewModel, onBack: () -> Unit) {
     Page(stringResource(R.string.ui_saves), onBack) {
         GlassCard(Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.ui_saves_body), style = MaterialTheme.typography.bodyLarge, color = Rc.text2)
-            Mono(Paths.saveDir.path + "  " + ctx.size(ui.sizes.saves))
+            ui.sizes.savesPlayer?.let { Text(stringResource(R.string.ui_saves_player, it), style = MaterialTheme.typography.bodyMedium, color = Rc.text2) }
+            Mono((ui.sizes.savesFolder ?: Paths.saveDir.path) + "  " + ctx.size(ui.sizes.saves))
             RcButton(stringResource(R.string.ui_saves_export), { export.launch("recompia-saves-$stamp.zip") }, Modifier.fillMaxWidth().initialFocus(),
                 icon = Icons.Rounded.Upload, kind = Kind.PRIMARY, big = true, enabled = ui.sizes.saves > 0)
             RcButton(stringResource(R.string.ui_saves_import), { import.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
@@ -159,27 +163,29 @@ fun SavesScreen(vm: AppViewModel, onBack: () -> Unit) {
     }
 }
 
-/** Zips the save folder; returns the number of files. */
+/** Zips the save folder, or with players only the active player's save (PlayerSaves); returns the number of files. */
 private fun exportSaves(ctx: Context, uri: Uri): Int {
     val root = Paths.saveDir
-    var n = 0
+    val key = PlayerSaves.activeKey(Paths.dataRoot)
+    val files = if (key != null) PlayerSaves.exportFiles(root, key)
+        else root.walkTopDown().filter { it.isFile }.map { "save/" + it.relativeTo(root).invariantSeparatorsPath to it }.toList()
     (ctx.contentResolver.openOutputStream(uri) ?: error("cannot write $uri")).use { os ->
         ZipOutputStream(os.buffered()).use { zip ->
-            root.walkTopDown().filter { it.isFile }.forEach { f ->
-                zip.putNextEntry(ZipEntry("save/" + f.relativeTo(root).invariantSeparatorsPath).apply { time = f.lastModified() })
+            for ((name, f) in files) {
+                zip.putNextEntry(ZipEntry(name).apply { time = f.lastModified() })
                 f.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
-                n++
             }
         }
     }
-    return n
+    return files.size
 }
 
 /**
  * Unpacks a save zip (from this app or a PC's save folder) into the save folder. The current save first moves to
  * <dataRoot>/save-backup-<time>, so nothing is lost. A leading "save/" folder in the zip is dropped; entries that would land
- * outside the folder are refused. Returns the backup folder.
+ * outside the folder are refused. With players only the active player's save is replaced (PlayerSaves.importInto), by the one
+ * player's save the zip holds; every other player's stays where it is. Returns the backup folder.
  */
 private fun importSaves(ctx: Context, uri: Uri): String {
     val tmp = File(Paths.dataRoot, "save-import.tmp").apply { deleteRecursively(); mkdirs() }
@@ -197,7 +203,18 @@ private fun importSaves(ctx: Context, uri: Uri): String {
     if (files == 0) { tmp.deleteRecursively(); error(ctx.getString(R.string.ui_saves_bad_zip)) }
     val top = tmp.listFiles().orEmpty()
     val content = if (top.size == 1 && top[0].isDirectory && top[0].name.equals("save", true)) top[0] else tmp
-    val backup = File(Paths.dataRoot, "save-backup-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date()))
+    val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
+    val backup = File(Paths.dataRoot, "save-backup-$stamp")
+    val key = PlayerSaves.activeKey(Paths.dataRoot)
+    if (key != null) {
+        try {
+            val src = PlayerSaves.sourceIn(content, key) ?: error(ctx.getString(R.string.ui_saves_no_player_save))
+            PlayerSaves.importInto(Paths.saveDir, key, src, backup, stamp)
+        } finally {
+            tmp.deleteRecursively()
+        }
+        return backup.path
+    }
     if (Paths.saveDir.exists() && !Paths.saveDir.renameTo(backup)) error("cannot move ${Paths.saveDir} to $backup")
     if (!content.renameTo(Paths.saveDir)) { backup.renameTo(Paths.saveDir); error("cannot move the imported save into place") }
     tmp.deleteRecursively()

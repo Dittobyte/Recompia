@@ -107,16 +107,10 @@ object Coop {
 
     /** The launcher's public relay (launcher/src/linkplay-model.js PUBLIC_RELAY): where a new save plays and short codes live. */
     const val PUBLIC_RELAY = "204.216.111.91:47610"
-    private const val BUILT_IN_UID = "000000000000000141434e4852656370"   // profiles.rs: the default user, never a new id
     private val rng = java.security.SecureRandom()
 
-    /** profiles.rs new_uid: 32 hex digits, neither half zero, not the built-in user, not taken. */
-    private fun newUid(taken: Collection<String>): String {
-        while (true) {
-            val u = (0 until 16).joinToString("") { "%02x".format(rng.nextInt(256)) }
-            if (u.take(16) != "0".repeat(16) && u.drop(16) != "0".repeat(16) && u != BUILT_IN_UID && taken.none { it.equals(u, true) }) return u
-        }
-    }
+    /** profiles.rs new_uid, as the players get theirs. */
+    private fun newUid(taken: Collection<String>): String = org.recompia.pkp.profiles.ProfileStore.newUid(taken)
     private fun newRoomCode() = (0 until 16).map { ROOM_ALPHABET[rng.nextInt(32)] }.chunked(4).joinToString("-") { it.joinToString("") }
     private fun cleanName(raw: String) = raw.trim().takeIf { it.isNotEmpty() && it.codePointCount(0, it.length) <= 24 && it.none { c -> c.isISOControl() } }
 
