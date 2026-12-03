@@ -63,6 +63,7 @@ export function createWriter(el, st, draw) {
           await readBack(true).catch((err) => console.error(err));
         }
       });
+      store.writing(queue);   // a change of player waits for it
     }
     draw();
     return queue;

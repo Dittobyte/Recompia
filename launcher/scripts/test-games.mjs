@@ -44,7 +44,7 @@ const rowIds = (id) => sectionsIn(id).flatMap((s) => s.groups.flatMap((g) => g.r
 const all = SECTIONS.flatMap((s) => s.groups.flatMap((g) => g.rows.map((r) => r.id)));
 check(rowIds('recompia').length === all.length, 'Recompia shows every row');
 const co = new Set(rowIds('coop'));
-for (const id of ['online_presence', 'online_name', 'online_events', 'save_dir', 'backup_minutes', 'profiles_note', 'game_clock', 'setup_again', 'game_files', 'repair', 'without_mods', 'channel', 'updates', 'builds', 'steam_game', 'game_dir']) {
+for (const id of ['online_presence', 'online_name', 'online_events', 'save_dir', 'backup_minutes', 'players', 'game_clock', 'setup_again', 'game_files', 'repair', 'without_mods', 'channel', 'updates', 'builds', 'steam_game', 'game_dir']) {
   check(!co.has(id), `Co-op hides ${id}`);
 }
 for (const id of ['window_mode', 'fps_limit', 'quality_preset', 'volume', 'sensitivity', 'prompt_style', 'language', 'version', 'minimize_on_play']) {

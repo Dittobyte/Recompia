@@ -18,7 +18,7 @@ const pictureHtml = (item) => `<span class="ach-pic">${item.picture ? `<img src=
 
 const banner = (kind, ic, text, extra = '') => `<div class="banner ${kind}">${icon(ic)}<div class="grow">${esc(text)}</div>${extra}</div>`;
 
-export async function render(el, _ctx) {
+export async function render(el, ctx) {
   let view = null;        // achievements_view
   let error = '';
   let modsView = null;    // mods_list: the mod's state
@@ -225,6 +225,7 @@ export async function render(el, _ctx) {
     }
   });
 
+  ctx.on((_s, why) => { if (why === 'player') load(); });   // what is earned and the mod's set are the player's (store.playerChanged)
   draw();
   await load();
 }

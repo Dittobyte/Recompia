@@ -1,0 +1,33 @@
+/* Who's playing? (who.js): a full-window screen beside the rail, the launcher's picture behind, the question and one tile per player in
+   the middle. It fits the launcher's smallest window (900 x 440, the rail beside it): the tiles wrap, and with many players the screen
+   scrolls (the view does). With a controller the hint bar along the bottom is kept clear. */
+.who-screen { display: grid; place-items: center; min-height: 100vh; padding: var(--titlebar-h) var(--space-6) var(--space-5); }
+body.pad-nav .who-screen { padding-bottom: calc(var(--padbar-h) + var(--space-3)); }
+.who-card { display: flex; flex-direction: column; align-items: center; gap: var(--space-5); width: min(860px, 100%); }
+.who-card h1 { font-size: var(--text-2xl); text-align: center; text-shadow: 0 2px 12px rgb(0 0 0 / .45); }
+.who-tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-4); width: 100%; }
+
+.btn.player-tile {
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 148px;
+  height: auto;
+  padding: var(--space-5) var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(var(--surface-2), var(--surface-2)), var(--glass-tint);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-highlight), var(--shadow-md);
+}
+.btn.player-tile.primary { background: var(--color-accent); box-shadow: var(--shadow-accent); }
+.player-tile .player-avatar { --avatar: 72px; }
+.player-tile-name { max-width: 100%; font-size: var(--text-md); font-weight: var(--weight-semi); }
+.who-note { text-align: center; }
+.who-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); }
+
+@media (max-height: 520px) {
+  .who-card { gap: var(--space-3); }
+  .who-card h1 { font-size: var(--text-xl); }
+  .btn.player-tile { width: 124px; padding: var(--space-3) var(--space-2); gap: var(--space-2); }
+  .player-tile .player-avatar { --avatar: 54px; }
+}

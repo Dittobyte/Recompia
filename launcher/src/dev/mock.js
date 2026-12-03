@@ -225,7 +225,9 @@ const MOCK_INVITE = { id: 'cmistyisland', members: [{ id: 'z9', name: 'Gary' }, 
 const inviteState = params.get('invite') || 'short';
 const MOCK_SHORT = 'K7Q-M2X';
 const MOCK_LONG_INVITE = 'PKCOOP1.eyJpZCI6IiR7YXJncy5pZH0iLCJuYW1lIjoiSXNsYW5kIiwiYWNjb3VudF91aWQiOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMCIsInJvb21fY29kZSI6Iks3UU0tMlhSQS05RFBILVRWNEUiLCJyZWxheSI6IjE5Mi4wLjIuMTA6NDc2MTAi';
+// &players=<n>: that many players (Who's playing? at start from 2, pages/who.js); &cli=1: the window was opened by `--profile`, so it is skipped
 const mockProfiles = { active: 'default', profiles: [{ id: 'default', name: 'Player', uid: '', nickname: 'Player', net_uid: '' }] };
+for (let i = 1; i < Number(params.get('players') || 1); i++) mockProfiles.profiles.push({ id: `p${i}`, name: `Player ${i + 1}`, uid: '', nickname: `Player ${i + 1}`, net_uid: '' });
 const mockPlayTimes = { default: 13104 };   // 3 h 38 min; a profile added in the mock has none yet
 
 const settings = {
@@ -512,7 +514,7 @@ function handle(cmd, args) {
   if (sc.down && cmd !== 'get_releases') throw 'The launcher backend did not answer.';
   switch (cmd) {
     case 'launcher_state':
-      return { readiness, game_dir: GAME_DIR, default_game_dir: GAME_DIR, managed: false, exe_exists: sc.exe_exists, builds_exe: true, dump: sc.dump, version: sc.version || '0.7.0', updated: !!sc.updated };
+      return { readiness, game_dir: GAME_DIR, default_game_dir: GAME_DIR, managed: false, exe_exists: sc.exe_exists, builds_exe: true, dump: sc.dump, version: sc.version || '0.7.0', updated: !!sc.updated, profile_from_command_line: params.get('cli') === '1' };
     case 'setup_status': return structuredClone(setup);
     case 'game_status': return game;
     case 'get_releases': return { releases: sc.releases ?? (mockChannel === 'experimental' ? [{ ...release('v0.8.1-beta.2', 'Recompia 0.8.1-beta.2 (Testing)', '2026-11-12T12:00:00Z'), prerelease: true }, { ...release('v0.8.1-beta.1', 'Recompia 0.8.1-beta.1 (Testing)', '2026-11-10T12:00:00Z'), prerelease: true }, ...(sc.update ? [NEXT, ...RELEASES] : RELEASES)] : (sc.update ? [NEXT, ...RELEASES] : RELEASES)), update: sc.update && mockChannel !== 'testing' ? { tag: NEXT.tag, name: NEXT.name, url: NEXT.url, size: 148_000_000 } : null };   // Testing offers no update (update.rs Channel::offers_updates)
@@ -638,7 +640,7 @@ function handle(cmd, args) {
     case 'coop_play': console.info('[mock] co-op play', args); return runPlay();
     case 'profiles_list': return structuredClone(mockProfiles);
     case 'profiles_play_time': return { ...mockPlayTimes };
-    case 'profile_add': mockProfiles.profiles.push({ id: `p${mockProfiles.profiles.length}`, name: args.name, uid: '', nickname: args.name, net_uid: '' }); return structuredClone(mockProfiles);
+    case 'profile_add': mockProfiles.profiles.push({ id: `p${Date.now().toString(36)}`, name: args.name, uid: '', nickname: args.name, net_uid: '' }); return structuredClone(mockProfiles);
     case 'profile_rename': mockProfiles.profiles.find((p) => p.id === args.id).name = args.name; return structuredClone(mockProfiles);
     case 'profile_remove': mockProfiles.profiles = mockProfiles.profiles.filter((p) => p.id !== args.id); mockProfiles.active = 'default'; return structuredClone(mockProfiles);
     case 'profile_select': mockProfiles.active = args.id; return structuredClone(mockProfiles);

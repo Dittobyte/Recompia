@@ -9,6 +9,7 @@ import { backupDetail, backupText } from '../backups.js';
 import { pickerChannel, pickerVersion } from '../version-picker.js';
 import { pickerNote } from '../../version-model.js';
 import { getPacks } from '../../themes.js';
+import { choiceName } from '../../players-model.js';
 
 let lastSection = 'display';   // coming back to Settings lands where the player was
 
@@ -31,8 +32,6 @@ export function createState({ dump, cfg, dlss, overview, promptIcons }, ctx) {
     promptIcons,          // pack entry -> image URL for the Button icons preview (prompt-icons.js), null without an icon pack
     gameDir: dump.game_dir,
     sources: [],
-    profiles: { active: 'default', profiles: [] },
-    playTimes: {},        // profile id -> seconds played (play_time.rs), only the profiles that have one
     repairBackup: null,   // the last repair's backup (name, files), when Undo has something to put back
     backups: null,        // savebackup.rs Status: the settings, how many copies and the newest
     steamBusy: false,
@@ -66,8 +65,7 @@ export function env(st) {
     repack: s.repack,
     taskBusy: !!s.task || s.starting,
     saveSources: st.sources,
-    profiles: st.profiles,
-    playTimes: st.playTimes,
+    playerName: choiceName(s.players),   // with two or more players, whose values the player rows show (players-model.js)
     repairBackup: st.repairBackup,
     backups: st.backups,
     backupLine: backupText(st.backups),

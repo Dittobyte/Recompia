@@ -12,7 +12,6 @@ import { readIni, viewOf } from '../linkplay-model.js';
 import { onlineOn, setOnline } from '../online.js';
 import { chip as accountChipOf } from '../cloud-signin-model.js';
 import { readAccount } from '../cloud-signin.js';
-import { reloadThemes } from '../themes.js';
 import { formatDate, highlights, parseReleaseName } from '../markdown.js';
 import { playTimeLine } from '../play-time-model.js';
 import { loadPicker, onPicker, onPickerChange, pickerHtml } from './version-picker.js';
@@ -195,12 +194,11 @@ export function render(el, ctx) {
 
   // a settings file that cannot be read just leaves the chip out
   let linkChip = '';
-  let profileChip = '';
   let timeChip = '';
   let onlineChip = '';
   let accountChip = '';
   const discordChip = `<button class="chip on-art" id="discord-chip">${icon('globe')}Discord</button>`;
-  const drawChips = () => { part('link').innerHTML = onlineChip + accountChip + profileChip + timeChip + linkChip + discordChip; };
+  const drawChips = () => { part('link').innerHTML = onlineChip + accountChip + timeChip + linkChip + discordChip; };
   // online presence (online.js): first among the chips so it is seen; one click switches it, the same key as Settings > Game and the
   // game's own Settings (Online tab), so a change made in the game shows here the next time Home is drawn
   const drawOnline = (on) => {
@@ -220,46 +218,38 @@ export function render(el, ctx) {
     }
   }
   // the online account (cloud-signin.js): shown only while Cloud Islands are switched on (Settings > Game > Online); it opens the sign-in
-  // screen. It is the playing profile's: read again after a pick below (Settings' Profiles list draws Home anew on the way back)
+  // screen. It is the playing player's (cloud_account.rs device_dir): read again when another player plays (below)
   const drawAccount = (st) => { accountChip = accountChipOf(st, icon); drawChips(); };
   drawChips();
-  readAccount().then(drawAccount);
-  api.readSettings().then((data) => {
+  const loadSettings = () => api.readSettings().then((data) => {
     linkChip = `<button class="chip on-art" id="link-chip">${icon('link')}${esc(t('Link Play: {mode}', { mode: LINK_PLAY_LABEL[viewOf(readIni(data.pkp))] }))}</button>`;
     online = onlineOn(data.pkp);
     drawOnline(online);
   }).catch((e) => console.warn('read_settings', e));
-  // with more than one profile the player picks who plays here; the choice is the Settings > Saves list
-  const profileSelect = (list, busy) => `<select class="chip on-art" id="profile-pick" aria-label="${esc(t('Profile'))}" ${busy ? 'disabled' : ''}>${
-    list.profiles.map((p) => `<option value="${esc(p.id)}" ${p.id === list.active ? 'selected' : ''}>${esc(t('Profile: {name}', { name: p.name }))}</option>`).join('')}</select>`;
-  // the play time is the active profile's save's, as the game counted it; a save not played since that count began shows none
-  const loadProfiles = () => Promise.all([api.profilesList(), api.profilesPlayTime().catch(() => ({}))]).then(([list, times]) => {
-    profileChip = list.profiles.length > 1 ? profileSelect(list, ['starting', 'running', 'finishing'].includes(gamePhase(store.state.game))) : '';
-    const played = playTimeLine(times, list.active);
+  // the play time is the active player's save's, as the game counted it; a save not played since that count began shows none. Who plays
+  // is the rail's switcher (main.js), so Home has no pick of its own
+  const loadTime = () => api.profilesPlayTime().then((times) => {
+    const played = playTimeLine(times, store.state.players?.active);
     timeChip = played ? `<span class="chip on-art">${icon('clock')}${esc(played)}</span>` : '';
     drawChips();
-  }).catch((e) => console.warn('profiles_list', e));
-  loadProfiles();
-  // the game writes its play time while it runs: read it again once the game has ended (the profile pick is enabled again then too)
+  }).catch((e) => console.warn('profiles_play_time', e));
+  /** Everything on Home that is the player's: read at start and again when another player plays (store.playerChanged). */
+  const loadPlayer = () => {
+    readAccount().then(drawAccount);
+    loadSettings();
+    loadTime();
+  };
+  loadPlayer();
+  // the game writes its play time while it runs: read it again once the game has ended
   let lastPhase = gamePhase(store.state.game);
-  ctx.on((s) => {
+  ctx.on((s, why) => {
+    if (why === 'player') loadPlayer();
     const phase = gamePhase(s.game);
     if (phase === lastPhase) return;
-    if (lastPhase === 'running' || lastPhase === 'finishing') loadProfiles();
+    if (lastPhase === 'running' || lastPhase === 'finishing') loadTime();
     lastPhase = phase;
   });
-  el.addEventListener('change', async (e) => {
-    if (onPickerChange(e.target)) return;
-    if (e.target.id !== 'profile-pick') return;
-    try {
-      await api.profileSelect({ id: e.target.value });
-      await reloadThemes();   // the theme is the player's (config.rs PLAYER_FIELDS)
-    } catch (err) {
-      toast(errText(err), 'error');
-    }
-    loadProfiles();
-    readAccount().then(drawAccount);   // each player has their own sign-in (cloud_account.rs device_dir)
-  });
+  el.addEventListener('change', (e) => onPickerChange(e.target));
 
   ctx.on(draw);
   draw(store.state);

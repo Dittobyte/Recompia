@@ -202,9 +202,10 @@ pub fn window_profile(args: &[String]) -> Result<Option<String>, String> {
 }
 
 /// The window start's `--profile` (window_profile) made the active profile before the page loads, as a pick on the Profiles page
-/// does, so Home and Profiles show it. Err: why not (unknown name, the game runs); the active profile is unchanged then.
-pub fn select_window_profile(args: &[String]) -> Result<(), String> {
-    let Some(name) = window_profile(args)? else { return Ok(()) };
+/// does, so Home and Profiles show it. Ok(true): a profile was selected; Ok(false): the start named none. Err: why not (unknown name,
+/// the game runs); the active profile is unchanged then.
+pub fn select_window_profile(args: &[String]) -> Result<bool, String> {
+    let Some(name) = window_profile(args)? else { return Ok(false) };
     guard::idle_without_app(PROFILE_GAME_RUNNING)?;
     // the window's own game folder (config::game_dir: an unreadable launcher.json gives the defaults)
     let dir = paths::game_dir_of(&config::load_config_from_disk().unwrap_or_default());
@@ -213,7 +214,7 @@ pub fn select_window_profile(args: &[String]) -> Result<(), String> {
     if let Err(e) = mods::refresh_plan(&dir) {
         eprintln!("mods plan: {e}");
     }
-    Ok(())
+    Ok(true)
 }
 
 fn absolute(path: &Path) -> Result<PathBuf, String> {
@@ -414,7 +415,7 @@ mod tests {
         // no mode flag: dispatch leaves these to the window
         assert_eq!(dispatch(&args(&["--profile", "default"])), None);
         assert_eq!(dispatch(&args(&["--updated", "--profile=Jake"])), None);
-        assert_eq!(select_window_profile(&args(&["--updated"])), Ok(()));
+        assert_eq!(select_window_profile(&args(&["--updated"])), Ok(false));
     }
 
     #[test]
