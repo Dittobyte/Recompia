@@ -22,7 +22,9 @@
 //      0xd52), where R1 is spent and its action is the walk (0xdc3, the contents command 0x12cb40 -> 0x11a544): the walk is issued
 //      again with R1's own words (a walk issued while the character was held as an escort, or ended by a talk on the way, stays lost).
 //   T  a spent record's story talk not in place (shape_talks; the saves of 0.22.2 and older, where a member's run never made its
-//      0x7da on the authority). Its action list is read with pkp_contents_actions.h (all lengths), not the table below.
+//      0x7da on the authority). Its action list is read with pkp_contents_actions.h (all lengths), not the table below. A talk in
+//      place whose scene already played while records of its content still wait is only logged ("held story talk": the waiting
+//      records and their condition words), once a session.
 //
 // When: once per area entry, kAfter seconds after the area settled (the contents' arming and the spawns ran), at a safe moment (no
 // talk, group move, event or stage-change request, the scheduler can take a notice), and only on the acting authority. Every
@@ -322,6 +324,8 @@ void drain_scenes(::Ctx* c) {
     }
 }
 
+std::string cond_text(uint64_t cond);   // below, with shape T's texts
+
 // E: a listed record waits on a notice whose fact is already true.
 struct Listener {
     uint32_t arg;
@@ -383,8 +387,20 @@ void post_notices(::Ctx* c, uint64_t sc, uint64_t list, uint64_t notice, const c
         const uint32_t before = guest::rd<uint32_t>(sc + list + layout::kContentsListCount);
         guest::call(c, base() + notice, sc, l.arg);
         const uint32_t after = guest::rd<uint32_t>(sc + list + layout::kContentsListCount);
-        rec.out("posted the game's own notice (0x%llx): the list holds %u -> %u records", static_cast<unsigned long long>(notice),
-                before, after);
+        // Still listed after the post: the notice ran nothing for it (another leaf of its AND is false), and every session's first
+        // area entry posts it again. Its condition words name that leaf (6.8: a repost on each load is a "replays on reload" suspect).
+        uint64_t still = 0;
+        contentslists::each_record(sc, list, [&](uint64_t r) {
+            uint32_t m = 0;
+            if (listed_content(sc, r, &m) != l.content || guest::rd<uint32_t>(r + layout::kContentsRecId) != l.record) return false;
+            still = r;
+            return true;
+        });
+        rec.out("posted the game's own notice (0x%llx): the list holds %u -> %u records; record %u %s", static_cast<unsigned long long>(notice),
+                before, after, l.record,
+                still ? journal::fmt("still listed (ran nothing; posted again on every session's first scan), its condition: %s",
+                                     cond_text(guest::rd<uint64_t>(still + layout::kContentsRecCond)).c_str()).c_str()
+                      : "left the list");
     }
 }
 
@@ -491,6 +507,44 @@ std::string ids_text(const std::vector<uint32_t>& ids) {
     return t;
 }
 
+// A record's condition words as hex (an AND / OR node: its body; a lone leaf: kCondWords), for a log line to name the leaf it waits on.
+constexpr uint64_t kCondWords = 24;
+std::string cond_text(uint64_t cond) {
+    if (!guest::ok(cond, 16)) return "unreadable";
+    const uint32_t top = guest::rd<uint32_t>(cond);
+    uint64_t words = kCondWords;
+    if (top == layout::kContentsCondAnd || top == layout::kContentsCondOr) words = std::min<uint64_t>(4 + guest::rd<uint32_t>(cond + 12), kCondWords);
+    if (!guest::ok(cond, words * 4)) return "unreadable";
+    std::string t;
+    for (uint64_t k = 0; k < words; ++k) t += journal::fmt(k ? " %x" : "%x", guest::rd<uint32_t>(cond + k * 4));
+    return t;
+}
+
+// A story talk in place whose scene already played, while records of its content still wait: the character repeats that scene
+// until a waiting record runs (the legendary's idle talk with quest 545 open, #1127 follow-up). Logged once a session per talk so the
+// next tester log names the record and the leaf the story waits on (6.8: the "talk replays" report's cause is not proven).
+void held_talk_note(const Pool& p, size_t from, size_t to, uint16_t content, uint16_t who, uint16_t scene) {
+    if (!contents::scene_known(scene) || !contents::scene_played(scene)) return;
+    const uint64_t key = key_of('H', content, who);
+    if (acted(key)) return;
+    std::string waiting;
+    size_t n = 0;
+    for (size_t i = from; i < to; ++i) {
+        const Rec& r = p.recs[i];
+        if (r.spent) continue;
+        ++n;
+        if (n <= 6)
+            waiting += journal::fmt("%s[record %u mode %u: %s]", waiting.empty() ? "" : " ", r.id, r.mode,
+                                    cond_text(guest::rd<uint64_t>(r.addr + layout::kContentsRecCond)).c_str());
+    }
+    if (!n) return;   // every record of the content ran: the talk is the content's last word
+    mark(key);
+    journal::Rec rec(journal::Area::Sync, "held story talk");
+    rec.in("content %u character %u talks scene %u, which already played (a repeat on every press); %zu record(s) of the content "
+           "still wait: %s%s", content, who, scene, n, waiting.c_str(), n > 6 ? " ..." : "")
+        .out("left as the game has it: the story moves when a waiting record runs (its condition words above, kind first)");
+}
+
 void talks_of_content(::Ctx* c, uint64_t sc, const Pool& p, size_t from, size_t to, size_t& found, size_t& repaired) {
     const uint16_t content = p.recs[from].content;
     std::vector<Ran> rs;
@@ -548,7 +602,11 @@ void talks_of_content(::Ctx* c, uint64_t sc, const Pool& p, size_t from, size_t 
         for (const Ran& r : rs)
             for (const auto& [w, s] : r.talks)
                 if (w == who && s == scene && std::find(setters.begin(), setters.end(), r.id) == setters.end()) setters.push_back(r.id);
-        if (final_scene < 0 || (agree && final_scene == scene)) continue;   // in place: nothing to do, on every load
+        if (final_scene < 0) continue;
+        if (agree && final_scene == scene) {   // in place: nothing to do, on every load
+            held_talk_note(p, from, to, content, who, scene);
+            continue;
+        }
         ++found;
         journal::Rec rec(journal::Area::Sync, "save repair");
         rec.in("shape T: content %u character %u talks scene %u (content %u); spent records with its talk steps: last %s (scene%s %d), "
