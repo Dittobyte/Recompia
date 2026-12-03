@@ -384,6 +384,14 @@ void member_tick() {
         const bool sent = link::to_authority(wire::Type::Intent, w.take());
         if (!sent) break;   // kept for the next frame
         const bool first = o.sent_at == 0, quiet = o.acked && o.asked_end;
+        // The send hold's cap ran out with this player's talk still held (0.22.4: a story order waited the whole 30 s on the member
+        // before the authority saw it): the talk's end was not seen, or the talk really lasted this long.
+        if (first && row && row->after_talk && talk::talking())
+            NXLOG_W(kTag, "Co-op intents: seq=%u %s (a=%u b=0x%x) sent after %.1f s held for this player's talk, which is still held "
+                    "here: the %.0f s cap ran out", o.it.seq, name_of(o.it.kind), o.it.a, o.it.b, now - o.made_at, kSendWait);
+        else if (first && row && row->after_talk && now - o.made_at >= 1.0)
+            NXLOG_I(kTag, "Co-op intents: seq=%u %s (a=%u b=0x%x) sent %.1f s after it was made (held for this player's talk)", o.it.seq,
+                    name_of(o.it.kind), o.it.a, o.it.b, now - o.made_at);
         o.sent_at = now;
         if (quiet) continue;   // asked for its end again: logged the first time only
         if (o.acked) o.asked_end = true;

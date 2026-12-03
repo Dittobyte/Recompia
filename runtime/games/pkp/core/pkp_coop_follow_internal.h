@@ -64,6 +64,17 @@ struct Refused {
     double line_at = 0.0;
 };
 
+// The authority: a member's invite (RequestPartyNPC join) watched for kJoinWatch seconds after it, so the log says whom the creature
+// follows here and how far it is from the asker's player (pkp_coop_follow_leave.cpp).
+struct Join {
+    uint16_t actor;     // the creature's actor id
+    uint16_t data;      // its data id
+    uint16_t player;    // the asker's player here (the leader the join was made for)
+    uint8_t asker;      // the asker's member index
+    double at;          // when the join was handled
+    double line_at;     // the watch's last line
+};
+
 struct State {
     std::vector<Ask> asks;          // a member's asks not answered by the record yet
     std::vector<Escort> escorts;    // the authority: the record; a member: the authority's last copy
@@ -81,6 +92,7 @@ struct State {
     // of the creature, so a repeat is counted and logged with the next line of its key (at most every kRefusedLineGap).
     std::unordered_map<uint64_t, Refused> refused;
     std::unordered_map<uint64_t, double> kept;   // the leave guard's lines by (creature, caller): one per kRefusedLineGap
+    std::vector<Join> joins;        // the authority: members' invites still watched
 };
 State& st();
 
@@ -88,6 +100,8 @@ State& st();
 inline bool valid_id(uint16_t id) { return !(id & 0x800) && static_cast<uint32_t>((id >> 12) - 1) <= 3; }
 
 uint64_t player_manager();
+// The actor of this u16 actor id here (0x281360), or 0.
+uint64_t actor_by_id(::Ctx* c, uint16_t id);
 // The actor id of the player this process's copy of the creature (&u16 actor id) follows, or 0 when it follows nobody here.
 uint16_t leader_here(::Ctx* c, uint64_t npc);
 // The session's player characters here: the actor id of the one with member index `index` (0: none), and the member index of the
@@ -121,6 +135,9 @@ const char* live_name(lease::Live l);   // "on", "over", "unknown"
 
 // The asks and the leader's word (pkp_coop_follow_asks.cpp). ask: a member's ask, sent at the next send_asks() and again until the
 // record answers it; settle_asks: the record arrived, the asks it answers end.
+// The members' invites (pkp_coop_follow_leave.cpp): the authority's lines on whom each invited creature follows after the join.
+void watch_joins(::Ctx* c, double now);
+
 bool dismissed(::Ctx* c, uint16_t data, const char* how);
 void ask(uint16_t data, Op op, uint8_t slot, uint16_t content);
 void send_asks();

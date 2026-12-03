@@ -42,9 +42,23 @@
 //   is the sender's member index. The asker's player is the session player character (player manager +0x30..+0x48) whose member
 //   index (u8 +0x5a38) is that; the leader's is the one whose actor id (+0x27fe) leads the creature. Both found and different:
 //   refused, as handled (returns 0, so it is not sent again) and logged. Anything that cannot be told apart is the game's own.
+// A member's invite (+0x38 != 0, the visitor arm of 0x657a20 at 0x659618..: "Follow me", reached from 0x404ea8) is the same message:
+// +0x34 is the member's own actor id for its own player, and the host's join arm hands it to 0x657a20 as the leader unchanged. The
+// player ids seen in the logs are 0x1001 + member index on every process, so it names the asker's player here too; the join stays
+// the game's. On the authority in the session each join is logged (the message's leader against the asker's player found by member
+// index w21; a difference is a warning) and watched (watch_joins) for kJoinWatch s at the module's looks: whom the creature follows
+// here and where the players are. A 0.22.5 report (three players: a member's invited creature swam straight off toward the third
+// player, while followers in a 0.22.4 three-player session followed their inviter) is what these lines are for.
 #include "core/pkp_coop_follow_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_journal.h"
+#include "core/pkp_layout.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <string>
+#include <vector>
 
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
@@ -64,7 +78,65 @@ constexpr uint64_t kLeaveCall = 0x2a1ea8;   // 0x659588's return into 0x2a1dc0 (
 constexpr uint64_t kDown = 0x2d9258;        // 0x659588's return into 0x2d90c0: the player is down, every follower leaves
 constexpr uint64_t kPartyCall = 0x547ab8;   // the receive entry's return from a handler (blr at 0x547ab4)
 constexpr int kSenderReg = 21;              // there: w21 = the sender's member index
+constexpr uint64_t kMsgLeader = 0x34;       // RequestPartyNPC + : u16 the leader as the sender sees it (its own player for a join)
 constexpr uint64_t kMsgNpc = 0x36, kMsgJoin = 0x38, kMsgHome = 0x3a;   // RequestPartyNPC + : u16 creature, u8 join, u8 home-navi
+constexpr uint64_t kMsgFlag = 0x39;         // RequestPartyNPC + : u8 the invite's w3 & 1 (0x657a20's flag, passed on by the join arm)
+constexpr double kJoinWatch = 30.0;         // a member's invite is watched this long after the join
+constexpr double kJoinLineEvery = 5.0;      // and logged this often while watched
+constexpr size_t kJoinsWatched = 8;
+
+// A player character's position here, for the lines ("(x, y, z)", or "no position").
+std::string player_at(::Ctx* c, uint16_t id) {
+    const uint64_t ch = actor_by_id(c, id);
+    if (!ch || !guest::ok(ch + layout::kPosition, 12)) return "no position";
+    return journal::fmt("(%.0f, %.0f, %.0f)", guest::rd<float>(ch + layout::kPosition), guest::rd<float>(ch + layout::kPosition + 4),
+                        guest::rd<float>(ch + layout::kPosition + 8));
+}
+
+float player_distance(::Ctx* c, uint16_t a, uint16_t b) {
+    const uint64_t pa = actor_by_id(c, a), pb = actor_by_id(c, b);
+    if (!pa || !pb || !guest::ok(pa + layout::kPosition, 12) || !guest::ok(pb + layout::kPosition, 12)) return -1.0f;
+    float d2 = 0.0f;
+    for (uint64_t i = 0; i < 12; i += 4) {
+        const float d = guest::rd<float>(pa + layout::kPosition + i) - guest::rd<float>(pb + layout::kPosition + i);
+        d2 += d * d;
+    }
+    return std::sqrt(d2);
+}
+
+// A member's invite, on the authority (the file's account): logged and watched; the game's join runs.
+int on_party_join(::Ctx* c, uint64_t msg) {
+    if (!guest::ok(msg + kMsgLeader, 2)) return 0;
+    const uint32_t asker = static_cast<uint32_t>(c->x[kSenderReg]);
+    const uint64_t npc = msg + kMsgNpc;
+    const uint16_t named = guest::rd<uint16_t>(msg + kMsgLeader), actor = guest::rd<uint16_t>(npc);
+    const uint16_t data = data_of(c, npc);
+    const uint16_t before = leader_here(c, npc);
+    const Players p = players(asker, named);
+    const unsigned flag = guest::rd<uint8_t>(msg + kMsgFlag);
+    if (asker > kIndexMax || !p.of_index) {
+        NXLOG_I(kTag, "Co-op follow: member %u invites character %u (actor 0x%x, flag %u, led here by 0x%x); the message names player "
+                "0x%x (member %d here); the asker's player is not here: the game's own join with the message's leader", asker, data,
+                actor, flag, before, named, p.index_of);
+        return 0;
+    }
+    const std::string at = player_at(c, p.of_index);
+    if (p.of_index != named) {
+        NXLOG_W(kTag, "Co-op follow: member %u invites character %u (actor 0x%x, flag %u, led here by 0x%x); the message names player "
+                "0x%x, which here is %s%d at %s, not the asker's player 0x%x at %s: the game's join leads it to the message's player",
+                asker, data, actor, flag, before, named, p.index_of < 0 ? "no player, member " : "member ", p.index_of,
+                player_at(c, named).c_str(), p.of_index, at.c_str());
+    } else {
+        NXLOG_I(kTag, "Co-op follow: member %u invites character %u (actor 0x%x, flag %u, led here by 0x%x) to follow its player 0x%x at "
+                "%s: the message names that player, the game's own join", asker, data, actor, flag, before, named, at.c_str());
+    }
+    std::vector<Join>& joins = st().joins;
+    joins.erase(std::remove_if(joins.begin(), joins.end(), [&](const Join& j) { return j.actor == actor; }), joins.end());
+    if (joins.size() >= kJoinsWatched) joins.erase(joins.begin());
+    const double now = qpc::seconds();
+    joins.push_back(Join{actor, data, p.of_index, static_cast<uint8_t>(asker), now, now});
+    return 0;
+}
 
 // The caller of 0x2a1dc0 (TANGROWTH-FOLLOW-RE 2), by its return.
 const char* leave_caller(uint64_t ret) {
@@ -174,7 +246,8 @@ int on_party_request(::Ctx* c) {
     if (!link::in_session() || !link::is_authority() || c->x[30] != base() + kPartyCall) return 0;
     const uint64_t msg = c->x[0];
     if (!guest::ok(msg + kMsgNpc, kMsgHome - kMsgNpc + 1)) return 0;
-    if (guest::rd<uint8_t>(msg + kMsgHome) || guest::rd<uint8_t>(msg + kMsgJoin)) return 0;   // a home-navi or a join: the game's
+    if (guest::rd<uint8_t>(msg + kMsgHome)) return 0;   // a home-navi: the game's
+    if (guest::rd<uint8_t>(msg + kMsgJoin)) return on_party_join(c, msg);
     const uint64_t npc = msg + kMsgNpc;
     const uint16_t leader = leader_here(c, npc);
     if (!leader) return 0;   // it follows nobody here: the handler's own leader test returns
@@ -202,6 +275,30 @@ int on_party_request(::Ctx* c) {
     r.repeats = 0;
     r.line_at = now;
     return 1;
+}
+
+void watch_joins(::Ctx* c, double now) {
+    std::vector<Join>& joins = st().joins;
+    for (size_t i = 0; i < joins.size();) {
+        Join& j = joins[i];
+        const bool last = now - j.at >= kJoinWatch;
+        if (last || now - j.line_at >= kJoinLineEvery) {
+            j.line_at = now;
+            const uint64_t sp = guest::scratch(c, 0x40);
+            guest::wr<uint16_t>(sp, j.actor);
+            const uint16_t leader = leader_here(c, sp);
+            const uint64_t creature = actor_by_id(c, j.actor);
+            const std::string other = leader && leader != j.player
+                ? journal::fmt(" at %s, %.0f from the asker", player_at(c, leader).c_str(), player_distance(c, leader, j.player))
+                : std::string();
+            NXLOG_I(kTag, "Co-op follow: member %u's invite of character %u (actor 0x%x), %.0f s after the join: %s; follows %s0x%x%s (the "
+                    "asker's player 0x%x is at %s)%s", j.asker, j.data, j.actor, now - j.at, creature ? "here" : "not in this stage here",
+                    leader == j.player ? "the asker's player " : leader ? "another player, " : "nobody, ", leader, other.c_str(), j.player,
+                    player_at(c, j.player).c_str(), last ? "; no longer watched" : "");
+        }
+        if (last) joins.erase(joins.begin() + static_cast<std::ptrdiff_t>(i));
+        else ++i;
+    }
 }
 
 }  // namespace nxrt::games::pkp::coop::follow

@@ -416,6 +416,14 @@ State& st() {
 
 uint64_t player_manager() { return guest::rd<uint64_t>(base() + layout::kPlayerManager); }
 
+uint64_t actor_by_id(::Ctx* c, uint16_t id) {
+    const uint64_t pm = player_manager();
+    if (!pm || !valid_id(id)) return 0;
+    const uint64_t sp = guest::scratch(c);
+    guest::wr<uint16_t>(sp + 0x10, id);
+    return guest::call(c, base() + kActorById, pm, sp + 0x10, 0, 0, 0, sp);
+}
+
 uint16_t leader_here(::Ctx* c, uint64_t npc) {
     const uint64_t pm = player_manager();
     if (!pm) return 0;
@@ -707,6 +715,7 @@ void tick(::Ctx* c, bool in_game) {
         }
     }
     keep_owners(s);
+    if (look) watch_joins(c, now);   // a safe moment: its lines read the creature's leader through the game
     if (s.unmarked) save_marks(s);
     if (s.loaded && s.dirty && link::member_count() && now - s.sent_at >= kSendEvery) send_record(s);
 }

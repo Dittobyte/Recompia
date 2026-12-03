@@ -1465,7 +1465,8 @@ int on_story_leave(::Ctx* c);
 // for a creature with a leader. In a session an escort that follows nobody here is released as on_story_leave does. Returns 0.
 int on_story_release(::Ctx* c);
 // The hook site (pkp_coop.cpp): entry 0x5519bc, the host's RequestPartyNPC handler. On the authority in the session a member's leave
-// of a creature another player leads is refused as handled (x0 = 0, returns 1); 0 elsewhere (the game's handler runs).
+// of a creature another player leads is refused as handled (x0 = 0, returns 1); a member's invite (join) is logged and watched and
+// the game's join runs (returns 0); 0 elsewhere (the game's handler runs).
 int on_party_request(::Ctx* c);
 // The messages (pkp_coop_link.cpp): a member's story follow (the creature becomes the asker's escort), the leading member's
 // release, and on a member the authority's escort record.

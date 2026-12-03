@@ -249,7 +249,7 @@ enum class Site : uintptr_t {
     StoryLeave,       // the story's own leave: the story releases an escort
     StoryRelease,     // the scripted release before it: an escort that follows nobody is released too
     PartyRequest,     // the host's RequestPartyNPC handler: a member's leave of a creature another player leads is refused, so a
-                      // teammate's leave only ever takes its own follower
+                      // teammate's leave only ever takes its own follower; a member's invite is logged and watched
     // ---- a member's story orders (pkp_coop_orders.cpp) ----
     StoryOrder,       // a contents action that orders a character (walk, place, pose, join): on a member, one of a record of its
                       // own claims is made on the authority, where the character's AI runs
