@@ -27,6 +27,10 @@
 </p>
 
 <p align="center">
+  <a href="https://recomplauncher.com/game/recompia"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+</p>
+
+<p align="center">
   <b><a href="https://github.com/Dittobyte/Recompia/releases">Releases</a></b> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
