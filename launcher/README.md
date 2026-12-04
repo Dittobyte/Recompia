@@ -120,7 +120,8 @@ Recompia --host [relay options]
 They run without the launcher window and without launcher update checks: for terminals, scripts and your own shortcuts
 (`--play --profile Jake`: one shortcut per player).
 
-RecompLauncher runs `--set-up` as its setup step (`game-build/release_b/recomplauncher.json`); its Play opens the window. An install
+RecompLauncher runs `--set-up` as its setup step and `--play` for its Play (`game-build/release_b/recomplauncher.json`), so Play starts
+the game without the window; with Easy Setup skipped for the game, its Play opens the window as before. An install
 it keeps has its own `launcher.json` in `RECOMPLAUNCHER_DATA`, copied once from the shared one.
 
 ## Release model (b): pkp.exe built on the player's PC
