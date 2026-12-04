@@ -14,7 +14,7 @@ One mode per start. Without one, the window opens.
 |---|---|---|
 | *(none)* | Opens the launcher window. With `--profile <name>` it opens with that profile selected; Play and the update check are as always. | |
 | `--play` | Starts singleplayer with your mods, without the window, after the same checks as Play. Waits for the game to close. | the game's exit code; 1 if it could not start |
-| `--set-up` | Builds the game and its shaders from your game files, without the window. Prints `progress <0..1> <text>` lines. | 0 done, 1 failed (the reason is the last line) |
+| `--set-up` | Builds the game and its shaders from your game files, without the window. Prints `progress <0..1> <text>` lines. Under RecompLauncher (`RECOMPLAUNCHER=1`), a `--dump=` or `--dlc=` file that is itself wrong also prints `wrong-input game <reason>` or `wrong-input dlc1 <reason>` before the reason. | 0 done, 1 failed (the reason is the last line) |
 | `--host` | Runs the Link Play relay alone, no window, until Ctrl+C. Listens on port 47610 by default. | 0 |
 | `--help` (`-h`) | Prints the options. | 0 |
 

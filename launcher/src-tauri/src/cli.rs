@@ -170,7 +170,12 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
                     cli_progress::print(100, &message);
                     0
                 }
-                Err(message) => {
+                Err(SetupFailure { input, message }) => {
+                    // RecompLauncher's setup step format (its docs/SETUP-INPUTS.md): the row of the wrong file, which the player
+                    // picks again. The ids are recomplauncher.json's, so only under that launcher.
+                    if let Some(id) = input.filter(|_| crate::managed::by_recomplauncher()) {
+                        println!("wrong-input {id} {}", cli_progress::one_line(&message));
+                    }
                     println!("Setup failed: {}", cli_progress::one_line(&message));
                     1
                 }
@@ -226,38 +231,69 @@ fn install(game: Option<PathBuf>) -> Result<(PathBuf, Config), String> {
     Ok((absolute(&dir)?, cfg))
 }
 
+/// The ids of the files RecompLauncher passes as `--dump=` and `--dlc=` (game-build/release_b/recomplauncher.json `inputs`, a test
+/// keeps them in step).
+const GAME_INPUT: &str = "game";
+const DLC_INPUT: &str = "dlc1";
+
+/// Why `--set-up` stopped. `input`: the file the player picked is itself wrong (not found, not a package, another game's, still
+/// encrypted), named by its recomplauncher.json id; None for every other failure (disk, cancel, the build).
+#[derive(Debug)]
+struct SetupFailure {
+    input: Option<&'static str>,
+    message: String,
+}
+
+impl From<String> for SetupFailure {
+    fn from(message: String) -> Self {
+        Self { input: None, message }
+    }
+}
+
+/// A failure that is the fault of the file picked for `input`.
+fn wrong(input: &'static str) -> impl FnOnce(String) -> SetupFailure {
+    move |message| SetupFailure { input: Some(input), message }
+}
+
 /// `--set-up`: the window's "choose game files" (unpacking a package into `<game>/nup_dump`, saving the choice) when `--dump=`
 /// names one, the add-on when `--dlc=` does, then Set up. Without `--dump=` the saved choice is used: RecompLauncher runs it so
 /// after the player has deleted the package (`keeps_copy` in recomplauncher.json), and the unpacked copy is still there.
-fn set_up(options: InstallArgs, out: &Output) -> Result<String, String> {
+fn set_up(options: InstallArgs, out: &Output) -> Result<String, SetupFailure> {
     let (dir, mut cfg) = install(options.game)?;
     let cancelled = || CANCEL.load(Ordering::SeqCst);
     if let Some(path) = options.dump {
         let path = absolute(&path)?;
+        if !path.exists() {
+            return Err(wrong(GAME_INPUT)(format!("{} was not found.", path.display())));
+        }
         let dump_dir = if path.is_dir() {
             path
         } else if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("nup") || ext.eq_ignore_ascii_case("nx")) {
+            // the package's own faults (not one, damaged index, no game in it) before anything is written
+            unpack::check(&path).map_err(wrong(GAME_INPUT))?;
             out.report("import", 0, 0, "Unpacking your game files...");
             unpack::import_package(&dir, &path, &mut |done, total, _| {
                 out.report("import", done, total, "Unpacking your game files...");
             }, &cancelled)?
         } else {
-            return Err(format!("Choose a .nup or .nx game package or a dump folder. {} is not one of these.", path.display()));
+            return Err(wrong(GAME_INPUT)(format!("Choose a .nup or .nx game package or a dump folder. {} is not one of these.", path.display())));
         };
         if cancelled() {
-            return Err(unpack::CANCELLED.into());
+            return Err(unpack::CANCELLED.to_string().into());
         }
         out.report("import", 1, 1, "Checking your game files...");
-        dump::save_choice(&dir, &mut cfg, &dump::fwd(&dump_dir))?;
+        dump::save_choice(&dir, &mut cfg, &dump::fwd(&dump_dir)).map_err(wrong(GAME_INPUT))?;
     }
     if cfg.dump_dir.trim().is_empty() {
-        return Err("Choose your game files in the launcher or pass their path with --dump=.".into());
+        return Err("Choose your game files in the launcher or pass their path with --dump=.".to_string().into());
     }
     if let Some(path) = options.dlc {
         let path = absolute(&path)?;
         if !path.is_file() {
-            return Err(format!("Choose the decrypted add-on (DLC) .nsp file. {} is not a file.", path.display()));
+            return Err(wrong(DLC_INPUT)(format!("Choose the decrypted add-on (DLC) .nsp file. {} is not a file.", path.display())));
         }
+        // the file's own faults (encrypted, another game's, no add-on) before anything is written; a failure while unpacking is not one
+        nsp::check(&path).map_err(wrong(DLC_INPUT))?;
         out.report("dlc", 0, 0, "Unpacking the add-on (DLC)...");
         let ids = nsp::import_dlc(&dir, &path, &cancelled)?;
         out.report("dlc", 1, 1, &format!("Add-on (DLC) added: {}.", ids.join(", ")));
@@ -267,7 +303,7 @@ fn set_up(options: InstallArgs, out: &Output) -> Result<String, String> {
     });
     match end.state {
         shaders::RunState::Done => Ok(end.message),
-        _ => Err(end.message),
+        _ => Err(end.message.into()),
     }
 }
 
@@ -356,6 +392,16 @@ mod tests {
 
     fn parse(mode: Mode, args: &[&str]) -> Result<InstallArgs, String> {
         parse_install(mode, args.iter().copied())
+    }
+
+    #[test]
+    fn wrong_input_ids_are_the_release_manifests() {
+        let m: serde_json::Value = serde_json::from_str(include_str!("../../../game-build/release_b/recomplauncher.json")).unwrap();
+        let ids: Vec<&str> = m["inputs"].as_array().unwrap().iter().filter_map(|i| i["id"].as_str()).collect();
+        assert!(ids.contains(&GAME_INPUT) && ids.contains(&DLC_INPUT), "{ids:?}");
+        let args: Vec<&str> = m["prepare"]["args"].as_array().unwrap().iter().filter_map(|a| a.as_str()).collect();
+        assert!(args.contains(&format!("--dump={{input:{GAME_INPUT}}}").as_str()), "{args:?}");
+        assert!(args.contains(&format!("--dlc={{input:{DLC_INPUT}}}").as_str()), "{args:?}");
     }
 
     #[test]
