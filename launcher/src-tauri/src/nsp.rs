@@ -201,31 +201,47 @@ fn install_romfs(base: &Path, cancel: &dyn Fn() -> bool, write: impl FnOnce(&Pat
 
 /// Unpacks every add-on of `nsp` into `<aoc>/<ID>/romfs` and returns their ids (16 hex digits). An add-on already there is
 /// replaced; it is built in `romfs.part` first, so a failure leaves the old one alone.
+/// The add-ons of an open .nsp, from the NCA headers only: every reason to refuse the file, before anything is written.
+fn add_ons(f: &mut File) -> Result<Vec<AddOn>, String> {
+    let mut found = Vec::new();
+    for nca in pfs0(f)?.iter().filter(|e| e.name.ends_with(".nca") && !e.name.ends_with(".cnmt.nca")) {
+        let mut h = vec![0u8; NCA_HEADER];
+        if nca.size < NCA_HEADER as u64 {
+            continue;
+        }
+        f.seek(SeekFrom::Start(nca.offset)).and_then(|_| f.read_exact(&mut h)).map_err(|_| damaged())?;
+        let Some(a) = addon_romfs(nca, &h)? else { continue };
+        if a.size > 1 << 30 {
+            return Err(format!("Add-on {:016X} is larger than this launcher unpacks (1 GB).", a.id));
+        }
+        found.push(a);
+    }
+    if found.is_empty() {
+        return Err("This .nsp holds no add-on content for this game.".into());
+    }
+    Ok(found)
+}
+
+/// Whether `nsp` is an add-on package this launcher unpacks (decrypted, for this game), reading only its headers: `--set-up` tells a
+/// wrong file from a failure while unpacking (cli.rs, RecompLauncher's `wrong-input`).
+pub fn check(nsp: &Path) -> Result<(), String> {
+    let mut f = File::open(nsp).map_err(|e| format!("Cannot open {}: {e}", nsp.display()))?;
+    add_ons(&mut f).map(|_| ())
+}
+
 fn extract(nsp: &Path, aoc: &Path, cancel: &dyn Fn() -> bool) -> Result<Vec<String>, String> {
     if cancel() {
         return Err(CANCELLED.into());
     }
     let mut f = File::open(nsp).map_err(|e| format!("Cannot open {}: {e}", nsp.display()))?;
     let mut done = Vec::new();
-    for nca in pfs0(&mut f)?.iter().filter(|e| e.name.ends_with(".nca") && !e.name.ends_with(".cnmt.nca")) {
-        let mut h = vec![0u8; NCA_HEADER];
-        if nca.size < NCA_HEADER as u64 {
-            continue;
-        }
-        let mut r = BufReader::new(&mut f);
-        r.seek(SeekFrom::Start(nca.offset)).and_then(|_| r.read_exact(&mut h)).map_err(|_| damaged())?;
-        let Some(a) = addon_romfs(nca, &h)? else { continue };
-        if a.size > 1 << 30 {
-            return Err(format!("Add-on {:016X} is larger than this launcher unpacks (1 GB).", a.id));
-        }
+    for a in add_ons(&mut f)? {
         let mut img = vec![0u8; a.size as usize];
+        let mut r = BufReader::new(&mut f);
         r.seek(SeekFrom::Start(a.start)).and_then(|_| r.read_exact(&mut img)).map_err(|_| damaged())?;
         let base = aoc.join(format!("{:016X}", a.id));
         install_romfs(&base, cancel, |part| Romfs::new(img)?.write(0, part, &mut (1 << 20), cancel))?;
         done.push(format!("{:016X}", a.id));
-    }
-    if done.is_empty() {
-        return Err("This .nsp holds no add-on content for this game.".into());
     }
     Ok(done)
 }
@@ -355,6 +371,24 @@ mod tests {
         for d in [d1, d2, d3, d4, d5] {
             let _ = fs::remove_dir_all(d);
         }
+    }
+
+    #[test]
+    fn check_refuses_what_extract_refuses_and_writes_nothing() {
+        let (_, dir) = run(Vec::new());
+        let file = dir.join("c.nsp");
+        let verdict = |bytes: Vec<u8>| {
+            fs::write(&file, bytes).unwrap();
+            check(&file)
+        };
+        assert!(verdict(nsp(0x0400A3A01EE4D001, 1, CONTENT_DATA)).is_ok());
+        assert!(verdict(nsp(0x0400A3A01EE4D001, 3, CONTENT_DATA)).unwrap_err().contains("encrypted"));
+        assert!(verdict(nsp(0x0100000000001000, 1, CONTENT_DATA)).unwrap_err().contains("not for this game"));
+        assert!(verdict(nsp(0x0400A3A01EE4D001, 1, 0)).unwrap_err().contains("no add-on content"));
+        assert!(verdict(b"not an nsp at all, really".to_vec()).is_err());
+        assert!(!dir.join("aoc").join("0400A3A01EE4D001").exists());
+        assert!(verdict(Vec::new()).is_err());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -157,6 +157,16 @@ pub fn extract(path: &Path, out: &Path, progress: &mut dyn FnMut(u64, u64, &str)
     run(pkg.as_mut(), out, progress, cancel, want.as_deref(), &crate::preflight::free_bytes)
 }
 
+/// Whether `path` is a game package this launcher unpacks (a readable .nup or .nx with a base game or update in it), from its index
+/// only: `--set-up` tells a wrong file from a failure while unpacking (cli.rs, RecompLauncher's `wrong-input`).
+pub fn check(path: &Path) -> Result<(), String> {
+    let pkg = open(path)?;
+    if pkg.programs().is_empty() {
+        return Err(format!("This {} has no base game or update in it.", pkg.label()));
+    }
+    Ok(())
+}
+
 /// The package behind `path`, by what the file starts with; a file that is neither is answered by the format its name asks for.
 fn open(path: &Path) -> Result<Box<dyn Package>, String> {
     let mut file = File::open(path).map_err(|e| format!("Cannot open {}: {}", path.display(), e))?;
@@ -357,6 +367,19 @@ pub(crate) mod tests {
         m.progs.push((Program { update: true, version: 7, id: 1 }, vec![("main".into(), new)], vec![("a/b.bin".into(), data)]));
         m.aoc.push((0x0400A3A01EE4D001, vec![("sub/a.bin".into(), dlc)]));
         m
+    }
+
+    #[test]
+    fn check_refuses_a_file_that_is_no_package_and_writes_nothing() {
+        let dir = temp("check");
+        fs::create_dir_all(&dir).unwrap();
+        for (name, bytes) in [("small.nup", &b"junk"[..]), ("big.nup", &[0u8; 4096][..]), ("empty.nx", &[][..])] {
+            fs::write(dir.join(name), bytes).unwrap();
+            assert!(check(&dir.join(name)).is_err(), "{name}");
+        }
+        assert!(check(&dir.join("missing.nup")).unwrap_err().starts_with("Cannot open"));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3, "nothing written beside the files");
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
