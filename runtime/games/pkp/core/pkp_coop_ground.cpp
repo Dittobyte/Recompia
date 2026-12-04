@@ -388,6 +388,19 @@ void watch(State& s, uint32_t idx, uint64_t e, uint16_t flags, float dist, bool 
 
 }  // namespace
 
+const char* describe(int32_t idx, char* buf, size_t n) {
+    const uint64_t p = pool();
+    if (idx < 0) std::snprintf(buf, n, "-");
+    else if (!pool_ok(p)) std::snprintf(buf, n, "#%d (no pool)", idx);
+    else if (!live(p, static_cast<uint32_t>(idx))) std::snprintf(buf, n, "#%d gone", idx);
+    else {
+        const uint64_t e = entity(p, static_cast<uint32_t>(idx));
+        char it[80], fl[80];
+        std::snprintf(buf, n, "#%d %s %s", idx, item_text(e, it, sizeof it), flags_text(guest::rd<uint16_t>(e + kFlags), fl, sizeof fl));
+    }
+    return buf;
+}
+
 void tick(::Ctx* c, bool in_game) {
     State& s = st();
     if (!c || !member_here()) {
