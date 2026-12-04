@@ -32,6 +32,10 @@ constexpr Row kRows[] = {
     // places the creature through the game's own calls.
     {Kind::StoryOrder, "story order", true, Moment::World, true, actor::Why::Run, &orders::valid_intent, &orders::apply_intent,
      nullptr},
+    // By area: the plant is the stage's (rule 3 then waits for it). World: the game's hit makes the fruits fall and sends their
+    // updates.
+    {Kind::CropCut, "crop cut", true, Moment::World, false, actor::Why::Shared, &cropcut::valid_intent, &cropcut::apply_intent,
+     nullptr},
 };
 
 }  // namespace
@@ -60,6 +64,7 @@ bool same_target(const Intent& a, const Intent& b) {
     case Kind::Outcome: return a.a == b.a;
     case Kind::FriendFlag:
     case Kind::TalkArmed: return a.a == b.a && a.b == b.b;
+    case Kind::CropCut: return false;   // each cut names its own fruits; the apply skips a plant that holds none of them
     }
     return false;
 }

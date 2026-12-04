@@ -223,6 +223,8 @@ enum class Kind : uint8_t {
     StoryOrder = 12,  // a character order (walk, place, pose, join) a record of the member's claims gave (pkp_coop_orders.cpp): a =
                       // the action id | the character's data id << 16, b = the content | the record id << 16; words = the action's
                       // own words (id first), which the authority runs through the same action
+    CropCut = 13,     // a member's hit that dropped a crop plant's fruits there (pkp_coop_cropcut.cpp): a = the plant's cell u32 (x | y
+                      // << 16), b = its z | the hit kind << 16; words = the member's 3 fruit world item indices (0xffffffff: none)
 };
 constexpr size_t kIntentWordsMax = 9;   // an intent's own words (StoryOrder: the longest order action is 9 words)
 struct Intent {
@@ -231,7 +233,7 @@ struct Intent {
     Kind kind = Kind::Fed;
     uint8_t stage = 0;      // the origin's stage when it happened
     uint32_t a = 0, b = 0;
-    uint8_t nwords = 0;     // words in use (0 for every kind but StoryOrder)
+    uint8_t nwords = 0;     // words in use (0 for every kind but StoryOrder and CropCut)
     uint32_t words[kIntentWordsMax] = {};
 };
 // What an owner's apply made of an intent on the authority.
@@ -1279,22 +1281,36 @@ int on_give(::Ctx* c, uint64_t entry);
 }  // namespace gives
 // ---- the ground items (pkp_coop_ground.cpp) ----
 namespace ground {
-// A member asks the host for every fallen world item its player reaches, through the game's own take 0x93f7c0 (every few frames;
-// its state is dropped outside a member's session).
+// A member's state of its walk-over takes is dropped outside a member's session.
 void tick(::Ctx* c, bool in_game);
-// The hook sites (pkp_coop.cpp), all entries. 0x93f348, a world item's touch: on a member the walk-over kind (0x80) is off (returns
-// 1), the tick asks instead. Log only (return 0): 0x218758 the host's apply of a take request, 0x227b08 a member's answer, 0x947a88
-// a world item's update, 0x93e2f0 its fall, 0x7ab170 its create, 0x803698 the crop plant's drop, 0x74f7a0 the drop manager's spawn.
+// The hook sites (pkp_coop.cpp), all entries. 0x93f348, a world item's touch: on a member the game's own walk-over (kind 0x80) runs,
+// with a latch no answer cleared released after a wait, and an item the host refused held back for a while (returns 1 then). Log
+// only (return 0): 0x218758 the host's apply of a take request, 0x227b08 a member's answer (its refusal starts that wait), 0x947a88 a
+// world item's update, 0x93e2f0 its fall, 0x7ab170 its create, 0x74f7a0 the drop manager's spawn.
 int on_touch(::Ctx* c);
 int on_host_apply(::Ctx* c);
 int on_answer(::Ctx* c);
 int on_state(::Ctx* c);
 int on_fall(::Ctx* c);
 int on_create(::Ctx* c);
-int on_crop_drop(::Ctx* c);
 int on_drop_spawn(::Ctx* c);
 void reset();
 }  // namespace ground
+// ---- a member's Cut of a crop plant (pkp_coop_cropcut.cpp) ----
+namespace cropcut {
+// The hook site (pkp_coop.cpp): entry 0x803698, the crop plant's drop of its fruits. From a member's own hit (0x803ffc) it queues
+// an intent (kind 13) for the authority, which runs the game's hit on its own plant so the fruits fall for everyone; logs everywhere.
+// The game's own code runs (returns 0).
+int on_drop(::Ctx* c);
+// A member: a world item fell here (the ground part's fall site): a cut fruit's fall came back.
+void on_fall(uint32_t fruit);
+// A member: the cut fruits whose fall has not come back are logged (dropped outside a member's session).
+void tick(::Ctx* c, bool in_game);
+// The authority, a member's cut (intents::Kind::CropCut; pkp_coop_intents.cpp): valid, and its apply.
+bool valid_intent(const intents::Intent& it);
+intents::Result apply_intent(::Ctx* c, const intents::Intent& it, bool again);
+void reset();
+}  // namespace cropcut
 namespace feed {
 // The hook site (pkp_coop.cpp): entry 0x136548, the "fed" notice of a field feed (from 0x597820 only). On a member in the session the
 // feed is queued for the authority, which makes the creature eat it there; the game's own code runs everywhere (returns 0).

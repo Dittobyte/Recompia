@@ -11,6 +11,7 @@
 ### Fixed
 - In co-op, talking to the Dream Island doll in a story area no longer leaves the other players on a black screen: the trip cannot leave from there, so the game no longer asks everyone to vote for it; the player who talked is told why
 - In co-op, a player no longer gets stuck in place (only the camera moving) when a vote from another player (such as a trip) comes up while their bag or the trash bin is open: the vote's prompt could not show and waited for good after the vote was over
+- Co-op: when a visitor cuts crops with Cut, the fruits drop for everyone (they could stay hidden until the plant was dug up), and a visitor picks up fruits and other items on the ground through the game's own walk-over pickup (they could be skipped or come seconds late). All players need this version to play together
 - On the Linux build started from Steam, the controller's gyro works with Steam Input on: Steam hides the real controller and its stand-in has no motion sensor, so the gyro read nothing. Steam's overlay and Quick Access menu also no longer press buttons in the game while they are open
 
 ## 0.22.5 (build Z: Zebra Hotfix a5)

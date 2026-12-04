@@ -263,13 +263,13 @@ enum class Site : uintptr_t {
     // ---- the give log (pkp_coop_gives.cpp) ----
     GiveLog,          // the entries of the funnel of an item entering a player's bag (0x2e49c0) and of its three wrappers: log only
     // ---- the ground items (pkp_coop_ground.cpp) ----
-    GroundTouch,      // a world item's touch 0x93f348: on a member the walk-over kind is off (the ground part asks the host instead)
+    GroundTouch,      // a world item's touch 0x93f348: on a member the game's walk-over runs, its stale latch released
     GroundHostApply,  // the host's apply of a take request 0x218758: log only
     GroundAnswer,     // a member's answer to its take request 0x227b08: log only (a refusal restarts the retry wait)
     GroundState,      // a world item's update apply 0x947a88: log only
     GroundFall,       // a world item's fall 0x93e2f0: log only
     GroundCreate,     // a world item's create 0x7ab170: log only
-    GroundCropDrop,   // the crop plant's drop of its fruits 0x803698: log only
+    GroundCropDrop,   // the crop plant's drop of its fruits 0x803698: a member's own hit queues a crop cut for the authority
     GroundDropSpawn,  // the drop manager's spawn 0x74f7a0: log only
     // ---- who caused a record the authority runs (pkp_coop_actor.h, pkp_coop_feed.cpp) ----
     RecordQueued,     // a record put into the contents scheduler's run queue: the authority gives each queued record its cause (the
@@ -721,7 +721,7 @@ int hook(::Ctx* c, uint64_t addr, void* user) {
         case Site::GroundState: return coop::ground::on_state(c);
         case Site::GroundFall: return coop::ground::on_fall(c);
         case Site::GroundCreate: return coop::ground::on_create(c);
-        case Site::GroundCropDrop: return coop::ground::on_crop_drop(c);
+        case Site::GroundCropDrop: return coop::cropcut::on_drop(c);
         case Site::GroundDropSpawn: return coop::ground::on_drop_spawn(c);
         case Site::SceneTake: coop::charown::on_setup_ready(c); return coop::contents::on_scene_take(c);
         case Site::ApplyOwner: return coop::charown::on_apply_test(c);
@@ -898,6 +898,7 @@ void remove() {   // the registry has removed the hooks
     coop::linkqueue::reset();
     coop::placement::reset();
     coop::ground::reset();
+    coop::cropcut::reset();
     coop::scenes::reset();
     coop::charown::reset();
     coop::contents::reset();

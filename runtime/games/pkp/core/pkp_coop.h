@@ -119,8 +119,11 @@ struct CoopLaunch {
 // wire version 33); a build without it would leave a creature that leads a member standing still. 43: story record bits.
 // 45: the photo album (SCSHDAT, the 3D printer's references) is each player's own, not part of the group's save copy (wire version
 // 34); a build without it would offer its album in a copy this one refuses, or move a member's album aside. 44: story orders.
+// 46: a member's Cut of a crop plant reaches the authority as intent kind 13 (pkp_coop_cropcut.cpp), whose own hit makes the fruits
+// fall; an authority without it refuses the kind, so a member's cut fruits would fall only where the host's own world hit the plant.
+// 45: photo album.
 // The launcher knows the "Recompia co-op rules" prefix.
-inline constexpr const char* kCoopRules = "Recompia co-op rules 45";
+inline constexpr const char* kCoopRules = "Recompia co-op rules 46";
 
 // Pure: the launch's co-op facts from the settings' text. False when a value is missing or malformed, with the reason in *why.
 bool coop_launch_parse(const std::string& role, const std::string& group, const std::string& member, CoopLaunch* out, const char** why);
