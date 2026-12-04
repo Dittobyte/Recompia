@@ -39,8 +39,7 @@
 #include "core/pkp_coop_internal.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
-
-#include <vector>
+#include "core/pkp_placed.h"
 
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
@@ -51,11 +50,8 @@ namespace {
 
 constexpr const char* kTag = "pkp";
 
-constexpr uint64_t kPlaced = 0x35616f0, kPlacedRoot = 0x46d0;
-constexpr uint64_t kNodeLeft = 0, kNodeRight = 8, kNodeObject = 0x28;
 constexpr uint64_t kKindOf = 0x50, kGimmickOf = 0x310, kOneSlot = 0x328, kOwnerOf = 0x2c8, kSetOwner = 0x2e0;   // vtable +
 constexpr uint8_t kSlots = 3, kFree = 0xff, kMembers = 4;
-constexpr size_t kMaxNodes = 0x10000;   // a walk that long is a broken tree, not a world
 
 constexpr uint64_t kSharedLeave2 = 0x74cc60;     // vt+0x228 of class 0x3262c80 (category 2); else 0x7568f0, class 0x3263160 (0x13)
 constexpr uint64_t kUsers2 = 0x3d, kUsers13 = 0x58;   // object +: u8 per member index, set while that member uses it
@@ -102,22 +98,11 @@ int free_orphans(::Ctx* c, uint64_t g, uint32_t here) {
 }
 
 void sweep(::Ctx* c, uint32_t here) {
-    const uint64_t mgr = guest::deref(base() + kPlaced);
-    if (!mgr || !guest::ok(mgr + kPlacedRoot, 8)) return;
-    std::vector<uint64_t> todo;
-    if (const uint64_t root = guest::rd<uint64_t>(mgr + kPlacedRoot)) todo.push_back(root);
-    size_t seen = 0;
-    while (!todo.empty() && ++seen <= kMaxNodes) {
-        const uint64_t node = todo.back();
-        todo.pop_back();
-        if (!guest::ok(node, kNodeObject + 8)) continue;
-        if (const uint64_t l = guest::rd<uint64_t>(node + kNodeLeft)) todo.push_back(l);
-        if (const uint64_t r = guest::rd<uint64_t>(node + kNodeRight)) todo.push_back(r);
-        const uint64_t obj = guest::rd<uint64_t>(node + kNodeObject);
+    placed::for_each(base(), [&](uint64_t, uint64_t obj) {
         const uint64_t gimmick_of = obj && guest::ok(obj, 8) ? virt(obj, kGimmickOf) : 0;
         const uint64_t g = gimmick_of ? guest::call(c, gimmick_of, obj) : 0;
         if (g && guest::ok(g, 0x24)) free_orphans(c, g, here);
-    }
+    });
 }
 
 }  // namespace

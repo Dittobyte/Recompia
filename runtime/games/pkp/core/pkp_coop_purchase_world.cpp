@@ -29,11 +29,11 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
 #include "core/pkp_layout.h"
+#include "core/pkp_placed.h"
 #include "core/pkp_tables.h"
 
 #include <cstdio>
 #include <string>
-#include <vector>
 
 namespace nxrt::games::pkp::coop::purchases::world {
 
@@ -52,10 +52,7 @@ constexpr uint64_t kShopRowFlags = 0x23;        // shop row: u8 flags, bit 1 a d
 constexpr uint8_t kShopRowDaily = 0x02;
 constexpr uint64_t kItemPayload = 0xc;          // item record: u32 the object id (category 2), recipe id (0x0f), bundle id (0x15)
 
-// The placed-object map and the building classes.
-constexpr uint64_t kMapRoot = 0x46d0;           // [main + layout::kPlacedObjects] +: the end node, whose left (+0) is the root
-constexpr uint64_t kNodeLeft = 0, kNodeRight = 8, kNodeKey = 0x20, kNodeObject = 0x28;
-constexpr size_t kMaxNodes = 0x10000;           // a walk that long is a broken tree, not a world
+// The building classes (the placed-object map: core/pkp_placed.h).
 constexpr uint64_t kBuildingClasses[] = {0x327cf68, 0x327d8d8, 0x327e248};   // main +: the three building vtables
 constexpr uint64_t kObjectId = 0x1e;            // building +: u16 the object id (vt+0x260 0x9d06d0 in all three classes)
 constexpr size_t kSeenMax = 24;                 // building objects named in a scan's line
@@ -174,25 +171,13 @@ bool kit_of(::Ctx* c, uint32_t item, Kit* out) {
 
 KitScan kit_scan(const Kit& k) {
     KitScan out;
-    const uint64_t mgr = guest::deref(base() + layout::kPlacedObjects);
-    if (!mgr || !guest::ok(mgr + kMapRoot, 8)) return out;
-    out.valid = true;
-    std::vector<uint64_t> todo;
-    if (const uint64_t root = guest::rd<uint64_t>(mgr + kMapRoot)) todo.push_back(root);
     size_t named = 0;
-    while (!todo.empty() && out.nodes < kMaxNodes) {
-        const uint64_t node = todo.back();
-        todo.pop_back();
-        if (!guest::ok(node, kNodeObject + 8)) continue;
-        ++out.nodes;
-        if (const uint64_t l = guest::rd<uint64_t>(node + kNodeLeft)) todo.push_back(l);
-        if (const uint64_t r = guest::rd<uint64_t>(node + kNodeRight)) todo.push_back(r);
-        const uint64_t obj = guest::rd<uint64_t>(node + kNodeObject);
-        if (!obj || !guest::ok(obj, layout::kBuildSlot + 1)) continue;
+    const long nodes = placed::for_each(base(), [&](uint64_t node, uint64_t obj) {
+        if (!obj || !guest::ok(obj, layout::kBuildSlot + 1)) return;
         const uint64_t vt = guest::rd<uint64_t>(obj);
         bool building = false;
         for (const uint64_t cls : kBuildingClasses) building = building || vt == base() + cls;
-        if (!building) continue;
+        if (!building) return;
         ++out.buildings;
         const uint16_t id = guest::rd<uint16_t>(obj + kObjectId);
         const int state = guest::rd<int8_t>(obj + layout::kBuildState);
@@ -201,11 +186,14 @@ KitScan kit_scan(const Kit& k) {
         if (named < kSeenMax) {
             char one[64];
             std::snprintf(one, sizeof one, "%s%u@%d(key %012llx)", named ? ", " : "", static_cast<unsigned>(id), state,
-                          static_cast<unsigned long long>(guest::rd<uint64_t>(node + kNodeKey) & 0xffffffffffffull));
+                          static_cast<unsigned long long>(guest::rd<uint64_t>(node + placed::kNodeKey) & 0xffffffffffffull));
             out.seen += one;
             ++named;
         }
-    }
+    });
+    if (nodes < 0) return out;
+    out.valid = true;
+    out.nodes = static_cast<decltype(out.nodes)>(nodes);
     if (out.buildings > named) out.seen += " ...";
     return out;
 }
