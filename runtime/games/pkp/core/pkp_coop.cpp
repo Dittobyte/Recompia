@@ -13,6 +13,7 @@
 #include "core/pkp_coop_charown.h"
 #include "core/pkp_coop_join.h"
 #include "core/pkp_coop_lease.h"
+#include "core/pkp_coop_fadeout.h"
 #include "core/pkp_coop_linkhealth.h"
 #include "core/pkp_coop_polls.h"
 #include "core/pkp_coop_parts.h"
@@ -901,6 +902,7 @@ void remove() {   // the registry has removed the hooks
     coop::scenes::reset();
     coop::charown::reset();
     coop::contents::reset();
+    coop::fadeout::reset();
     coop::friendship::reset();
     coop::feed::reset();
     coop::actor::reset();
