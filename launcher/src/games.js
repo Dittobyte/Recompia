@@ -44,7 +44,7 @@ export const LAUNCHER_PAGES = ['settings'];
 
 export const LOOKS = {
   zonith: { name: 'Zonith', credit: t('Hero art: SteamGridDB community') },
-  crest: { name: 'Crest', credit: t('Hero art: SteamGridDB community') },
+  crest: { name: 'Crest', credit: t('Hero art: {artist} on SteamGridDB', { artist: 'Graywolf The 45th' }) },
 };
 
 export const GAMES = [

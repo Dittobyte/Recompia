@@ -1221,6 +1221,7 @@ export default {
   'Also under Mods > Native mods': '也在 Mod > 原生 Mod 中',
   'Launcher': '啟動器',
   'Hero art: SteamGridDB community': '主圖：SteamGridDB 社群',
+  'Hero art: {artist} on SteamGridDB': '主圖：{artist}（SteamGridDB）',
   'Community: {name}': '社群：{name}',
   '{game}: {text}': '{game}：{text}',
   "Crest runs on Windows and Linux.": "Crest 可在 Windows 與 Linux 上執行。",

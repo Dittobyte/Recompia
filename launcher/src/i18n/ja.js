@@ -1221,6 +1221,7 @@ export default {
   'Also under Mods > Native mods': 'Mod > ネイティブModにもあります',
   'Launcher': 'ランチャー',
   'Hero art: SteamGridDB community': 'ヒーロー画像: SteamGridDB コミュニティ',
+  'Hero art: {artist} on SteamGridDB': 'ヒーロー画像: {artist}（SteamGridDB）',
   'Community: {name}': 'コミュニティ: {name}',
   '{game}: {text}': '{game}: {text}',
   "Crest runs on Windows and Linux.": "Crest は Windows と Linux で動作します。",

@@ -1221,6 +1221,7 @@ export default {
   'Also under Mods > Native mods': 'Auch unter Mods > Native Mods',
   'Launcher': 'Launcher',
   'Hero art: SteamGridDB community': 'Hero-Bild: SteamGridDB-Community',
+  'Hero art: {artist} on SteamGridDB': 'Hero-Bild: {artist} auf SteamGridDB',
   'Community: {name}': 'Community: {name}',
   '{game}: {text}': '{game}: {text}',
   "Crest runs on Windows and Linux.": "Crest läuft unter Windows und Linux.",

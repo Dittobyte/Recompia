@@ -234,7 +234,7 @@
   --shadow-text: 0 2px 40px rgba(3, 12, 20, 0.6), 0 1px 3px rgba(3, 12, 20, 0.35);
 }
 
-/* Crest: the hero picture (the figure in the middle); the default colours until the game's row in games.js names this look */
+/* Crest: the hero picture (Graywolf The 45th's banner on SteamGridDB: the blue-haired lead's face at about 30% across stays in view); the default colours until the game's row in games.js names this look */
 :root[data-theme="crest"] {
   --art-url: url("./art/crest-hero-sharp.webp");
   --art-soft-url: url("./art/crest-hero-soft.webp");

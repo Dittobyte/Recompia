@@ -1218,6 +1218,7 @@ export default {
   'Also under Mods > Native mods': 'Juga ada di Mods > Mod bawaan',
   'Launcher': 'Peluncur',
   'Hero art: SteamGridDB community': 'Gambar utama: komunitas SteamGridDB',
+  'Hero art: {artist} on SteamGridDB': 'Gambar utama: {artist} di SteamGridDB',
   'Community: {name}': 'Komunitas: {name}',
   '{game}: {text}': '{game}: {text}',
   "Crest runs on Windows and Linux.": "Crest berjalan di Windows dan Linux.",
