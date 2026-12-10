@@ -1,237 +1,341 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Clean-room terminal client talk presentation (pkp_terminal_talk.h).
+// Terminal client: native Pokopia Message & Choice window driver for server-run talks (pkp_terminal_talk.h).
 #include "world/terminal/pkp_terminal_talk.h"
 
-#include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <deque>
 #include <mutex>
 #include <string>
 
+#include "core/pkp_guest.h"
+#include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "nxrt/notices.h"
+#include "world/shared/pkp_world_players.h"
+#include "world/shared/pkp_world_residents.h"
+#include "world/terminal/pkp_terminal_talk_text.h"
 
 namespace nxrt::games::pkp::world::terminal::talk {
 namespace {
 
 using proto::kTag;
+namespace L = layout;
+constexpr const char* kNotice = "world-talk";
+constexpr double kNoticeSeconds = 6.0;
+constexpr uint64_t kScreen = 0;
 
-struct State {
-    std::mutex mu;
-    bool is_open = false;
-    bool watcher = false;
-    bool is_choices = false;
-    uint32_t talk_id = 0;
-    uint32_t seq = 0;
-    uint16_t chara = 0;
-    std::string message;
-    std::vector<std::string> choices;
-    std::vector<uint16_t> choice_ids;
-    int cursor = 0;
-    std::vector<proto::Answer> out;
-};
+enum class Wait : uint8_t { None, Advance, Choice };
 
-State& st() {
-    static State s;
-    return s;
+uint64_t g_base = 0;
+std::mutex g_mu;
+std::deque<proto::Present> g_in;
+std::vector<proto::Intent> g_intents;
+std::vector<proto::Answer> g_answers;
+uint32_t g_seq = 0;
+
+std::deque<proto::Present> g_todo;
+uint32_t g_talk = 0;
+uint16_t g_chara = 0;
+bool g_asking = false, g_queued = false;
+double g_ask_s = 0;
+Wait g_wait = Wait::None;
+uint32_t g_wait_seq = 0;
+bool g_wait_timed = false, g_seen_showing = false;
+double g_wait_s = 0;
+constexpr double kShowSeconds = 2.0;
+uint64_t g_swallowed = 0, g_not_resident = 0;
+
+double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+uint64_t win(::Ctx* c, uint64_t fn, uint64_t a1 = 0, uint64_t sp = 0) { return guest::call(c, g_base + fn, kScreen, a1, 0, 0, 0, sp); }
+
+void send_answer(proto::Answer a) {
+    a.talk = g_talk;
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_answers.push_back(std::move(a));
 }
 
-// Strips game rich-text markup tags (<oneline>, <$emotion(...)>, <$cdef(...)>, </color>, etc.)
-// and converts <br> into newlines for clean OverlayCanvas display.
-std::string clean_text(const std::string& raw) {
-    std::string out;
-    out.reserve(raw.size());
-    for (size_t i = 0; i < raw.size();) {
-        if (raw[i] == '<') {
-            const size_t end = raw.find('>', i + 1);
-            if (end != std::string::npos) {
-                const std::string tag = raw.substr(i + 1, end - i - 1);
-                if (tag == "br" || tag == "BR") out.push_back('\n');
-                i = end + 1;
-                continue;
-            }
-        }
-        out.push_back(raw[i++]);
+int on_talk_start(::Ctx* c, uint64_t, void*) {
+    if (!g_base) return 0;
+    if (c->x[30] != g_base + L::kTalkStartFromPress) return 0;
+    c->x[0] = 0;
+    if (g_talk || g_asking) {
+        if (++g_swallowed <= 5 || g_swallowed % 50 == 0)
+            NXLOG_I(kTag, "talk: A press while talk %u active: swallowed (%llu)", g_talk, static_cast<unsigned long long>(g_swallowed));
+        return 1;
     }
-    return out;
+    const uint16_t id = guest::ok(c->x[2], 2) ? guest::rd<uint16_t>(c->x[2]) : 0;
+    const uint64_t actor = residents::actor_by_id(g_base, id);
+    const uint32_t chara = residents::chara_of(g_base, actor);
+    if (chara >= L::kCharaCount) {
+        if (++g_not_resident <= 5 || g_not_resident % 50 == 0)
+            NXLOG_I(kTag, "talk: A press at non-resident actor 0x%x (skipped)", id);
+        return 1;
+    }
+    request_talk(static_cast<uint16_t>(chara), id);
+    return 1;
+}
+
+void face(::Ctx* c, uint16_t chara) {
+    const uint64_t own = players::in_slot(g_base, 0), a = residents::actor_of(g_base, chara);
+    float p[4] = {}, q[4] = {};
+    if (!a || !players::position(own, p)) return;
+    std::memcpy(q, reinterpret_cast<const void*>(a + L::kPosition), sizeof q);
+    players::set_heading(c, own, std::atan2(q[0] - p[0], q[2] - p[2]));
+}
+
+uint64_t put_message(::Ctx* c, const proto::Present& p, uint64_t* sp) {
+    *sp = guest::scratch(c, 0x1800);
+    const uint64_t m = *sp + 0x10;
+    std::memset(reinterpret_cast<void*>(m), 0, proto::kMessageBytes);
+    std::memcpy(reinterpret_cast<void*>(m), p.msg.data(), p.msg.size() < proto::kMessageBytes ? p.msg.size() : proto::kMessageBytes);
+    const uint64_t off = guest::rd<uint64_t>(m + proto::kMessageArgsPtr);
+    guest::wr<uint64_t>(m + proto::kMessageArgsPtr, off && off < proto::kMessageBytes ? m + off : 0);
+    return m;
+}
+
+bool apply_message(::Ctx* c, const proto::Present& p) {
+    uint64_t sp = 0;
+    const uint64_t m = put_message(c, p, &sp);
+    const char* how = nullptr;
+    if (p.mode == 2) {
+        guest::call_nf<4, 1>(c, g_base + L::kWinOpenTimed, {kScreen, m, 1, 1}, {L::kWinTimedSeconds}, nullptr, sp);
+        how = "timed window";
+    } else if (p.mode == 0 && (win(c, L::kWinCanOpen, 0, sp) & 1)) {
+        win(c, L::kWinOpen, m, sp);
+        how = "new window";
+    } else if (win(c, L::kWinCanNext, m, sp) & 1) {
+        win(c, L::kWinNext, m, sp);
+        how = "next text";
+    } else if (p.mode == 1 && (win(c, L::kWinCanOpen, 0, sp) & 1)) {
+        win(c, L::kWinOpen, m, sp);
+        how = "new window";
+    }
+    if (!how) return false;
+    g_wait = Wait::Advance;
+    g_wait_seq = p.seq;
+    g_wait_timed = p.mode == 2;
+    g_seen_showing = false;
+    g_wait_s = now_s();
+    NXLOG_I(kTag, "talk: talk %u message %u shown on native window (%s): kind 0x%x id 0x%x",
+            p.talk, p.seq, how, guest::rd<uint32_t>(m), guest::rd<uint16_t>(m + 8));
+    return true;
+}
+
+bool apply_choices(::Ctx* c, const proto::Present& p) {
+    const uint64_t sp = guest::scratch(c, 0x1800);
+    const uint64_t list = sp + 0x10;
+    std::memset(reinterpret_cast<void*>(list), 0, proto::kChoiceListBytes);
+    guest::call(c, g_base + L::kChoiceListInit, list, 0, 0, 0, 0, sp);
+    for (size_t i = 0; i < p.choice_ids.size(); ++i) {
+        guest::wr<uint32_t>(list + i * proto::kChoiceEntry + proto::kChoiceKind, p.choice_kinds[i]);
+        guest::wr<uint16_t>(list + i * proto::kChoiceEntry + proto::kChoiceId, p.choice_ids[i]);
+        guest::wr<uint32_t>(list + L::kChoiceIds + 4 * i, p.choice_ids[i]);
+    }
+    std::memcpy(reinterpret_cast<void*>(list + proto::kChoiceTailAt), p.choice_tail, sizeof p.choice_tail);
+    if (!(win(c, L::kWinChoices, list, sp) & 1)) {
+        NXLOG_W(kTag, "talk: talk %u choices %u: native window refused list (%zu entries)", p.talk, p.seq, p.choice_ids.size());
+        return true;
+    }
+    win(c, L::kWinChoiceArg, p.value, sp);
+    g_wait = Wait::Choice;
+    g_wait_seq = p.seq;
+    g_wait_s = now_s();
+    NXLOG_I(kTag, "talk: talk %u choices %u shown on native window (%zu options)", p.talk, p.seq, p.choice_ids.size());
+    return true;
+}
+
+void close_window(::Ctx* c, uint8_t mode, const char* why) {
+    if (!(win(c, L::kWinUp) & 1)) return;
+    if (mode == 1) win(c, L::kWinCloseStyle);
+    else if (win(c, L::kWinUpClosable) & 1) win(c, L::kWinClose);
+    NXLOG_I(kTag, "talk: native window closed (%s)", why);
+}
+
+void end_talk(::Ctx* c, const proto::Present& p) {
+    close_window(c, 0, "talk ended");
+    talk_text::clear("talk ended");
+    NXLOG_I(kTag, "talk: talk %u with resident %u ended: %s", p.talk, p.chara ? p.chara : g_chara, p.why.c_str());
+    g_talk = 0;
+    g_asking = false;
+    g_queued = false;
+    g_wait = Wait::None;
+}
+
+bool apply(::Ctx* c, const proto::Present& p) {
+    // Speaker-only: never display another player's conversation on this screen.
+    if (p.flags & proto::kPresentWatcher) return true;
+    switch (p.type) {
+        case proto::PresentType::Start:
+            g_talk = p.talk;
+            g_asking = false;
+            g_queued = false;
+            g_chara = p.chara;
+            NXLOG_I(kTag, "talk: talk %u with resident %u started (lane %u)", p.talk, p.chara, p.lane);
+            face(c, p.chara);
+            return true;
+        case proto::PresentType::Queued:
+            notices::post(kNotice, "Waiting to talk: " + p.why, kNoticeSeconds);
+            g_ask_s = now_s();
+            g_queued = true;
+            return true;
+        case proto::PresentType::End:
+            if (g_talk && p.talk && p.talk != g_talk) return true;
+            end_talk(c, p);
+            return true;
+        default: break;
+    }
+    if (p.talk != g_talk) return true;
+    switch (p.type) {
+        case proto::PresentType::Message:
+            talk_text::set(p.talk, p.texts);
+            return apply_message(c, p);
+        case proto::PresentType::Choices:
+            talk_text::set(p.talk, p.texts);
+            return apply_choices(c, p);
+        case proto::PresentType::Ui: {
+            // Remote script UI runner is disabled on terminal client; answer immediately with no client-authored state.
+            proto::Answer a;
+            a.seq = p.seq;
+            a.type = proto::AnswerType::UiDone;
+            a.text_id = static_cast<uint16_t>(p.value);
+            a.window_up = win(c, L::kWinUp) & 1;
+            send_answer(a);
+            g_wait = Wait::None;
+            return true;
+        }
+        case proto::PresentType::Close:
+            close_window(c, p.mode, "server closed window");
+            return true;
+        default:
+            return true;
+    }
+}
+
+void poll_wait(::Ctx* c) {
+    if (g_wait == Wait::Advance) {
+        bool done;
+        if (g_wait_timed) {
+            done = static_cast<int32_t>(win(c, L::kWinPicked)) >= 0;
+        } else {
+            const bool showing = win(c, L::kWinShowing) != 0;
+            g_seen_showing = g_seen_showing || showing;
+            done = (g_seen_showing && !showing) || (win(c, L::kWinAuto) & 1) || (!g_seen_showing && now_s() - g_wait_s > kShowSeconds);
+        }
+        if (!done) return;
+        proto::Answer a;
+        a.seq = g_wait_seq;
+        a.type = proto::AnswerType::Advance;
+        send_answer(a);
+        g_wait = Wait::None;
+        return;
+    }
+    if (g_wait != Wait::Choice) return;
+    const int32_t picked = static_cast<int32_t>(win(c, L::kWinPicked));
+    if (picked < 0) return;
+    const uint32_t idx = static_cast<uint32_t>(win(c, L::kWinPickedIndex));
+    proto::Answer a;
+    a.seq = g_wait_seq;
+    a.type = proto::AnswerType::Choice;
+    a.index = static_cast<uint8_t>(idx);
+    a.text_id = static_cast<uint16_t>(picked);
+    send_answer(a);
+    g_wait = Wait::None;
+    if (win(c, L::kWinChoiceDone) & 1) win(c, L::kWinChoiceClose);
+    if (win(c, L::kWinChoiceDone2) & 1) win(c, L::kWinChoiceClose2);
 }
 
 }  // namespace
 
-void clear() {
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mu);
-    s.is_open = false;
-    s.watcher = false;
-    s.is_choices = false;
-    s.talk_id = 0;
-    s.seq = 0;
-    s.chara = 0;
-    s.message.clear();
-    s.choices.clear();
-    s.choice_ids.clear();
-    s.cursor = 0;
-    s.out.clear();
+void install(HookSet& hooks, uint64_t base) {
+    g_base = base;
+    hooks.add_entry(base + L::kTalkStart, &on_talk_start);
+    talk_text::install(hooks, base);
+    NXLOG_I(kTag, "talk: native Pokopia dialog/choice window driver installed (speaker-only)");
 }
 
-bool open() {
-    std::lock_guard<std::mutex> lk(st().mu);
-    return st().is_open && !st().watcher;
+void remove() {
+    talk_text::remove();
+    clear();
+    g_base = 0;
+}
+
+void clear() {
+    g_todo.clear();
+    g_talk = 0;
+    g_chara = 0;
+    g_asking = false;
+    g_queued = false;
+    g_wait = Wait::None;
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_in.clear();
+    g_intents.clear();
+    g_answers.clear();
+}
+
+bool open() { return g_talk != 0; }
+
+bool request_talk(uint16_t chara, uint16_t actor_id) {
+    if (!g_base || g_talk || g_asking || chara >= L::kCharaCount) return false;
+    proto::Intent in;
+    in.type = proto::IntentType::Talk;
+    in.chara = chara;
+    in.actor = actor_id;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        in.seq = kSeqBase | ++g_seq;
+        g_intents.push_back(in);
+    }
+    g_asking = true;
+    g_ask_s = now_s();
+    g_chara = chara;
+    NXLOG_I(kTag, "talk: sent Talk intent %u for resident %u (actor 0x%x)", in.seq, chara, actor_id);
+    return true;
 }
 
 void on_present(const proto::Present& p) {
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mu);
-    switch (p.type) {
-        case proto::PresentType::Start:
-            s.is_open = true;
-            s.watcher = (p.flags & proto::kPresentWatcher) != 0;
-            s.is_choices = false;
-            s.talk_id = p.talk;
-            s.seq = p.seq;
-            s.chara = p.chara;
-            s.message = "...";
-            s.choices.clear();
-            s.choice_ids.clear();
-            s.cursor = 0;
-            break;
-        case proto::PresentType::Queued:
-            s.is_open = true;
-            s.watcher = true;
-            s.is_choices = false;
-            s.talk_id = p.talk;
-            s.message = "Waiting for talk lane (#" + std::to_string(p.value) + ")...";
-            break;
-        case proto::PresentType::Message:
-            s.is_open = true;
-            s.watcher = (p.flags & proto::kPresentWatcher) != 0;
-            s.is_choices = false;
-            s.talk_id = p.talk;
-            s.seq = p.seq;
-            s.choices.clear();
-            s.choice_ids.clear();
-            if (!p.texts.empty() && !p.texts[0].expanded.empty()) s.message = clean_text(p.texts[0].expanded);
-            else if (!p.texts.empty() && !p.texts[0].raw.empty()) s.message = clean_text(p.texts[0].raw);
-            else s.message = "(message)";
-            break;
-        case proto::PresentType::Choices:
-            s.is_open = true;
-            s.watcher = (p.flags & proto::kPresentWatcher) != 0;
-            s.is_choices = !s.watcher;   // watchers see dialogue only, never an interactive choice box
-            s.talk_id = p.talk;
-            s.seq = p.seq;
-            s.choices.clear();
-            s.choice_ids = p.choice_ids;
-            for (size_t i = 0; i < p.choice_ids.size(); ++i) {
-                if (i < p.texts.size() && !p.texts[i].expanded.empty()) s.choices.push_back(clean_text(p.texts[i].expanded));
-                else if (i < p.texts.size() && !p.texts[i].raw.empty()) s.choices.push_back(clean_text(p.texts[i].raw));
-                else s.choices.push_back("Choice " + std::to_string(i + 1));
-            }
-            s.cursor = 0;
-            break;
-        case proto::PresentType::Ui:
-            // Terminal client NEVER executes remote runner images or emits UiDone (money/items/patches).
-            NXLOG_W(kTag, "terminal talk: ignored legacy Present::Ui (cmd 0x%x) on talk %u", p.value, p.talk);
-            break;
-        case proto::PresentType::Close:
-        case proto::PresentType::End:
-            if (p.talk == 0 || p.talk == s.talk_id) {
-                s.is_open = false;
-                s.is_choices = false;
-                s.message.clear();
-                s.choices.clear();
-                s.choice_ids.clear();
-            }
-            break;
-        default:
-            break;
-    }
+    if (p.flags & proto::kPresentWatcher) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_in.push_back(p);
 }
 
-void on_pad_edges(uint16_t rising) {
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mu);
-    if (!s.is_open || s.watcher) return;
-
-    if (s.is_choices && !s.choices.empty()) {
-        if (rising & (1u << 2)) s.cursor = std::max(0, s.cursor - 1);
-        if (rising & (1u << 3)) s.cursor = std::min(static_cast<int>(s.choices.size()) - 1, s.cursor + 1);
-        if (rising & (1u << 5)) {   // A: confirm choice
-            proto::Answer a;
-            a.talk = s.talk_id;
-            a.seq = s.seq;
-            a.type = proto::AnswerType::Choice;
-            a.index = static_cast<uint8_t>(s.cursor);
-            a.text_id = static_cast<size_t>(s.cursor) < s.choice_ids.size() ? s.choice_ids[static_cast<size_t>(s.cursor)] : 0;
-            s.out.push_back(std::move(a));
-            s.is_choices = false;
-        }
-    } else if (rising & ((1u << 5) | (1u << 7))) {   // A or B: advance message
-        proto::Answer a;
-        a.talk = s.talk_id;
-        a.seq = s.seq;
-        a.type = proto::AnswerType::Advance;
-        s.out.push_back(std::move(a));
-    }
+std::vector<proto::Intent> take_intents() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    std::vector<proto::Intent> v;
+    v.swap(g_intents);
+    return v;
 }
 
 std::vector<proto::Answer> take_answers() {
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mu);
-    std::vector<proto::Answer> r;
-    r.swap(s.out);
-    return r;
+    std::lock_guard<std::mutex> lk(g_mu);
+    std::vector<proto::Answer> v;
+    v.swap(g_answers);
+    return v;
 }
 
-bool active() {
-    std::lock_guard<std::mutex> lk(st().mu);
-    return st().is_open;
-}
-
-void draw(nxrt::gfx::OverlayCanvas& c) {
-    bool is_choices = false, watcher = false;
-    std::string msg;
-    std::vector<std::string> choices;
-    int cur = 0;
+void game_frame(::Ctx* c, bool stage_up) {
+    if (!g_base) return;
     {
-        State& s = st();
-        std::lock_guard<std::mutex> lk(s.mu);
-        if (!s.is_open) return;
-        is_choices = s.is_choices;
-        watcher = s.watcher;
-        msg = s.message;
-        choices = s.choices;
-        cur = s.cursor;
-    }
-
-    const float w = c.width(), h = c.height(), lh = c.line_height();
-    const float pad = lh * 0.65f;
-    const float bx0 = w * 0.14f, bx1 = w * 0.86f;
-    const float by1 = h - lh * 1.4f;
-    const float by0 = by1 - lh * 5.2f;
-
-    c.fill(bx0, by0, bx1, by1, 0x0c1420e4u, lh * 0.45f);
-    c.rect(bx0, by0, bx1, by1, 0x7cc8ffffu, 2.0f, lh * 0.45f);
-    c.text(bx0 + pad, by0 + pad, 0xffffffffu, msg.c_str());
-
-    if (!watcher && !is_choices) {
-        const char* hint = "[A] Continue";
-        c.text(bx1 - pad - c.text_width(hint), by1 - pad - lh, 0xa8d0f0ffu, hint);
-    }
-
-    if (is_choices && !choices.empty()) {
-        const float ch_h = static_cast<float>(choices.size()) * lh * 1.35f + pad * 2.f;
-        const float cy1 = by0 - lh * 0.5f;
-        const float cy0 = cy1 - ch_h;
-        const float cx0 = bx1 - w * 0.34f, cx1 = bx1;
-        c.fill(cx0, cy0, cx1, cy1, 0x101c2ee8u, lh * 0.4f);
-        c.rect(cx0, cy0, cx1, cy1, 0xffe070ffu, 1.5f, lh * 0.4f);
-        for (size_t i = 0; i < choices.size(); ++i) {
-            const float ry = cy0 + pad + static_cast<float>(i) * lh * 1.35f;
-            const bool sel = static_cast<int>(i) == cur;
-            if (sel) c.fill(cx0 + pad * 0.4f, ry - 2.f, cx1 - pad * 0.4f, ry + lh + 2.f, 0x2a4e78d0u, 4.f);
-            std::string line = (sel ? "> " : "  ") + choices[i];
-            c.text(cx0 + pad, ry, sel ? 0xffffffffu : 0xd0dce8ffu, line.c_str());
+        std::lock_guard<std::mutex> lk(g_mu);
+        while (!g_in.empty()) {
+            g_todo.push_back(std::move(g_in.front()));
+            g_in.pop_front();
         }
     }
+    if (!stage_up) return;
+    const double now = now_s();
+    if (g_asking && now - g_ask_s > (g_queued ? kQueuedSeconds : kAskSeconds)) {
+        g_asking = false;
+        g_queued = false;
+    }
+    while (!g_todo.empty()) {
+        if (!apply(c, g_todo.front())) break;
+        g_todo.pop_front();
+    }
+    poll_wait(c);
 }
 
 }  // namespace nxrt::games::pkp::world::terminal::talk

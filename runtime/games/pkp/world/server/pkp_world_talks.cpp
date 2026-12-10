@@ -156,19 +156,7 @@ void present(const Talk& t, proto::Present p) {
     p.chara = t.chara;
     p.flags = 0;
     emit(t.slot, p);
-    if (p.type == proto::PresentType::Cue || p.type == proto::PresentType::Queued || p.type == proto::PresentType::Ui) return;
-    float at[4] = {};
-    if (!players::position(players::in_slot(g_base, t.slot), at)) return;
-    p.flags = proto::kPresentWatcher;
-    for (unsigned s = 0; s < players::kSlots; ++s) {
-        float o[4] = {};
-        if (s == t.slot || !g_seated[s] || !players::position(players::in_slot(g_base, s), o)) continue;
-        const float dx = o[0] - at[0], dy = o[1] - at[1], dz = o[2] - at[2];
-        if (std::sqrt(dx * dx + dy * dy + dz * dz) > kWatchRadius) continue;
-        if (p.type == proto::PresentType::Start)
-            NXLOG_I(kTag, "talks: talk %u: %s watches (%.0f units from the causer)", t.id, who(s).c_str(), std::sqrt(dx * dx + dy * dy + dz * dz));
-        emit(s, p);
-    }
+    // Conversations belong only to the player who initiated them; never broadcast dialogs to other players.
 }
 
 void end_present(const Talk& t, const std::string& why) {

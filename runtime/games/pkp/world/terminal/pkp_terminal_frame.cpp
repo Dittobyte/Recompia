@@ -24,9 +24,14 @@ constexpr uint64_t kFrameAltArm = 0xb8180;      // alternate frame arm (cutscene
 // Verified A1/A2/A6 minimum calls invoked inside the zero-up frame:
 constexpr uint64_t kStageBringUp = 0xb93fc;     // A1: 23-state stage/HUD/lighting bring-up FSM (x0 = *(*(main+0x3483fd8)))
 constexpr uint64_t kWindAndShader = 0xb99c0;    // A6: cosmetic wind & shader time (x0 = *(*(main+0x3484040)))
+constexpr uint64_t kWorldDirtyStep = 0xb9e80;   // A1: world-dirty / chunk visibility flag clear (x0 = *(*(main+0x3483b10)))
 constexpr uint64_t kMovementMgr = 0x69f160;     // A2: slot-0 movement components (x0 = *(*(main+0x3484008)))
-constexpr uint64_t kPlayerCtrl = 0x300080;      // A2: slot-0 locomotion/stick controller (x0 = *(GM + 0xa0); non-jump buttons masked)
-constexpr uint64_t kEnvRender = 0x1e31c0;       // A6: env/sky/lighting render uniforms (x0 = *(*(main+0x3484058)), 0, 1)
+constexpr uint64_t kPlayerCtrl = 0x300080;      // A2: slot-0 locomotion/stick/ability/UI controller (x0 = *(GM + 0xa0))
+constexpr uint64_t kEnvRender = 0x1e31c0;       // A6: env/sky/lighting render uniforms (x0 = *(*(main+0x3484058)), 0/1, 1)
+constexpr uint64_t kWeatherVisual = 0x1f829c;   // A6: apply replicated weather visuals/lighting (from 0xbb244)
+constexpr uint64_t kVisBegin = 0x0a87a4;        // A1: resident visibility/draw registration begin (from 0x2887e0)
+constexpr uint64_t kVisAdd = 0x0a8804;          // A1: register resident actor for draw/visibility
+constexpr uint64_t kVisEnd = 0x0a880c;          // A1: commit resident visibility list
 constexpr uint64_t kActorModelSync = 0x26b0f0;  // A1/A2: actor model/anim sync (with vt+0x108 AI/logic cut)
 constexpr uint64_t kActorPostSync = 0x26da4c;   // A1/A2: actor post-update
 constexpr uint64_t kChunkMeshStep = 0xbada0;    // A1: focus pos + chunk/terrain mesh updater 0x2015a0 (x0 = *(*(main+0x3483b10)))
@@ -42,18 +47,20 @@ constexpr uint64_t kGotMovement = 0x3484008;
 constexpr uint64_t kGotCameraMgr = 0x3483df8;
 constexpr uint64_t kGotChunkMesh = 0x3483b10;
 constexpr uint64_t kGotEnvRender = 0x3484058;
+constexpr uint64_t kGotEnvFlag = 0x3483ad0;
+constexpr uint64_t kGotVisMgr = 0x3483de0;
+constexpr uint64_t kGotVisArg = 0x3484fd8;
+constexpr uint64_t kGotWeatherObj = 0x35616f8;
 constexpr uint64_t kGotReadyA = 0x3484030;
 constexpr uint64_t kGotReadyB = 0x3484038;
 constexpr uint64_t kGmPlayerCtrlOff = 0xa0;
 constexpr uint64_t kGmStageChangeOff = 0x3bb600;
-constexpr uint64_t kPadBytesOff = 1704;         // [main + L::kInputMgr] + 1704..1719: 16 button bytes (code 7 = B/jump)
 
-// Outside-0xb8400 cut-roots (0x3128a0 is already uncalled once 0x300080 is omitted from 0xb8400, and own_player logs it):
-constexpr uint64_t kGmPostFrame = 0xbb244;      // placed-object vt+0xb8 (0x76df60), drops, weather, world frame, followers
-constexpr uint64_t kTargetScan = 0x2de8d4;      // client target/placement preview scan (inside 0x288b3c)
-constexpr uint64_t kAutoPickup = 0x3fb9e0;      // walk-over auto-pickup (only non-button caller of 0x9cdba0)
+// Outside-0xb8400 cut-roots:
+constexpr uint64_t kGmPostFrame = 0xbb244;      // placed-object vt+0xb8 (0x76df60), drops, world frame, followers
+constexpr uint64_t kAutoPickup = 0x3fb9e0;      // walk-over auto-pickup (server owns pickups)
 constexpr uint64_t kResidentAi = 0x298b20;      // resident vt+0x108 AI
-constexpr uint64_t kPlayerLogic = 0x2d9b20;     // player vt+0x108 tool/HUD/ray logic
+constexpr uint64_t kPlayerLogic = 0x2d9b20;     // player vt+0x108 (allowed on slot 0, cut on remote puppets)
 
 uint64_t g_base = 0;
 std::atomic<uint64_t> g_zero_frames{0};
@@ -104,15 +111,26 @@ void mark_ready_table(uint64_t got_rel) {
     guest::wr<uint32_t>(obj + 0x14, 1);
 }
 
-// Explicit model/animation sync for slot 0 + active puppets only (never runs 0x288574 AI/logic over all actors).
+// Explicit model/animation/visibility sync for slot 0 + active puppets/residents (vt+0x108 AI cut on residents/remote players).
 void sync_puppets(::Ctx* c, float dt) {
     const uint64_t pm = guest::deref(g_base + L::kPlayerManager);
     if (!pm || !guest::ok(pm + L::kManagerKind2 + L::kManagerKind2Count * 8, 8)) return;
 
-    auto sync_one = [&](uint64_t actor, bool is_own) {
+    // Register all active kind-2 residents with the renderer/visibility manager (from 0x2887e0) so NPCs draw!
+    if (const uint64_t vis = got_obj(kGotVisMgr)) {
+        const uint64_t vis_arg = guest::deref(g_base + kGotVisArg);
+        guest::call(c, g_base + kVisBegin, vis, vis_arg);
+        for (unsigned i = 0; i < L::kManagerKind2Count; ++i) {
+            const uint64_t actor = guest::rd<uint64_t>(pm + L::kManagerKind2 + uint64_t{i} * 8);
+            if (actor) guest::call(c, g_base + kVisAdd, vis, actor);
+        }
+        guest::call(c, g_base + kVisEnd, vis);
+    }
+
+    auto sync_one = [&](uint64_t actor) {
         if (!actor || !guest::ok(actor, 8)) return;
         const uint64_t vt = guest::rd<uint64_t>(actor);
-        if (is_own && vt && guest::ok(vt + 0x58, 8)) {
+        if (vt && guest::ok(vt + 0x58, 8)) {
             if (const uint64_t pre_fn = guest::rd<uint64_t>(vt + 0x58)) {
                 c->v[0].d[0] = 0;
                 c->v[0].d[1] = 0;
@@ -140,9 +158,9 @@ void sync_puppets(::Ctx* c, float dt) {
     };
 
     for (unsigned i = 0; i < L::kManagerPlayers; ++i)
-        sync_one(guest::rd<uint64_t>(pm + L::kManagerPlayer + uint64_t{i} * 8), i == 0);
+        sync_one(guest::rd<uint64_t>(pm + L::kManagerPlayer + uint64_t{i} * 8));
     for (unsigned i = 0; i < L::kManagerKind2Count; ++i)
-        sync_one(guest::rd<uint64_t>(pm + L::kManagerKind2 + uint64_t{i} * 8), false);
+        sync_one(guest::rd<uint64_t>(pm + L::kManagerKind2 + uint64_t{i} * 8));
 }
 
 int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
@@ -157,41 +175,45 @@ int on_zero_up_frame(::Ctx* c, uint64_t, void*) {
     call_f(c, kStageBringUp, got_obj(kGotStageBringUp), dt);
     // 2. A6: Cosmetic wind & shader time
     call_f(c, kWindAndShader, got_obj(kGotWind), dt);
-    // 2b. A2: Slot-0 locomotion/stick controller (0x300080) with non-jump action buttons masked off so native gameplay/menus never fire
+    // 2a. A1: World-dirty / chunk visibility flag clear (0xb9e80)
+    call_f(c, kWorldDirtyStep, got_obj(kGotChunkMesh), dt);
+    // 2b. A2: Slot-0 locomotion/stick/ability/native-UI controller (0x300080)
     if (gm && guest::ok(gm + kGmPlayerCtrlOff, 8)) {
         if (const uint64_t pctrl = guest::rd<uint64_t>(gm + kGmPlayerCtrlOff)) {
-            const uint64_t imgr = guest::deref(g_base + L::kInputMgr);
-            uint8_t saved[16] = {};
-            const bool have_pad = imgr && guest::ok(imgr + kPadBytesOff, 16);
-            if (have_pad) {
-                for (int i = 0; i < 16; ++i) {
-                    saved[i] = guest::rd<uint8_t>(imgr + kPadBytesOff + static_cast<uint64_t>(i));
-                    if (i != 7) guest::wr<uint8_t>(imgr + kPadBytesOff + static_cast<uint64_t>(i), 0);   // keep only B (jump)
-                }
-            }
             call_f(c, kPlayerCtrl, pctrl, dt);
-            if (have_pad) {
-                for (int i = 0; i < 16; ++i) guest::wr<uint8_t>(imgr + kPadBytesOff + static_cast<uint64_t>(i), saved[i]);
-            }
         }
     }
     // 3. A2: Slot-0 movement components
     call_f(c, kMovementMgr, got_obj(kGotMovement), dt);
     // 4. A2: Active camera update
     tick_camera(c, gm, dt);
-    // 5. A1/A2: Explicit slot-0 + puppet model/anim sync (vt+0x108 AI/logic cut)
+    // 5. A1/A2: Explicit slot-0 + puppet/resident model, anim, and visibility sync (vt+0x108 AI cut)
     sync_puppets(c, dt);
     // 6. A1: Local resource-ready flags
     mark_ready_table(kGotReadyA);
     mark_ready_table(kGotReadyB);
     // 7. A1: Focus pos + chunk/terrain mesh updater (0x2015a0)
     call_f(c, kChunkMeshStep, got_obj(kGotChunkMesh), dt);
-    // 7b. A6: Env/sky/lighting render uniforms (0x1e31c0)
+    // 7b. A6: Env/sky/lighting render uniforms (0x1e31c0, both passes as in 0xb8400)
     if (const uint64_t env = got_obj(kGotEnvRender)) {
         c->v[0].d[0] = 0;
         c->v[0].d[1] = 0;
         c->v[0].f[0] = dt;
         guest::call(c, g_base + kEnvRender, env, 0, 1);
+        const uint64_t ef = got_obj(kGotEnvFlag);
+        if (ef && guest::ok(ef + 562, 1) && guest::rd<uint8_t>(ef + 562) != 0) {
+            c->v[0].d[0] = 0;
+            c->v[0].d[1] = 0;
+            c->v[0].f[0] = dt;
+            guest::call(c, g_base + kEnvRender, env, 1, 1);
+        }
+    }
+    // 7c. A6: Apply replicated weather visuals/lighting (from 0xbb244)
+    if (const uint64_t wobj = guest::deref(g_base + kGotWeatherObj)) {
+        if (guest::ok(wobj + 0x150c0, 1) && guest::rd<uint8_t>(wobj + 0x150c0) != 0) {
+            guest::call(c, g_base + kWeatherVisual, wobj + 16);
+            if (guest::ok(wobj + 264, 1)) guest::wr<uint8_t>(wobj + 264, 0);
+        }
     }
     // 8. A1: Dig-spot glow visual draw passes (skips 0x97d920 generation/table logic)
     if (const uint64_t fm = guest::deref(g_base + L::kDigSpotRoot)) {
@@ -234,22 +256,6 @@ int cut_remote_player_logic(::Ctx* c, uint64_t, void*) {
     return (own && c->x[0] == own) ? 0 : 1;
 }
 
-// Entry hook on 0x3128a0 (L::kInputUpdate): clear all 13 native gameplay action button bytes in
-// comp + L::kInputHeld + id so native Bag/A/ZR/ZL/D-Pad/menus never fire while left-stick locomotion
-// and jump stay 100% live for A2. Returns 0 so own_player's logger and stick update continue.
-int mask_native_actions(::Ctx* c, uint64_t, void*) {
-    if (!g_base || !world::players::world_up(g_base)) return 0;
-    const uint64_t comp = c->x[0];
-    const uint64_t ids = guest::deref(g_base + L::kInputActionIds);
-    if (comp && ids && guest::ok(ids, L::kInputActions * 2)) {
-        for (unsigned i = 0; i < L::kInputActions; ++i) {
-            const uint16_t id = guest::rd<uint16_t>(ids + 2 * i);
-            if (guest::ok(comp + L::kInputHeld + id, 1)) guest::wr<uint8_t>(comp + L::kInputHeld + id, 0);
-        }
-    }
-    return 0;
-}
-
 }  // namespace
 
 void install(HookSet& hooks, uint64_t base) {
@@ -258,12 +264,10 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + kFrameInWorld, &on_zero_up_frame);
     hooks.add_entry(base + kFrameAltArm, &on_zero_up_frame);
     hooks.add_entry(base + kGmPostFrame, &cut_void);
-    hooks.add_entry(base + kTargetScan, &cut_void);
     hooks.add_entry(base + kAutoPickup, &cut_void);
     hooks.add_entry(base + kResidentAi, &cut_void);
     hooks.add_entry(base + kPlayerLogic, &cut_remote_player_logic);
-    hooks.add_entry(base + L::kInputUpdate, &mask_native_actions);
-    NXLOG_I(kTag, "zero-up frame: installed (0xb8400/0xb8180 + outside-frame cuts 0xbb244, 0x2de8d4, 0x3fb9e0, 0x298b20, remote 0x2d9b20, 0x3128a0 action mask)");
+    NXLOG_I(kTag, "zero-up frame: installed (0xb8400/0xb8180 + resident vis + weather/env + outside-frame cuts 0xbb244, 0x3fb9e0, 0x298b20, remote 0x2d9b20)");
 }
 
 void remove() {

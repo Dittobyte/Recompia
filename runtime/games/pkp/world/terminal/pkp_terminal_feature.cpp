@@ -23,12 +23,10 @@
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_title.h"
 #include "world/terminal/pkp_terminal_client.h"
+#include "world/terminal/pkp_terminal_cuts.h"
 #include "world/terminal/pkp_terminal_frame.h"
-#include "world/terminal/pkp_terminal_hud.h"
-#include "world/terminal/pkp_terminal_input.h"
 #include "world/terminal/pkp_terminal_talk.h"
 #include "world/terminal/pkp_terminal_travel.h"
-#include "world/terminal/pkp_terminal_ui.h"
 #include "world/terminal/pkp_terminal_wall.h"
 
 namespace nxrt::games::pkp {
@@ -102,17 +100,15 @@ void install(const FeatureInstall& in) {
     else if (wm == "census") wmode = world::terminal::wall::Mode::Census;
     else if (wm == "detect") wmode = world::terminal::wall::Mode::DetectLog;
     world::terminal::wall::install(in.hooks, in.base, wmode);
+    world::terminal::cuts::install(in.hooks, in.base);
+    world::terminal::talk::install(in.hooks, in.base);
     wc::own_player::install(in.hooks, in.base);
     wc::replica::start(in.base);
     wc::apply::start(in.base);
     wc::moments::start(in.base);
     wc::shared::start(in.base);
     wc::shared::set_save_writer(&world::terminal::wall::write_save);
-    world::terminal::input::start(in.base);
     world::terminal::travel::start(in.base);
-    world::terminal::hud::clear();
-    world::terminal::ui::clear();
-    world::terminal::talk::clear();
 }
 
 void frame(bool, double, play::GameFrame*) {
@@ -133,7 +129,7 @@ void game_frame(::Ctx* c) {
         wc::moments::game_frame(c, up);
         wc::shared::game_frame(up);
         world::terminal::travel::game_frame(c, up);
-        world::terminal::input::game_frame(c, up);
+        world::terminal::talk::game_frame(c, up);
     }
 }
 
@@ -149,27 +145,15 @@ void remove() {
         wc::shared::set_save_writer(nullptr);
         wc::shared::stop();
         wc::apply::stop();
-        world::terminal::input::stop();
         world::terminal::travel::stop();
-        world::terminal::hud::clear();
-        world::terminal::ui::clear();
-        world::terminal::talk::clear();
+        world::terminal::talk::remove();
+        world::terminal::cuts::remove();
         world::terminal::wall::remove();
         world::terminal::frame::remove();
         world::title::reset();
     }
     s.client.reset();
     s.base = 0;
-}
-
-bool overlay_active() {
-    return world::terminal::ui::active() || world::terminal::talk::active() || world::terminal::hud::active();
-}
-
-void overlay_draw(gfx::OverlayCanvas& c) {
-    if (world::terminal::hud::active()) world::terminal::hud::draw(c);
-    if (world::terminal::talk::active()) world::terminal::talk::draw(c);
-    if (world::terminal::ui::active()) world::terminal::ui::draw(c);
 }
 
 }  // namespace
@@ -180,8 +164,6 @@ const Feature kTerminalClientFeature = {
     .remove = &remove,
     .frame = &frame,
     .game_frame = &game_frame,
-    .overlay_active = &overlay_active,
-    .overlay_draw = &overlay_draw,
 };
 
 }  // namespace nxrt::games::pkp
