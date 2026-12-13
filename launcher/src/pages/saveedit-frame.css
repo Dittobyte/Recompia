@@ -106,6 +106,10 @@ fieldset { border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .resident-grid-item.selected { box-shadow: inset 0 0 0 2px var(--color-accent), var(--glass-highlight); }
 .resident-grid-item .sprite { width: 68px; height: 68px; }
 .resident-grid-item span { width: 100%; overflow: hidden; font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
+.pokedex-grid-item { min-height: 132px; }
+.pokedex-grid-item .sprite { width: 72px; height: 72px; }
+.pokedex-entry-status { max-width: 100%; overflow: hidden; color: var(--color-text-2); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.pokedex-grid-item.selected .pokedex-entry-status { color: var(--color-text); }
 .inventory-banks { display: flex; flex-direction: column; gap: var(--space-3); }
 .inventory-bank { display: flex; flex-direction: column; gap: var(--space-2); }
 .inventory-bank h3 { margin: 0; color: var(--color-text-2); font-size: var(--text-sm); font-weight: var(--weight-medium); }

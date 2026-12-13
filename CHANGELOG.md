@@ -4,7 +4,7 @@
 
 ### Fixed (Save Editor)
 - **Before:** 3.0.0 saves had missing secondary-bar items and reaction icons, and the inventory and villager views were harder to use; editor controls were untranslated.
-- **Now:** 3.0.0 save data is supported, inventory slots use the right icons and clearer counts, both bars appear together, villagers use a scrollable portrait grid with the details inspector, the Map tab is removed, and the editor UI is translated into all nine supported languages. Texture browsing is available from the packaged PokoHex tools.
+- **Now:** 3.0.0 save data is supported, inventory slots use the right icons and clearer counts, both bars appear together, villagers and Pokédex entries use scrollable portrait grids with their details inspector, the Map tab is removed, and the editor UI is translated into all nine supported languages. Texture browsing is available from the packaged PokoHex tools.
 - **Still not:** catalog names from game data are not translated by these UI strings; they continue to use the existing game-data localization path.
 
 ### Added (World Server)

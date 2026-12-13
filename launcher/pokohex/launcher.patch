@@ -5339,10 +5339,10 @@ index c5fe263..157c8ab 100644
          if (choices.All(z => z.Value != current))
              choices.Add(new AbilityInfo(current, GetName(current)));
 diff --git a/PokoHex.Web/Controls/CatalogueEditor.razor b/PokoHex.Web/Controls/CatalogueEditor.razor
-index 1f7ab51..5834faa 100644
+index 1f7ab51..82efbd1 100644
 --- a/PokoHex.Web/Controls/CatalogueEditor.razor
 +++ b/PokoHex.Web/Controls/CatalogueEditor.razor
-@@ -1,58 +1,58 @@
+@@ -1,58 +1,79 @@
  @if (Catalogue == null)
  {
 -    <p class="empty-state">Catalogue isn’t available for this save version.</p>
@@ -5367,24 +5367,58 @@ index 1f7ab51..5834faa 100644
 -                <input type="search" aria-label="Search catalogue" placeholder="Search name or ID" @bind:get="Search" @bind:set="TB_Search_Changed" @bind:event="oninput" />
 +                <input type="search" aria-label="@EditorText.Get(Language, "Search catalogue")" placeholder="@EditorText.Get(Language, "Search name or ID")" @bind:get="Search" @bind:set="TB_Search_Changed" @bind:event="oninput" />
              </div>
-             <div class="table-scroll">
-                 <table class="inventory">
+-            <div class="table-scroll">
+-                <table class="inventory">
 -                    <thead><tr><th>ID</th><th>Name</th><th>Status</th></tr></thead>
-+                    <thead><tr><th>ID</th><th>@EditorText.Get(Language, "Name")</th><th>@EditorText.Get(Language, "Status")</th></tr></thead>
-                     <tbody>
-                         @foreach (var entry in Filtered)
-                         {
-                             <tr @key="(View, entry.Value)" class="@(SelectedEntry == entry.Value ? "selected" : "")">
-                                 <td>@entry.Value</td>
-                                 <td><button class="row-button" aria-pressed="@(SelectedEntry == entry.Value)" @onclick="() => SelectEntry(entry.Value)"><img class="sprite" src="@SpriteUtil.GetCatalogue(View, entry.Value)" alt="" loading="lazy" />@entry.Text</button></td>
+-                    <tbody>
+-                        @foreach (var entry in Filtered)
+-                        {
+-                            <tr @key="(View, entry.Value)" class="@(SelectedEntry == entry.Value ? "selected" : "")">
+-                                <td>@entry.Value</td>
+-                                <td><button class="row-button" aria-pressed="@(SelectedEntry == entry.Value)" @onclick="() => SelectEntry(entry.Value)"><img class="sprite" src="@SpriteUtil.GetCatalogue(View, entry.Value)" alt="" loading="lazy" />@entry.Text</button></td>
 -                                <td>@CatalogueInfo.GetStatus(View, Catalogue.GetState(View, entry.Value))</td>
-+                                <td>@EditorText.Get(Language, CatalogueInfo.GetStatus(View, Catalogue.GetState(View, entry.Value)))</td>
-                             </tr>
-                         }
-                     </tbody>
-                 </table>
-             </div>
+-                            </tr>
+-                        }
+-                    </tbody>
+-                </table>
+-            </div>
 -            <div class="list-status">@Filtered.Length of @Entries.Length entries · @Complete complete</div>
++            @if (View == CatalogueType.Pokedex)
++            {
++                <div class="resident-list pokedex-list" role="listbox" aria-label="@EditorText.Get(Language, "Pokédex")">
++                    @foreach (var entry in Filtered)
++                    {
++                        var status = EditorText.Get(Language, CatalogueInfo.GetStatus(View, Catalogue.GetState(View, entry.Value)));
++                        <button @key="entry.Value" type="button" class="resident-grid-item pokedex-grid-item @(SelectedEntry == entry.Value ? "selected" : null)" role="option" aria-selected="@(SelectedEntry == entry.Value)" aria-label="@($"{entry.Text} ({status})")" title="@($"{entry.Text} · {status}")" @onclick="() => SelectEntry(entry.Value)">
++                            <img class="sprite" src="@SpriteUtil.GetCatalogue(View, entry.Value)" alt="" loading="lazy" />
++                            <span>@entry.Text</span>
++                            <small class="pokedex-entry-status">@status</small>
++                        </button>
++                    }
++                    @if (Filtered.Length == 0)
++                    {
++                        <p class="empty-state">@EditorText.Get(Language, "No matching Pokédex entries.")</p>
++                    }
++                </div>
++            }
++            else
++            {
++                <div class="table-scroll">
++                    <table class="inventory">
++                        <thead><tr><th>ID</th><th>@EditorText.Get(Language, "Name")</th><th>@EditorText.Get(Language, "Status")</th></tr></thead>
++                        <tbody>
++                            @foreach (var entry in Filtered)
++                            {
++                                <tr @key="(View, entry.Value)" class="@(SelectedEntry == entry.Value ? "selected" : "")">
++                                    <td>@entry.Value</td>
++                                    <td><button class="row-button" aria-pressed="@(SelectedEntry == entry.Value)" @onclick="() => SelectEntry(entry.Value)"><img class="sprite" src="@SpriteUtil.GetCatalogue(View, entry.Value)" alt="" loading="lazy" />@entry.Text</button></td>
++                                    <td>@EditorText.Get(Language, CatalogueInfo.GetStatus(View, Catalogue.GetState(View, entry.Value)))</td>
++                                </tr>
++                            }
++                        </tbody>
++                    </table>
++                </div>
++            }
 +            <div class="list-status">@EditorText.Format(Language, "{0} of {1} entries · {2} complete", Filtered.Length, Entries.Length, Complete)</div>
          </div>
          <fieldset class="details">
@@ -6158,10 +6192,10 @@ index 7c5a302..d84b96d 100644
  }
 diff --git a/PokoHex.Web/EditorText.cs b/PokoHex.Web/EditorText.cs
 new file mode 100644
-index 0000000..36703a8
+index 0000000..93f171c
 --- /dev/null
 +++ b/PokoHex.Web/EditorText.cs
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,196 @@
 +﻿using System.Collections.Generic;
 +using System.Globalization;
 +using PokoHex.Core;
@@ -6255,6 +6289,7 @@ index 0000000..36703a8
 +        ["Slot {0}: {1}"] = ["Slot {0}: {1}", "スロット {0}: {1}", "Slot {0}: {1}", "Ranura {0}: {1}", "Emplacement {0} : {1}", "Slot {0}: {1}", "슬롯 {0}: {1}", "槽位 {0}：{1}", "欄位 {0}：{1}"],
 +        ["quantity {0}"] = ["quantity {0}", "数量 {0}", "Menge {0}", "cantidad {0}", "quantité {0}", "quantità {0}", "수량 {0}", "数量 {0}", "數量 {0}"],
 +        ["No matching villagers."] = ["No matching villagers.", "一致する住民はいません。", "Keine passenden Bewohner.", "No hay residentes coincidentes.", "Aucun habitant correspondant.", "Nessun abitante corrispondente.", "일치하는 주민이 없습니다.", "没有匹配的居民。", "沒有相符的居民。"],
++        ["No matching Pokédex entries."] = ["No matching Pokédex entries.", "一致するポケモン図鑑の項目はありません。", "Keine passenden Pokédex-Einträge.", "No hay entradas coincidentes en la Pokédex.", "Aucune entrée correspondante dans le Pokédex.", "Nessuna voce corrispondente nel Pokédex.", "일치하는 포켓몬 도감 항목이 없습니다.", "没有匹配的宝可梦图鉴条目。", "沒有相符的寶可夢圖鑑條目。"],
 +        ["Dismiss error"] = ["Dismiss error", "エラーを閉じる", "Fehler schließen", "Cerrar error", "Fermer l’erreur", "Ignora errore", "오류 닫기", "关闭错误", "關閉錯誤"],
 +        ["Local save editing"] = ["Local save editing", "ローカルセーブを編集中", "Lokale Spielstandbearbeitung", "Edición local de guardados", "Modification locale de sauvegarde", "Modifica locale salvataggi", "로컬 세이브 편집", "本地存档编辑", "本機存檔編輯"],
 +        ["Unsaved changes"] = ["Unsaved changes", "未保存の変更", "Ungespeicherte Änderungen", "Cambios sin guardar", "Modifications non enregistrées", "Modifiche non salvate", "저장하지 않은 변경 사항", "未保存的更改", "未儲存的變更"],
