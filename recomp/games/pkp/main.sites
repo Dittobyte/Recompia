@@ -1341,3 +1341,12 @@ entryhook 0x7100a0f920
 entryhook 0x71004c0410
 entryhook 0x7100753d38
 entryhook 0x7100328880
+#   3.0.0 terminal write-wall cuts & challenge-complete observer:
+#   - 0x710039dd20 (kHabitatEvalR): terrain-ability habitat evaluator (writes R+0x75f7b7 on Water Gun; server-only).
+#   - 0x710043597c (kResidentFollowFlagR): per-resident follow/state byte writer (writes R+0x23c709 on D-pad Up; server-only).
+#   - 0x710043306c (kResidentStateR): per-resident state byte writer (writes R+0x867028 on worker thread; server-only).
+#   - 0x7100b71cf8 (kChallengeNotice): challenge-complete HUD notice (server observer).
+entryhook 0x710039dd20
+entryhook 0x710043597c
+entryhook 0x710043306c
+entryhook 0x7100b71cf8
