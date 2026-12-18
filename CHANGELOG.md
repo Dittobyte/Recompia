@@ -26,11 +26,48 @@
 - Removed all legacy ImGui gameplay screen overlays (`pkp_terminal_ui`, `pkp_world_screens`) and their `Screen*` protocol messages in favor of the game's native UI.
 - Removed legacy client-side repair and replay systems: digest/resync repair (`pkp_world_digest`), craft world-state replay (`pkp_world_craft`), `IntentType::Outcome`, and `PresentType::Ui` / `AnswerType::UiDone`.
 
+### Changed
+- New look: a new Recompia wordmark and app icon (the smiling grass cube) in the launcher, the window and taskbar icon, the Steam shortcut art and the Android app; Zonith's new wordmark and icon in the launcher too. Steam shortcuts that still have the old art get the new pictures.
+- The README is now one short page with the total downloads; everything else moved to the [guide](docs/guide.md).
+- **Before** On Android, the round menu button stayed over the game all session, even with a controller connected and the on-screen pad hidden.
+- **Now** "Hide when a controller is connected" hides the menu button too; hold Minus and Plus together on the controller to leave the game.
+
+### Added
+- **Before** On Android, Saves imported a save only from a zip.
+- **Now** Import a save folder picks the save folder itself, or the folder that holds it, and refuses a folder with no save. Your current save moves to a backup folder first, as with a zip.
+- **Before** On Android, the Frame rate limit list did not say why 40 was missing on some phones.
+- **Now** Its note in the app and in the game's Settings says that 40 is listed on a 120 Hz screen while the phone's high refresh rate setting is on.
+- **Before** The Android app played only a game 3.0.0 dump: a 2.0.1a dump could not be set up.
+- **Now** The app carries the 2.0.1a runtime next to the 3.0.0 one. Set up builds a 2.0.1a dump against it, and the game loads the runtime its library was built for.
+- **Still not** A 2.0.1a dump needs its own shader cache: translate it on the phone or copy one from a PC install of the same game version.
+
 ### Fixed
 - **Before** In the in-game Options' Mods tab, a mod's settings showed their leftmost value after every start, though the mod used the saved one.
 - **Now** The Mods tab shows the saved values.
-- **Before** On Android, the app's icon in the status bar (and the themed launcher icon) was the sticker's whole outline: a white blob with no letter.
-- **Now** Both show the R and its sparkle.
+- **Before** On Android, the app's icon in the status bar (and the themed launcher icon) was the icon's whole outline: a white blob.
+- **Now** They show the grass cube with its face, outline and sprout.
+- **Before** On phones with a large screen, game 3.0.0 quit by itself about two seconds after start (#1289, #1311, #1290).
+- **Now** The memory the game is told grows with the graphics memory made bigger for the screen, and the game starts. No Set up again.
+- **Still not** A `[memory] heap_gb` set lower than the phone default can still be too small; `pkp.log` then says to raise it.
+
+- **Before** In the in-game Options' Performance tab, the Counter Corner row drew its four corner names over each other.
+- **Now** The row shows one corner at a time, like the other rows with long names.
+- **Before** In the Android app, Home showed Play, or asked only for shaders, after the game files were swapped for another game version, and Play would have run the game built from the old files.
+- **Now** Home asks to set up again for the new game files, and the Build page builds the game for them. A 2.0.1a game library that an older app built or imported asks the same: it names the runtime that is 3.0.0's now.
+- **Before** In the Android app, the Build page still said "Game library imported." after Storage > Delete build files had removed it.
+- **Now** Deleting the build files clears that message.
+- **Before** On a PC with little free memory, Set up could stop at about 22 % with "one of its worker processes ended abruptly" (#1190).
+- **Now** Translating the game code starts only as many workers as the free memory holds, and if one still ends abruptly it goes on once with half of them.
+- **Before** On Android, Set up again after an app update showed the previous build's "Ready to play" page with only a Close button.
+- **Now** It opens the build page directly.
+
+- **Before** On game 3.0.0, full touch on Android never found the game's on-screen prompt list, so it lost the camera prompt and the Menu long-press choice.
+- **Now** The touch guide reads 3.0.0's prompt list as it does on 2.0.1a.
+- **Before** On Android phones whose game memory sits in graphics buffers (`[nvn] pool_ahb`, Adreno), entering Photo Mode or long play could end the game with a crash when a write met a memory move (#1314).
+- **Now** That write runs again once the move has finished, and the game goes on.
+
+- **Before** On game 3.0.0, the in-game Options mixed the game's new Screen tab up with ours: the Screen tab was empty and a few of the game's own rows were hidden.
+- **Now** Every tab shows its rows. On 3.0.0 the Items rows sit in the Inventory tab, since the tab bar holds 16 tabs.
 ## 0.25.6 (build C: Charybdis Hotfix a6)
 
 **Link Play now supports game update 3.0.0.** Play together again, on the same network or over the internet.
