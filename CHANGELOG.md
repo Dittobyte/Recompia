@@ -33,6 +33,11 @@
 - **Now** A "Game files: 3.0.0" (or 2.0.1) pill sits beside the status, under the logo.
 - **Still not** Translating the shaders on the phone still takes 1.5 to 2 hours on a charger.
 
+### Added
+- **Before** The Android app was English only, even on a Simplified Chinese system.
+- **Now** The Android app follows the system language and displays the full interface (launcher and touch overlay) in Simplified Chinese on Simplified Chinese systems.
+- **Still not** Other system languages stay in English, and there is no manual language switch in the app.
+
 ## 0.25.7 (build C: Cetus Hotfix a7)
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). On game 3.0.0, also press **Set up again** once (new hook sites; saves and shaders are kept, no shader is rebuilt).
