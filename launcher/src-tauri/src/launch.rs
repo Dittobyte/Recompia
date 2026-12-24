@@ -8,7 +8,7 @@ use crate::states::{PlayArg, States};
 use crate::config::load_config;
 use crate::guard::{ensure_idle, Need};
 use crate::paths::game_dir_of;
-use crate::{play, play_run};
+use crate::{play, play_run, readiness};
 
 /// `without_mods`: this one start runs without mods (the runtime's [mods] off, passed in the game's environment only).
 #[tauri::command]
@@ -33,10 +33,24 @@ pub fn prepare(app: &AppHandle) -> Result<(std::path::PathBuf, crate::config::Co
     ensure_idle(app, &[Need::Swap, Need::Storage])?;
     let cfg = load_config(app);
     let dir = game_dir_of(&cfg);
-    play_run::prepare(&dir, &cfg, |message| {
-        let _ = app.emit("launcher-notice", Notice { message });
-    })?;
+    play_run::prepare(&dir, &cfg, |message| tell(app, message))?;
     Ok((dir, cfg))
+}
+
+fn tell(app: &AppHandle, message: String) {
+    let _ = app.emit("launcher-notice", Notice { message });
+}
+
+/// What a co-op start needs (server, client, new world): the game's paths in pkp.ini as singleplayer Play writes them, the add-on
+/// folder among them. Without that folder the add-on's area stays shut and its creatures are missing. The co-op programs check their
+/// own files, so an unfinished singleplayer setup stops nothing here. Returns the game folder.
+pub fn prepare_coop(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let cfg = load_config(app);
+    let dir = game_dir_of(&cfg);
+    if let Some(paths) = readiness::game_paths(&cfg) {
+        play_run::apply_paths(&dir, &paths, |message| tell(app, message))?;
+    }
+    Ok(dir)
 }
 
 #[tauri::command]

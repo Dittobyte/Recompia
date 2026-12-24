@@ -34,12 +34,12 @@ pub fn world_server_create_new(app: AppHandle, name: String) -> Result<WorldFold
 
 #[tauri::command]
 pub fn world_server_init_world(app: AppHandle, state: WorldServerArg, world_dir: String) -> Result<(), String> {
-    world_server::init_new_world(&state, &game_dir(&app), &world_dir)
+    world_server::init_new_world(&state, &crate::launch::prepare_coop(&app)?, &world_dir)
 }
 
 #[tauri::command]
 pub fn world_server_start(app: AppHandle, state: WorldServerArg, opts: StartOptions) -> Result<ServerStatus, String> {
-    world_server::start_server(&state, &game_dir(&app), &opts)
+    world_server::start_server(&state, &crate::launch::prepare_coop(&app)?, &opts)
 }
 
 #[tauri::command]
@@ -64,7 +64,7 @@ pub fn world_server_join(
     relay: Option<String>,
     server_id: Option<String>,
 ) -> Result<(), String> {
-    world_server::join_server(&game_dir(&app), &address, port, &password, relay.as_deref(), server_id.as_deref())
+    world_server::join_server(&crate::launch::prepare_coop(&app)?, &address, port, &password, relay.as_deref(), server_id.as_deref())
 }
 
 #[tauri::command]
