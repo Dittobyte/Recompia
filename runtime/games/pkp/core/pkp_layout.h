@@ -263,7 +263,7 @@ constexpr uint64_t kEventRunners = M(0x36e7ff8), kRunnerSize = V300(0x2030ull, 0
 // Runner + kRunnerScene u32: the scene its event plays (kNoScene: none; the journal's runner lines). A queue record's u16 + kQueueRecScene
 // is the same scene id; the autosave gate 0x5ae060 refuses while any record of a local player has one in 1..2999 (0x5ae104..0x5ae1b4).
 constexpr uint64_t kRunnerScene = 0x1468, kQueueRecScene = 0x30;
-constexpr uint32_t kRunnerIdleFrom = 9, kNoScene = 0x80000000u, kSceneIdMax = 2999;   // runner states >= kRunnerIdleFrom are idle
+constexpr uint32_t kRunnerIdleFrom = V300(10u, 9u), kNoScene = 0x80000000u, kSceneIdMax = 2999;   // runner states >= kRunnerIdleFrom are idle
 // The vote prompt of the game's polls (coop-v2 wave-1127 SHOP-POLL-DOWSING-RE.md): 0xa891f8 queues this event on a participant that is
 // not the requester, with flag bit 15 (the ready test waits while 0xa89480 says the screen is busy).
 constexpr uint16_t kVotePromptEvent = 4220;
@@ -1186,12 +1186,13 @@ constexpr uint64_t kPlayerAbility = V300(0x3c6aull, 0x396aull);
 // World server P4c (P4-NOTES.md P4c). The player input component's update kInputUpdate(component) (virtual; component + 8 = the
 // player): 13 hold timers f32 at component + kInputTimers (+4 per action: 3 use item, 11 the bag on X), the per-action pad bytes at
 // component + kInputHeld + pad action id (the ids: u16[] at *GOT kInputActionIds), the local pad index u8 at component + kInputLocal.
-constexpr uint64_t kInputUpdate = M(0x342520), kInputTimers = 0x634, kInputHeld = 0x230, kInputLocal = 0x640, kInputActionIds = M(0x35fbc20);
+constexpr uint64_t kInputUpdate = M(0x342520), kInputTimers = 0x634, kInputHeld = 0x230, kInputLocal = V300(0x670ull, 0x668ull), kInputActionIds = M(0x35fbc20);
 // The component is pad 0's sub-object A of the pad router below (component = router + kRouterA, verified runtime): its listener
 // node at component + kInputNode, with component + kInputBound u64 the node's owner (the component while bound) and + kInputPad u8
 // its pad; its deinit 0x3127ac (vtable + 0x18) clears both (0, 0xff) and takes the node out of the pad listener list.
 constexpr uint64_t kInputBound = 0x18, kInputPad = 0x20, kInputNode = 0x10;
-constexpr unsigned kInputActions = 13;
+constexpr unsigned kInputActions = V300(15u, 13u);
+static_assert(kInputTimers + kInputActions * sizeof(float) <= kInputLocal);
 // The pad listener list: *( *(main + kPadListenersRoot) + kPadListenerList ); kPadListenerAdd(list, node) appends a node unless it
 // is in already (array at list + 0x18, u64 count at + 0x20, capacity + 0x28); 0x104eb40(list, node) removes one. A node: + 8 its
 // owner, + 0x10 u8 its pad (0xff: none); the input manager hands the pad state to the owner.
@@ -1326,7 +1327,7 @@ constexpr uint64_t kScriptHandlers = M(0x3641330);
 constexpr unsigned kScriptCommands = V300(0xe5u, 0xd1u);
 // The lane-image swap (gate0/EVENT-LANES-RUNTIME.md 5): what a lane-1 talk owns besides runner 1 and queue lane 1.
 constexpr uint64_t kLaneImageByte = V300(0x4061ull, 0x4021ull);                     // ER + 0x4021
-constexpr uint64_t kEventModeWord = M(0x36e7fe8), kEventModeLane1 = 0x144;   // *(main + 0x36e7fe8) + 0x144
+constexpr uint64_t kEventModeWord = M(0x36e7fe8), kEventModeLane1 = V300(0x164ull, 0x144ull);   // *(main + 0x36e7fe8) + kEventModeLane1
 
 // World server P6a (modding-docs world-server/P6-NOTES.md; re/R7-UI.md, R9-SLOTS.md). The menu operations a client sends as intents:
 // kShopBuy(w0 screen player, w1 entry 1..0x7ff, w2 count, w3 flag) -> bit 0 bought (stock 0xe88568, price 0xe88424, money on CM,
