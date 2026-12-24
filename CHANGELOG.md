@@ -32,6 +32,7 @@
 
 ### Fixed (World Server)
 - **Co-op on game 3.0.0 writes blocks the way that version reads them.** **Before** the server filled the data that goes with a block at the places of 2.0.1a, so the game could read wrong flags from it. **Now** each game version gets its own layout.
+- **Co-op finds the new kinds of item furniture of game 3.0.0.** **Before** the server did not find two of them, a box and a one-item stand, in front of a player. **Now** it finds every kind.
 
 ### Graphics and performance
 - **Less memory on AMD graphics cards with 8 GB or more (Windows).** **Before** the game's graphics data was copied to video memory in large blocks that were mostly unused, and large parts of the game's memory were held in RAM for the graphics card. **Now** only the parts that are used take video memory, and smaller parts are held in RAM: on an RX 9060 XT 16 GB the game uses about 1.4 GB less video memory and its total memory use falls by as much, with the same picture and frame rate. **Still not** Other cards with 8 GB or more, and AMD cards on Linux, work as before, because this has not been measured there. `[nvn] mirror_sparse = on` in `pkp.ini` switches it on for them.
