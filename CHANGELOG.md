@@ -32,6 +32,7 @@
 
 ### Fixed (World Server)
 - **Co-op on game 3.0.0 shares all of an area's storage.** **Before** the last part, used by some furniture that is new in 3.0.0, was left out, so a joined player could see old or missing contents there. **Now** every slot is shared.
+- **Co-op takes over every player's own look.** **Before** some looks from the single-player save were refused, and the log said the save held no look. **Now** every look the game can save is accepted.
 
 ### Graphics and performance
 - **Less memory on AMD graphics cards with 8 GB or more (Windows).** **Before** the game's graphics data was copied to video memory in large blocks that were mostly unused, and large parts of the game's memory were held in RAM for the graphics card. **Now** only the parts that are used take video memory, and smaller parts are held in RAM: on an RX 9060 XT 16 GB the game uses about 1.4 GB less video memory and its total memory use falls by as much, with the same picture and frame rate. **Still not** Other cards with 8 GB or more, and AMD cards on Linux, work as before, because this has not been measured there. `[nvn] mirror_sparse = on` in `pkp.ini` switches it on for them.
