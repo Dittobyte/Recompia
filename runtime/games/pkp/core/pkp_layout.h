@@ -195,6 +195,7 @@ constexpr uint64_t kOwnMirrorIndex = V300(0xb6638ull, 0xb3380ull);   // u8 of **
 constexpr uint64_t kMirrorOf = M(0x626200);      // (member index) -> that member's mirror; 0 for the own index, >= 4 or offline
 constexpr uint64_t kShopEntryItem = M(0xb794bc); // (&{u16 shop entry, u8 flag}, out slot): the entry's item into slot +8 (id only) / +0xc
 constexpr uint64_t kStageContainerStore = V300(0x1417e78ull, 0x13ea9a8ull); // save root: stage item slots (pkp_items.h)
+constexpr uint32_t kStageContainerSlots = V300(31465u, 30633u);              // its slots, 16 bytes each: the journal and kSharedRegions use this count
 constexpr uint64_t kCabinetRecords = V300(0xa310e8ull, 0xa0ee28ull);   // save root: stage cabinet records (m_gimmickSaveData)
 constexpr uint32_t kCabinetRecordCount = 0x610;
 constexpr uint64_t kCabinetRecordSize = 0x10;
@@ -1370,7 +1371,7 @@ inline constexpr SharedRegion kSharedRegions[] = {
     {V300(0x987c60u, 0x9659a0u), V300(0x98e8c0u, 0x96c600u), "quests (27 KB, PLAN 14; rounded up)"},
     {V300(0xa310e0u, 0xa0ee20u), V300(0xa70618u, 0xa516a8u), "gimmicks, growth, placement, habitats (to kRelicSaveEnd: the last two buried items' cells)"},
     {V300(0x1402e40u, 0x13d5970u), V300(0x1408c90u, 0x13db7c0u), "common store"},
-    {V300(0x1417e78u, 0x13ea9a8u), V300(0x148f908u, 0x1462438u), "stage store"},
+    {kStageContainerStore, kStageContainerStore + kStageContainerSlots * 16, "stage store"},
 };
 constexpr uint64_t kFriendGain = M(0x3dfb74);    // (comp, s16 amount, w2 flag): every friendship gain; comp +0xc = u32 chara
 constexpr uint64_t kFriendGainChara = 0xc;
