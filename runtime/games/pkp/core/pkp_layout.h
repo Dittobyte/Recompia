@@ -1106,10 +1106,13 @@ constexpr size_t kBreakPartTool = 0x18;   // bytes of the x5 record a client sen
 // (-> 0x9c25bc -> 0x9ce940 -> kDropSpawn).
 constexpr uint64_t kBreakDrop = M(0x47851c);
 // The block placement (x1 item stack, item word at +8; x2 cell s16[3]; returns 0 placed, 4 not) and the cell writer it calls
-// (world, x, y, z, block id, upper, &record 0x16 bytes, flag) for the placed block; the writer's return address lies inside
+// (world, x, y, z, block id, upper, &record of kPlaceRecordBytes, flag) for the placed block; the writer's return address lies inside
 // [kPlaceBlock, kPlaceBlockEnd).
 constexpr uint64_t kPlaceBlock = M(0x5fb190), kPlaceBlockEnd = M(0x5fc0c0), kCellWriter = M(0x14a5a0);
-constexpr uint64_t kPlaceRecordBytes = 0x16;
+constexpr uint64_t kPlaceRecordBytes = V300(0x18ull, 0x16ull);
+// Its fields: + 0 f32, + 0xc u16 actor id, + kPlaceRecordFlags u16, + kPlaceRecordFill u8 (0xff: none), + kPlaceRecordMember u16 (0xff:
+// none). 3.0.0 put a u16 at + 0x10, which holds the flag bits 12..15 of 2.0.1a as its bits 0..3; what follows moved by two bytes.
+constexpr uint64_t kPlaceRecordFlags = 0xe, kPlaceRecordFill = V300(0x12ull, 0x10ull), kPlaceRecordMember = V300(0x16ull, 0x14ull);
 // The bag drop (player, w1 count) -> w0 1 dropped: takes the bag slot under the player's pad cursor (kBarSlotOf(save root + kSaveCommon,
 // pad = player + kPlayerModeByte): u16 cursor at save root + kSelectedSlot for pad 0) from the bag, spawns it on the ground (kDropSpawn
 // with w4 1) and removes it from the bag.

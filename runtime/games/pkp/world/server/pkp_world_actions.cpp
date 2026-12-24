@@ -195,9 +195,9 @@ void write_cell_plain(::Ctx* c, uint64_t w, int x, int y, int z, uint16_t block)
     const uint64_t rec = sp + 0x100;
     std::memset(reinterpret_cast<void*>(rec), 0, 0x20);
     guest::wr<float>(rec, -1.0f);
-    guest::wr<uint16_t>(rec + 0xe, 9);
-    guest::wr<uint32_t>(rec + 0x10, 0xff);
-    guest::wr<uint16_t>(rec + 0x14, 0xff);
+    guest::wr<uint16_t>(rec + L::kPlaceRecordFlags, 9);
+    guest::wr<uint32_t>(rec + L::kPlaceRecordFill, 0xff);
+    guest::wr<uint16_t>(rec + L::kPlaceRecordMember, 0xff);
     guest::call_n<8>(c, g_base + L::kCellWriter,
                      {w, static_cast<uint64_t>(x), static_cast<uint64_t>(y), static_cast<uint64_t>(z), block, 0, rec, 0}, sp);
 }
