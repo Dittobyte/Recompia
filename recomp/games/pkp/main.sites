@@ -1604,3 +1604,5 @@ entryhook 0x7100139440
 midhook 0x710107b0d0
 midhook 0x7100f99de8
 midhook 0x7100f99e94
+# the Pokedex level's rewards, which the game also gives while an area loads (world/terminal/pkp_terminal_habitats.cpp): the server's alone
+entryhook 0x7100b7b640

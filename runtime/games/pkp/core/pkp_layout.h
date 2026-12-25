@@ -2190,6 +2190,9 @@ inline constexpr WorldDomain kWorldDomains[] = {
 constexpr uint64_t kHabitatRecompute = M(0x1e1160), kPopulationBatch = M(0x1e0e40), kHomeWrite = M(0x2f17a0);
 constexpr uint64_t kHabitatDetect = M(0xa219d0), kHabitatFound = M(0xb7acbc), kHabitatScene = M(0x4add60);
 inline constexpr uint64_t kDexSetters[4] = {M(0xb7c084), M(0xb7c1a8), M(0xb7c2b8), M(0xb7c39c)};
+// (w0 player, w1 quiet) -> gives the next reward of the Pokedex level that was not given yet. Not to a visitor. Its callers: the start of an
+// area (quiet), a new entry and the end of an event.
+constexpr uint64_t kDexLevelReward = V300(0xb7b640, 0);
 constexpr uint16_t kDexEvent = 3710;   // the event kDexScene queues
 constexpr uint64_t kDexScene = M(0x3f5e60), kRecipeLearn = M(0x315e20), kWeatherTick = M(0x2127e4);
 // Worker-thread habitat/weather countdown tick: writes R+0xa447e8..0xa447f8 / R+0xa447c8 without checking IsVisitor().

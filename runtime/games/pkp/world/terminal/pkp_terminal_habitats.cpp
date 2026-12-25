@@ -162,6 +162,17 @@ int on_found(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+// The rewards of the Pokedex level are the world's: the server gives them, and the shared state brings the recipe and the "given" mark. The
+// game gives a visitor none, but it also asks while an area loads, before the visitor session is open. So the visitor's answer is given here.
+int on_dex_level_reward(::Ctx* c, uint64_t, void*) {
+    static uint32_t early = 0;
+    if (!tunnel_session::active() && (++early <= 20 || early % 100 == 0))
+        NXLOG_I(kTag, "dex: a Pokedex level reward was asked for before the session is open (%s, %u times): the server gives those",
+                c->x[1] & 1 ? "area start" : "in play", early);
+    c->x[0] = 0;
+    return 1;
+}
+
 // Creature trace hint: dex bit 3 and (creature, habitat) hint belong to the world's shared histories.
 int on_dex_hint(::Ctx* c, uint64_t, void*) {
     if (!tunnel_session::active()) return 0;
@@ -212,6 +223,7 @@ void install(HookSet& hooks, uint64_t base) {
     hooks.add_entry(base + L::kHabitatFound, &on_found);
     hooks.add_entry(base + L::kDexSetters[3], &on_dex_hint);
     hooks.add_entry(base + L::kHintTold, &on_hint_told);
+    if (L::kDexLevelReward) hooks.add_entry(base + L::kDexLevelReward, &on_dex_level_reward);
     NXLOG_I(kTag, "arrival: the server plays the scene with a new creature (receiver changed %d)", int(pkp_newcomer_scene_lift()));
 }
 
