@@ -34,6 +34,7 @@ struct Report {
     int stage = -1;
     std::string why;
     double seconds = 0;   // since begin
+    bool island_failed = false;   // Arrived, but nobody could land on the Dream Island: the group has to go home
 };
 
 void install(HookSet& hooks, uint64_t base);
@@ -43,6 +44,7 @@ void game_frame(::Ctx* c, bool up);
 // Main thread. map: a departure on the map, whose first flag the game works out from the area.
 void begin(uint32_t id, const trip::Move& m, bool map, const dream::State* dream = nullptr);
 bool take_report(Report* out);
+uint8_t dream_home();   // while on a Dream Island: the area the group came from
 std::vector<trip::Move> take_requests();
 // A talk on the server's game wanted a trip to a Dream Island (home without `enter`) and was held back.
 struct DreamRequest {

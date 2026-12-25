@@ -2350,6 +2350,8 @@ constexpr uint8_t kDreamAskedAlone = 0xff;
 // The island's step in every frame (x0 islandState): enter phases 1..kDreamEnterLast build the island (1..15) and bring the player onto
 // it, then the phase goes back to -1. Phase 0 starts a trip from another area; the leave phases (kDreamStateLeavePhase) end one.
 constexpr uint32_t kDreamFrameStep = V300(0xa65448, 0x99a988), kDreamEnterLast = 0x1a;
+// Steps of the arrival: no place to land (its fade, the way home), and the first one with the player on the island.
+constexpr uint32_t kDreamLandFailFirst = 0x11, kDreamLandFailLast = 0x14, kDreamLanded = 0x16;
 constexpr uint64_t kDreamStateRoot = M(0x35fa5d0), kDreamStateOffset = V300(0x342fc0ull, 0x327d40ull);
 constexpr uint64_t kDreamStateReq = 0x0, kDreamStatePhase = 0x4, kDreamStateLeavePhase = 0x8;
 constexpr uint64_t kDreamStateParam = 0x1b8, kDreamStateScale = 0x1bc, kDreamStateThemed = 0x1dc, kDreamStateTarget = 0x1f0;

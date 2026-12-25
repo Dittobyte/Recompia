@@ -696,7 +696,7 @@ void Server::frame(double now_s, uint64_t ticks) {
             dream_empty_try_s_ = now_s;
             trip::Move m;
             m.filer = trip::Filer::ByStage;
-            m.stage = dream::read_return_stage(main_base_);
+            m.stage = travel::dream_home();
             NXLOG_I(kTag, "server dream: island is empty (no connected or held seats); returning to stage %u", m.stage);
             const std::string why = travel_ask(m, proto::TravelReason::DreamLeave, proto::kTravelByServer);
             if (!why.empty()) NXLOG_W(kTag, "server dream: empty-island return refused: %s (will retry in %.0f s)", why.c_str(), kDreamEmptyRetrySeconds);

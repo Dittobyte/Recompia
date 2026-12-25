@@ -32,6 +32,8 @@ constexpr double kNoticeSeconds = 3.0;     // Settling, at least, when others re
 constexpr double kSaveSeconds = 120.0;     // Saving
 constexpr double kArriveSeconds = 240.0;   // Go -> the player's first placed position
 constexpr double kLogSeconds = 10.0;
+constexpr double kIslandHomeSeconds = 120.0;   // after an arrival that failed: the way home must have begun
+constexpr double kIslandHomeRetrySeconds = 5.0;
 }  // namespace
 
 std::string Server::travel(const trip::Move& m) {
@@ -81,7 +83,7 @@ std::string Server::dream_ask(bool enter, dream::State ds, uint8_t requester) {
     m.filer = trip::Filer::ByStage;
     if (!enter) {
         if (!dream::active(main_base_)) return "everyone is not on a Dream Island";
-        m.stage = dream::read_return_stage(main_base_);
+        m.stage = travel::dream_home();
         return travel_ask(m, proto::TravelReason::DreamLeave, requester);
     }
     if (dream::active(main_base_)) return "return from this Dream Island before visiting another";
@@ -262,7 +264,34 @@ void Server::travel_arrived(Slot& s) {
             static_cast<int>(&s - slots_.data()), now_s_ - s.go_s);
 }
 
+// Nobody could land on the Dream Island. The arrival itself is carried to its end like any other, so that every player's game is in the same
+// area as the server, then all go home together.
+void Server::island_home_frame() {
+    if (!island_failed_ || trip_.state != Trip::None || stop_saving_) return;
+    if (!dream::active(main_base_)) {
+        NXLOG_I(kTag, "server dream: after the failed arrival the group is in area %d", trip::stage(main_base_));
+        island_failed_ = false;
+        island_home_since_s_ = island_home_try_s_ = 0;
+        return;
+    }
+    if (!island_home_since_s_) island_home_since_s_ = now_s_;
+    if (now_s_ - island_home_since_s_ > kIslandHomeSeconds) {
+        NXLOG_E(kTag, "server dream: the way home from the failed arrival did not begin within %.0f s: the players are disconnected, and the empty "
+                "island closes by itself", kIslandHomeSeconds);
+        for (Slot& s : slots_)
+            if (s.state == Slot::Connected) travel_drop(s, "the way home from the island did not begin");
+        island_failed_ = false;
+        island_home_since_s_ = island_home_try_s_ = 0;
+        return;
+    }
+    if (island_home_try_s_ && now_s_ - island_home_try_s_ < kIslandHomeRetrySeconds) return;
+    island_home_try_s_ = now_s_;
+    const std::string why = dream_ask(false, {}, proto::kTravelByServer);
+    if (!why.empty()) NXLOG_W(kTag, "server dream: the way home is refused: %s (asked again in %.0f s)", why.c_str(), kIslandHomeRetrySeconds);
+}
+
 void Server::travel_frame() {
+    island_home_frame();
     for (const trip::Move& m : travel::take_requests()) travel_ask(m, proto::TravelReason::Story, proto::kTravelByServer);
     for (const travel::DreamRequest& r : travel::take_dream_requests()) {
         const std::string why = dream_ask(r.enter, r.dream, r.slot);
@@ -279,6 +308,7 @@ void Server::travel_frame() {
                 travel_left();
                 break;
             case travel::Report::Arrived:
+                island_failed_ = r.island_failed;
                 notes_.push_back("travel " + std::to_string(trip_.id) + ": the server is in stage " + std::to_string(r.stage));
                 travel_state(Trip::Saving);
                 records::flush(now_s_, true, "area travel arrival");

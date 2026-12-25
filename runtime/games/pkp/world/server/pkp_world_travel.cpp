@@ -2,6 +2,7 @@
 // World server: the area move on the server's own game (pkp_world_travel.h), and saves made on a Dream Island.
 #include "world/server/pkp_world_travel.h"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <deque>
@@ -31,6 +32,7 @@ namespace L = layout;
 uint64_t g_base = 0;
 
 constexpr double kSpotSeconds = 5.0;           // after an arrival: the look at the spot the game remembers for it
+constexpr double kIslandSeconds = 60.0;        // the area is up -> the island's own steps are over
 constexpr double kSameRequestSeconds = 10.0;   // an event that files the same move every frame asks once
 
 std::mutex g_mu;
@@ -51,6 +53,11 @@ dream::State g_dream, g_prev_dream;
 std::string g_last_request;
 bool g_map = false, g_packed = false;   // the followers were noted for this move
 double g_since = 0, g_filed_s = 0, g_log_s = 0, g_last_request_s = -1e9;
+// The trip to a Dream Island. The game's own steps say how it ended: 22 and later the player stands on the island, 17 to 20 there was no place to
+// land and it wants to go home.
+bool g_to_island = false, g_island_up = false, g_island_failed = false;
+double g_settled_s = 0;                    // the area is up, the island's steps are not over
+std::atomic<uint8_t> g_dream_home{0};      // the area the group left for the island it is on, 0: it is on none
 double g_arrived_s = 0;   // the arrival whose spot is still to be looked at, 0: none
 uint32_t g_arrived_id = 0;
 std::string g_wait;
@@ -65,12 +72,18 @@ void report(Report::Kind kind, const std::string& why = {}) {
     r.stage = trip::stage(g_base);
     r.why = why;
     r.seconds = now_s() - g_since;
+    r.island_failed = kind == Report::Arrived && g_island_failed;
     std::lock_guard<std::mutex> lk(g_mu);
     g_reports.push_back(std::move(r));
 }
 
 void on_own_move(const trip::Move& m, bool) {
     const double t = now_s();
+    if (g_phase == Phase::Moving && g_to_island) {   // the game's own way home when nobody could land: the server takes everyone
+        g_island_failed = true;
+        NXLOG_W(kTag, "server travel %u: the game wants to leave the island at once (%s): the trip counts as failed", g_id, trip::describe(m).c_str());
+        return;
+    }
     if (g_phase != Phase::Idle || (t - g_last_request_s < kSameRequestSeconds && trip::describe(m) == g_last_request)) return;
     g_last_request = trip::describe(m);
     g_last_request_s = t;
@@ -119,6 +132,43 @@ void log_arrival_spot(double t) {
                 g_arrived_id, t - g_arrived_s, trip::stage(g_base), set ? "yes" : "no", set, spot[0], spot[1], spot[2], own[0], own[1], own[2],
                 std::sqrt(dx * dx + dy * dy + dz * dz), set ? "the spot" : "the body");
     }
+}
+
+// The game writes the present area as the return area when an arrival fails, and the island is no place to return to. The area the group left stays.
+void keep_dream_home() {
+    const uint8_t home = g_dream_home.load(std::memory_order_relaxed);
+    if (!home || !dream::active(g_base)) return;
+    const int now = dream::raw_return_stage(g_base);
+    if (now < 0 || now == home) return;
+    dream::write_return_stage(g_base, home);
+    NXLOG_W(kTag, "server dream: the return area became %d (island step %d): set back to %u, the area the group left", now,
+            static_cast<int>(dream::phase(g_base)), home);
+}
+
+void watch_island() {
+    const uint32_t p = dream::phase(g_base);
+    static uint32_t last = UINT32_MAX;
+    if (p != last) NXLOG_I(kTag, "server dream: the island's step is %d (was %d)", static_cast<int>(p), static_cast<int>(last));
+    last = p;
+    if (g_phase != Phase::Moving || !g_to_island) return;
+    if (p >= L::kDreamLandFailFirst && p <= L::kDreamLandFailLast) g_island_failed = true;
+    if (p >= L::kDreamLanded && p <= L::kDreamEnterLast) g_island_up = true;
+}
+
+// True once it is known whether the group can stand on the island.
+bool island_settled(double t) {
+    if (!g_to_island) return true;
+    if (!g_settled_s) g_settled_s = t;
+    const uint32_t p = dream::phase(g_base);
+    const bool busy = p >= 1 && p <= L::kDreamEnterLast && !g_island_up;
+    if (busy && t - g_settled_s <= kIslandSeconds) return false;
+    if (busy) g_island_failed = true;
+    if (g_island_failed)
+        NXLOG_W(kTag, "server travel %u: nobody can land on this island (step %d, %.1f s after the area came up): everyone goes back to area %u", g_id,
+                static_cast<int>(p), t - g_settled_s, g_dream_home.load());
+    else if (!g_island_up)
+        NXLOG_W(kTag, "server travel %u: the island's steps were not seen (step %d now): taken as a normal arrival", g_id, static_cast<int>(p));
+    return true;
 }
 
 // What of the old area still stands in the way; empty: the move can be filed.
@@ -189,6 +239,10 @@ void follow_move(bool up, double t) {
     const bool loading = trip::area_loads() != g_loads;
     if (g_phase == Phase::Filed && (trip::phase(g_base) == L::kTripRecordLeft || loading || !up)) {
         g_phase = Phase::Moving;
+        g_to_island = g_has_dream && trip::dream_mark(g_move);
+        g_island_up = g_island_failed = false;
+        g_settled_s = 0;
+        g_dream_home = g_to_island ? g_dream.return_stage : 0;
         g_dream_applied = g_have_prev_dream = false;
         regions::leave();
         if (g_arrived_s) NXLOG_I(kTag, "server travel %u: left again before the look at the last arrival spot", g_arrived_id);
@@ -196,6 +250,8 @@ void follow_move(bool up, double t) {
         report(Report::Left);
     }
     if (g_phase == Phase::Moving && loading && up && trip::idle(g_base)) {
+        if (!island_settled(t)) return;
+        keep_dream_home();
         NXLOG_I(kTag, "server travel %u: arrived in stage %d, %.1f s after the filing", g_id, trip::stage(g_base), t - g_filed_s);
         g_dream_applied = g_have_prev_dream = false;
         g_phase = Phase::Idle;
@@ -230,7 +286,7 @@ int on_save_request(::Ctx* c, uint64_t, void*) {
     const uint64_t req = c->x[1];
     if (!guest::ok(req, 12)) return 0;
     const uint8_t area = guest::rd<uint8_t>(req + 4), start = guest::rd<uint8_t>(req + 5);
-    const uint8_t home = dream::read_return_stage(g_base);
+    const uint8_t home = dream_home();
     if (start == area && start != home) guest::wr<uint8_t>(req + 5, home);
     NXLOG_I(kTag, "server dream: a save on the island (mode %u, kind %d, area file %u): the world starts in area %u, the game's own request said %u",
             static_cast<uint32_t>(c->x[2]), guest::rd<int32_t>(req + 8), area, guest::rd<uint8_t>(req + 5), start);
@@ -252,12 +308,19 @@ void stop() {
     g_base = 0;
     trip::reset();
     g_phase = Phase::Idle;
+    g_dream_home = 0;
+    g_to_island = false;
     g_arrived_s = 0;
     std::lock_guard<std::mutex> lk(g_mu);
     g_begin_new = false;
     g_reports.clear();
     g_requests.clear();
     g_dream_requests.clear();
+}
+
+uint8_t dream_home() {
+    const uint8_t home = g_dream_home;
+    return home ? home : dream::read_return_stage(g_base);
 }
 
 void begin(uint32_t id, const trip::Move& m, bool map, const dream::State* dream) {
@@ -295,6 +358,8 @@ std::vector<DreamRequest> take_dream_requests() {
 void game_frame(::Ctx* c, bool up) {
     if (!g_base) return;
     const double t = now_s();
+    watch_island();
+    if (up) keep_dream_home();
     if (g_arrived_s && up && t - g_arrived_s >= kSpotSeconds) {
         log_arrival_spot(t);
         g_arrived_s = 0;

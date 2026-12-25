@@ -154,6 +154,9 @@ private:
     } trip_;
     std::string travel_ask(const trip::Move& m, proto::TravelReason reason, uint8_t requester, const dream::State* dream = nullptr);
     std::string dream_ask(bool enter, dream::State ds, uint8_t requester);
+    void island_home_frame();
+    bool island_failed_ = false;   // the last arrival on a Dream Island had no place to land
+    double island_home_since_s_ = 0, island_home_try_s_ = 0;
     void on_travel(Slot& s, const uint8_t* body, size_t n);
     void travel_cancel(Slot& s, const std::string& why);   // the answer to a trip that will not be made
     void travel_state(Trip::State to);
