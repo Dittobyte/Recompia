@@ -20,6 +20,7 @@
 #include "nxrt/log.h"
 #include "nxrt/text.h"
 #include "nxrt/play.h"
+#include "nxrt/services.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/server/pkp_world_ability_credit.h"
 #include "world/server/pkp_world_photo_count.h"
@@ -275,6 +276,10 @@ void frame(bool, double, play::GameFrame*) {
 void apply_text_language(::Ctx* c, State& s) {
     s.lang_applied = true;
     const uint32_t before = language::index(s.base);
+    if (!nxrt::services::profile().language_explicit) {
+        NXLOG_I(kTag, "recompia-server: text language %u (auto; kept from world save)", before);
+        return;
+    }
     const uint64_t r = guest::deref(s.base + layout::kSaveRoot);
     uint32_t saved_lang = 0;
     const bool has_save_lang = r && guest::read(r + layout::kSaveLanguage, saved_lang);

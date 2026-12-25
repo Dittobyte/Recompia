@@ -1383,4 +1383,6 @@ export default {
   'That folder holds saves from the first online co-op. Choose one in the list.': 'Folder itu berisi save dari co-op online pertama. Pilih satu di daftar.',
   'A house did not finish loading, so the game had to close. Join again.': 'Sebuah rumah tidak selesai dimuat, jadi game harus ditutup. Gabung lagi.',
   'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': 'Sebuah rumah tidak selesai dimuat karena memori grafis untuk game penuh, jadi game harus ditutup. Gabung lagi. Jika terjadi lagi, atur Resolusi render yang lebih rendah di Pengaturan.',
+  'Game language': 'Bahasa game',
+  'In co-op, Automatic keeps your save language (or Windows for a new save) and picking a language applies from the next start. In single player with an existing save, change the language in Settings on the title screen.': 'Di co-op, Otomatis mempertahankan bahasa save Anda (atau Windows untuk save baru) dan memilih bahasa berlaku mulai start berikutnya. Di single player dengan save yang sudah ada, ubah bahasa di Pengaturan pada layar judul.',
 };

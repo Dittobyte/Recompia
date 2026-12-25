@@ -1386,4 +1386,6 @@ export default {
   'That folder holds saves from the first online co-op. Choose one in the list.': 'In diesem Ordner sind Spielstände aus dem ersten Online-Koop. Wähle einen in der Liste.',
   'A house did not finish loading, so the game had to close. Join again.': 'Ein Haus wurde nicht fertig geladen, deshalb musste das Spiel beendet werden. Tritt wieder bei.',
   'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': 'Ein Haus wurde nicht fertig geladen, weil der Grafikspeicher für das Spiel voll war, deshalb musste das Spiel beendet werden. Tritt wieder bei. Wenn es noch einmal passiert, stelle in den Einstellungen eine niedrigere Renderauflösung ein.',
+  'Game language': 'Spielsprache',
+  'In co-op, Automatic keeps your save language (or Windows for a new save) and picking a language applies from the next start. In single player with an existing save, change the language in Settings on the title screen.': 'Im Koop behält Automatisch die Sprache deines Spielstands (oder Windows bei einem neuen Spielstand) und eine gewählte Sprache gilt ab dem nächsten Start. Im Einzelspieler mit vorhandenem Spielstand änderst du die Sprache in den Einstellungen auf dem Titelbildschirm.',
 };

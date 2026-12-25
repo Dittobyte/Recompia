@@ -8,13 +8,16 @@
 #include <string>
 #include <vector>
 
+#include "core/pkp_guest.h"
 #include "core/pkp_hook_set.h"
+#include "core/pkp_language.h"
 #include "core/pkp_port.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_settings.h"
 #include "nxrt/config.h"
 #include "nxrt/log.h"
 #include "nxrt/play.h"
+#include "nxrt/services.h"
 #include "nxrt/services_api.h"
 #include "world/client/pkp_world_apply.h"
 #include "world/client/pkp_world_moments.h"
@@ -83,6 +86,7 @@ constexpr const char* kKeptAlbum = "/G00/SCSHDAT.BIN";
 
 struct State {
     uint64_t base = 0;
+    bool lang_applied = false;
     std::unique_ptr<world::terminal::TerminalClient> client;
     std::atomic<world::terminal::TerminalClient*> client_ptr{nullptr};
 };
@@ -90,6 +94,26 @@ struct State {
 State& st() {
     static State s;
     return s;
+}
+
+// Boot loads S00/SYDAT.BIN (kSaveLanguage) after the initial GetDesiredLanguage call. When the player explicitly chose a
+// language in controls.ini or pkp.ini, re-apply it here before title identity runs; "auto" keeps the local S00 language.
+void apply_text_language(::Ctx* c) {
+    State& s = st();
+    if (s.lang_applied || !s.base) return;
+    if (!guest::deref(s.base + layout::kSaveRoot)) return;
+    s.lang_applied = true;
+    const uint32_t before = language::index(s.base);
+    if (!nxrt::services::profile().language_explicit) {
+        NXLOG_I(kTag, "recompia-world: text language %u (auto; from local S00 or system)", before);
+        return;
+    }
+    guest::call(c, s.base + layout::kApplySystemLanguage, 0);
+    const uint32_t after = language::index(s.base);
+    if (after != before)
+        NXLOG_I(kTag, "recompia-world: text language switched from local S00 (%u) to configured setting (%u)", before, after);
+    else
+        NXLOG_I(kTag, "recompia-world: text language %u matches configured setting", after);
 }
 
 double now_s() {
@@ -141,6 +165,7 @@ void install(const FeatureInstall& in) {
     s.client_ptr.store(s.client.get(), std::memory_order_release);
     fsapi::set_save_image_provider(&provide_save, {kKeptLocal, kKeptAlbum});
     world::title::install(in.hooks, in.base, "client");
+    world::title::set_before_identity(&apply_text_language);
     if (ported(Part::Habitats)) world::befriended::install(in.hooks, in.base, "client");
     world::creature_store::install(in.hooks, in.base, "client");
     world::terminal::frame::install(in.hooks, in.base);
@@ -334,6 +359,7 @@ void remove() {
         world::terminal::wall::remove();
         world::terminal::frame::remove();
         world::title::reset();
+        s.lang_applied = false;
     }
     s.client.reset();
     s.base = 0;

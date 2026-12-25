@@ -1386,4 +1386,6 @@ export default {
   'That folder holds saves from the first online co-op. Choose one in the list.': '该文件夹中有最初在线合作的存档。请在列表中选择一个。',
   'A house did not finish loading, so the game had to close. Join again.': '有一座房屋未能加载完成，游戏只好关闭。请重新加入。',
   'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': '由于游戏可用的显存已满，有一座房屋未能加载完成，游戏只好关闭。请重新加入。如果再次发生，请在设置中调低渲染分辨率。',
+  'Game language': '游戏语言',
+  'In co-op, Automatic keeps your save language (or Windows for a new save) and picking a language applies from the next start. In single player with an existing save, change the language in Settings on the title screen.': '在联机模式中，“自动”会保留你的存档语言（新存档则使用 Windows 语言），手动选择语言将在下次启动时生效。在已有存档的单人模式中，请在标题界面的设置中更改语言。',
 };

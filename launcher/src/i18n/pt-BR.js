@@ -1384,4 +1384,6 @@ export default {
   'That folder holds saves from the first online co-op. Choose one in the list.': 'Essa pasta contém saves do primeiro cooperativo online. Escolha um na lista.',
   'A house did not finish loading, so the game had to close. Join again.': 'Uma casa não terminou de carregar, então o jogo teve que fechar. Entre de novo.',
   'A house did not finish loading because the graphics memory for the game was full, so the game had to close. Join again. If it happens again, set a lower Render resolution in Settings.': 'Uma casa não terminou de carregar porque a memória gráfica para o jogo estava cheia, então o jogo teve que fechar. Entre de novo. Se acontecer de novo, defina uma Resolução de renderização menor em Configurações.',
+  'Game language': 'Idioma do jogo',
+  'In co-op, Automatic keeps your save language (or Windows for a new save) and picking a language applies from the next start. In single player with an existing save, change the language in Settings on the title screen.': 'No cooperativo, Automático mantém o idioma do seu save (ou do Windows em um save novo) e escolher um idioma vale a partir da próxima inicialização. No modo solo com um save existente, altere o idioma em Configurações na tela inicial.',
 };

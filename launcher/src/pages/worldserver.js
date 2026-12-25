@@ -886,6 +886,7 @@ export async function render(el, ctx) {
 
   function bind() {
     bindCoopBetaNotice(el);
+    el.querySelector('#ws-game-language')?.addEventListener('click', () => ctx.go('settings', { section: 'game' }));
     el.querySelectorAll('input[name="ws-tab"]').forEach((r) => {
       r.addEventListener('change', () => {
         if (!r.checked || r.value === tab) return;
@@ -1296,10 +1297,13 @@ export async function render(el, ctx) {
             <h1>${esc(t('Co-op'))}</h1>
             <p class="ws-subtitle">${esc(t('Host a shared persistent world on this PC, or join a friend\'s world.'))}</p>
           </div>
-          ${segmented('ws-tab', [
-            { value: 'host', label: t('Host a world') },
-            { value: 'join', label: t('Join a world') },
-          ], tab, { label: t('Co-op') })}
+          <div class="ws-actions">
+            <button class="btn quiet sm" id="ws-game-language">${esc(t('Game language'))}</button>
+            ${segmented('ws-tab', [
+              { value: 'host', label: t('Host a world') },
+              { value: 'join', label: t('Join a world') },
+            ], tab, { label: t('Co-op') })}
+          </div>
         </div>
         ${coopBetaNotice()}
         <div id="ws-coop-setup"></div>
