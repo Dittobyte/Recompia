@@ -16,8 +16,10 @@
 #include "world/server/pkp_world_follower_carry.h"
 #include "world/server/pkp_world_regions.h"
 #include "world/server/pkp_world_strength.h"
+#include "world/server/pkp_world_talks.h"
 #include "world/server/pkp_world_tunnel.h"
 #include "world/shared/pkp_world_dream.h"
+#include "world/shared/pkp_world_dream_vote.h"
 #include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::server::travel {
@@ -39,6 +41,7 @@ trip::Move g_begin_move;
 dream::State g_begin_dream;
 std::deque<Report> g_reports;
 std::vector<trip::Move> g_requests;
+std::vector<DreamRequest> g_dream_requests;
 // game thread
 enum class Phase : uint8_t { Idle, Waiting, Filed, Moving } g_phase = Phase::Idle;
 uint32_t g_id = 0, g_loads = 0;
@@ -74,6 +77,24 @@ void on_own_move(const trip::Move& m, bool) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_requests.push_back(m);
 }
+
+void dream_request(DreamRequest r) {
+    for (unsigned i = 0; i < players::kSlots; ++i)
+        if (talks::running(i)) r.slot = static_cast<uint8_t>(i);
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_dream_requests.push_back(r);
+}
+void on_dream_enter(uint32_t seed, uint16_t theme, uint8_t themed, uint16_t param, float scale) {
+    DreamRequest r;
+    r.enter = true;
+    r.dream.seed = seed;
+    r.dream.theme = theme;
+    r.dream.themed = themed;
+    r.dream.param = param;
+    r.dream.scale = scale;
+    dream_request(r);
+}
+void on_dream_leave() { dream_request({}); }
 
 // 3.0.0 remembers where a player arrives and measures the creatures' distance from there until the own player is warped or an event ends.
 // Whether either happens for the server's own body is not known: this line says so for every arrival. Reads only.
@@ -229,6 +250,8 @@ void install(HookSet& hooks, uint64_t base) {
     g_base = base;
     trip::install(hooks, base, "server");
     trip::set_on_move(&on_own_move);
+    trip::set_on_dream(&on_dream_enter, &on_dream_leave);
+    dream_vote::install(hooks, base, &talks::busy);
     hooks.add_entry(base + L::kSaveRequest, &on_save_request);
 }
 
@@ -241,6 +264,7 @@ void stop() {
     g_begin_new = false;
     g_reports.clear();
     g_requests.clear();
+    g_dream_requests.clear();
 }
 
 void begin(uint32_t id, const trip::Move& m, bool map, const dream::State* dream) {
@@ -265,6 +289,13 @@ std::vector<trip::Move> take_requests() {
     std::lock_guard<std::mutex> lk(g_mu);
     std::vector<trip::Move> v;
     v.swap(g_requests);
+    return v;
+}
+
+std::vector<DreamRequest> take_dream_requests() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    std::vector<DreamRequest> v;
+    v.swap(g_dream_requests);
     return v;
 }
 

@@ -75,6 +75,26 @@ std::string Server::travel_ask(const trip::Move& m, proto::TravelReason reason, 
     return {};
 }
 
+// A trip to a Dream Island, or home from it: asked by a player's game, or by the talk the server's game runs for a player.
+std::string Server::dream_ask(bool enter, dream::State ds, uint8_t requester) {
+    trip::Move m;
+    m.filer = trip::Filer::ByStage;
+    if (!enter) {
+        if (!dream::active(main_base_)) return "everyone is not on a Dream Island";
+        m.stage = dream::read_return_stage(main_base_);
+        return travel_ask(m, proto::TravelReason::DreamLeave, requester);
+    }
+    if (dream::active(main_base_)) return "return from this Dream Island before visiting another";
+    if (ds.seed == 0) return "Dream Island seed cannot be 0";
+    m.stage = layout::kStageDreamOffline;
+    m.w[2] = 1;   // offline Dream Island dream mark
+    ds.themed = ds.themed || ds.theme ? 1 : 0;
+    if (!(ds.scale > 0.0f)) ds.scale = 1.0f;
+    const int here = trip::stage(main_base_);
+    ds.return_stage = (here >= 1 && here <= trip::kMaxStage && here != layout::kStageDreamIsland) ? static_cast<uint8_t>(here) : 1;
+    return travel_ask(m, proto::TravelReason::DreamEnter, requester, &ds);
+}
+
 void Server::on_travel(Slot& s, const uint8_t* body, size_t n) {
     proto::Travel t;
     std::string why;
@@ -85,31 +105,15 @@ void Server::on_travel(Slot& s, const uint8_t* body, size_t n) {
     const uint8_t slot = static_cast<uint8_t>(&s - slots_.data());
     if (!s.streaming || s.travelling || s.awaiting) why = "you are still arriving";
     else if (t.reason == proto::TravelReason::DreamEnter) {
-        if (dream::active(main_base_)) why = "return from this Dream Island before visiting another";
-        else if (t.dream_seed == 0) why = "Dream Island seed cannot be 0";
-        else {
-            trip::Move m;
-            m.filer = trip::Filer::ByStage;
-            m.stage = layout::kStageDreamOffline;
-            m.w[2] = 1;   // offline Dream Island dream mark
-            dream::State ds;
-            ds.seed = t.dream_seed;
-            ds.theme = t.dream_theme;
-            ds.themed = t.dream_themed ? 1 : (t.dream_theme ? 1 : 0);
-            ds.param = t.dream_param;
-            ds.scale = t.dream_scale > 0.0f ? t.dream_scale : 1.0f;
-            const int here = trip::stage(main_base_);
-            ds.return_stage = (here >= 1 && here <= trip::kMaxStage && here != layout::kStageDreamIsland) ? static_cast<uint8_t>(here) : 1;
-            why = travel_ask(m, t.reason, slot, &ds);
-        }
+        dream::State ds;
+        ds.seed = t.dream_seed;
+        ds.theme = t.dream_theme;
+        ds.themed = t.dream_themed;
+        ds.param = t.dream_param;
+        ds.scale = t.dream_scale;
+        why = dream_ask(true, ds, slot);
     } else if (t.reason == proto::TravelReason::DreamLeave) {
-        if (!dream::active(main_base_)) why = "everyone is not on a Dream Island";
-        else {
-            trip::Move m;
-            m.filer = trip::Filer::ByStage;
-            m.stage = dream::read_return_stage(main_base_);
-            why = travel_ask(m, t.reason, slot);
-        }
+        why = dream_ask(false, {}, slot);
     } else {
         trip::Move m;
         m.filer = static_cast<trip::Filer>(t.filer);
@@ -118,7 +122,10 @@ void Server::on_travel(Slot& s, const uint8_t* body, size_t n) {
         std::memcpy(m.w, t.w, sizeof m.w);
         why = travel_ask(m, t.reason, slot);
     }
-    if (why.empty()) return;
+    if (!why.empty()) travel_cancel(s, why);
+}
+
+void Server::travel_cancel(Slot& s, const std::string& why) {
     proto::Travel no;
     no.type = proto::TravelType::Cancel;
     no.text = why;
@@ -258,6 +265,10 @@ void Server::travel_arrived(Slot& s) {
 
 void Server::travel_frame() {
     for (const trip::Move& m : travel::take_requests()) travel_ask(m, proto::TravelReason::Story, proto::kTravelByServer);
+    for (const travel::DreamRequest& r : travel::take_dream_requests()) {
+        const std::string why = dream_ask(r.enter, r.dream, r.slot);
+        if (!why.empty() && r.slot < slots_.size() && slots_[r.slot].state == Slot::Connected) travel_cancel(slots_[r.slot], why);
+    }
     travel::Report r;
     while (travel::take_report(&r)) {
         if (r.id != trip_.id || trip_.state == Trip::None) continue;

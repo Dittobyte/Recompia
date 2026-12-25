@@ -153,7 +153,9 @@ private:
         double since_s = 0, log_s = 0;
     } trip_;
     std::string travel_ask(const trip::Move& m, proto::TravelReason reason, uint8_t requester, const dream::State* dream = nullptr);
+    std::string dream_ask(bool enter, dream::State ds, uint8_t requester);
     void on_travel(Slot& s, const uint8_t* body, size_t n);
+    void travel_cancel(Slot& s, const std::string& why);   // the answer to a trip that will not be made
     void travel_state(Trip::State to);
     bool travel_send(Slot& s, proto::TravelType type, const std::vector<uint8_t>* save = nullptr);
     void travel_drop(Slot& s, const std::string& why);

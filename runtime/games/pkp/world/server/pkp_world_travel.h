@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "world/proto/pkp_world_proto.h"
 #include "world/shared/pkp_world_dream.h"
 #include "world/shared/pkp_world_trip.h"
 
@@ -43,4 +44,11 @@ void game_frame(::Ctx* c, bool up);
 void begin(uint32_t id, const trip::Move& m, bool map, const dream::State* dream = nullptr);
 bool take_report(Report* out);
 std::vector<trip::Move> take_requests();
+// A talk on the server's game wanted a trip to a Dream Island (home without `enter`) and was held back.
+struct DreamRequest {
+    bool enter = false;
+    uint8_t slot = proto::kTravelByServer;   // the player whose talk it is
+    dream::State dream;
+};
+std::vector<DreamRequest> take_dream_requests();
 }  // namespace nxrt::games::pkp::world::server::travel
