@@ -2347,6 +2347,9 @@ constexpr uint64_t kOwnMemberIndexFn = M(0x27a9a8);
 // state 11 calls them with kDreamAskedAlone, which is the own index only in a game played alone.
 constexpr uint64_t kDreamStartThemed = V300(0xa67740ull, 0ull), kDreamStartPlain = V300(0xa67e80ull, 0ull);
 constexpr uint8_t kDreamAskedAlone = 0xff;
+// The island's step in every frame (x0 islandState): enter phases 1..kDreamEnterLast build the island (1..15) and bring the player onto
+// it, then the phase goes back to -1. Phase 0 starts a trip from another area; the leave phases (kDreamStateLeavePhase) end one.
+constexpr uint32_t kDreamFrameStep = V300(0xa65448, 0x99a988), kDreamEnterLast = 0x1a;
 constexpr uint64_t kDreamStateRoot = M(0x35fa5d0), kDreamStateOffset = V300(0x342fc0ull, 0x327d40ull);
 constexpr uint64_t kDreamStateReq = 0x0, kDreamStatePhase = 0x4, kDreamStateLeavePhase = 0x8;
 constexpr uint64_t kDreamStateParam = 0x1b8, kDreamStateScale = 0x1bc, kDreamStateThemed = 0x1dc, kDreamStateTarget = 0x1f0;
