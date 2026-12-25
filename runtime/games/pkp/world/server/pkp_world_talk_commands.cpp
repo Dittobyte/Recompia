@@ -39,16 +39,15 @@ constexpr uint32_t kAlsoSeen[] = {proto::kSetsFace, proto::kLooksAt, proto::kLoo
                                   proto::kMixesSound, proto::kClearsFace, proto::kShowsEffect, proto::kFadesOne, proto::kSceneLightPreset,
                                   proto::kSceneLightPresetOff, proto::kSceneLight, proto::kWorldEffect, proto::kFadesOthers, proto::kActorEffect};
 constexpr uint32_t kStatusPanel = 0x3a;
-constexpr uint32_t kTravels[] = {0x21, 0x3c, 0x9b};
+// 0x21 and 0x3c advance environment time on the server and skip host-only placement online; they do not travel to another area.
+constexpr uint32_t kTravels[] = {0x9b};
 
 struct Closed {
     uint32_t id;
     const char* what;
 };
 constexpr Closed kClosed[] = {
-    {0x21, "travels to another area"},
     {0x2b, "opens a shop"},
-    {0x3c, "travels to another area"},
     {0x44, "asks for the player's name"},
     {0x79, "asks every player to vote"},
     {0x7a, "moves the players together"},
