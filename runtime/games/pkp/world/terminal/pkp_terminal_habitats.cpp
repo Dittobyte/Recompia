@@ -7,6 +7,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "nxrt/qpc.h"
 #include "world/client/pkp_world_apply.h"
 #include "world/client/pkp_world_shared.h"
+#include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_covers.h"
 #include "world/shared/pkp_world_habitats.h"
 #include "world/shared/pkp_world_shelves.h"
@@ -312,6 +314,10 @@ void step_one(::Ctx* c) {
     bool ok = false;
     {
         wall::OwnerScope owner;   // the server's rows, and what the game derives from them
+        // The game applies events with its receive mark up. For the end of a ride it looks at the mark: without it, it takes the end for its
+        // own player's wish and asks the server, and nobody gets off here.
+        std::optional<cells::ReceiveGate> received;
+        if (m.event == L::kGameEventTram) received.emplace(g_base);
         ok = hb::read_event(c, g_base, m.event, m.row, m.parts, m.data);
     }
     if (!ok) {
