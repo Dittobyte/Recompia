@@ -35,15 +35,18 @@ constexpr double kSameRequestSeconds = 10.0;   // an event that files the same m
 
 std::mutex g_mu;
 // shared (g_mu)
-bool g_begin_new = false, g_begin_map = false;
+bool g_begin_new = false, g_begin_map = false, g_begin_has_dream = false;
 uint32_t g_begin_id = 0;
 trip::Move g_begin_move;
+dream::State g_begin_dream;
 std::deque<Report> g_reports;
 std::vector<trip::Move> g_requests;
 // game thread
 enum class Phase : uint8_t { Idle, Waiting, Filed, Moving } g_phase = Phase::Idle;
 uint32_t g_id = 0, g_loads = 0;
 trip::Move g_move;
+bool g_has_dream = false;
+dream::State g_dream;
 std::string g_last_request;
 bool g_map = false, g_packed = false;   // the followers were noted for this move
 double g_since = 0, g_filed_s = 0, g_log_s = 0, g_last_request_s = -1e9;
@@ -133,6 +136,17 @@ void wait_to_file(::Ctx* c, bool up, double t) {
         return;
     }
     if (g_map && g_move.filer == trip::Filer::ByStage) g_move.w[0] = trip::map_flag(c, g_base, g_move.stage);
+    if (g_has_dream && trip::dream_mark(g_move)) {
+        if (!g_dream.seed) g_dream.seed = 1u;
+        if (g_dream.theme != 0) {
+            const uint8_t idx = dream::resolve_theme(c, g_base, g_dream.theme);
+            NXLOG_I(kTag, "server travel %u: dream theme %u resolved to index %u", g_id, g_dream.theme, idx);
+            if (idx == 0) return refuse("that Dream Island theme is not unlocked on this server yet");
+        } else {
+            g_dream.themed = 0;
+        }
+        dream::apply_memory(g_base, g_dream, "server travel");
+    }
     g_loads = trip::area_loads();
     // A return home ends with an event about that home. Nobody is here to close its window, and the story and every talk would wait for it:
     // the server's own body takes the area's entrance. The players' games still get the move as it was asked.
@@ -155,6 +169,13 @@ void follow_move(bool up, double t) {
     }
     if (g_phase == Phase::Moving && loading && up && trip::idle(g_base)) {
         NXLOG_I(kTag, "server travel %u: arrived in stage %d, %.1f s after the filing", g_id, trip::stage(g_base), t - g_filed_s);
+        const std::string world_dir = save_files::u8(save_files::save_dir());
+        if (dream::active(g_base)) {
+            dream::State ds;
+            if (dream::read_memory(g_base, &ds)) dream::save_disk(world_dir, ds);
+        } else {
+            dream::clear_disk(world_dir);
+        }
         g_phase = Phase::Idle;
         tunnel::set_travel(false);
         g_arrived_s = t;
@@ -213,12 +234,14 @@ void stop() {
     g_requests.clear();
 }
 
-void begin(uint32_t id, const trip::Move& m, bool map) {
+void begin(uint32_t id, const trip::Move& m, bool map, const dream::State* dream) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_begin_new = true;
     g_begin_id = id;
     g_begin_move = m;
     g_begin_map = map;
+    g_begin_has_dream = dream != nullptr;
+    g_begin_dream = dream ? *dream : dream::State{};
 }
 
 bool take_report(Report* out) {
@@ -258,6 +281,8 @@ void game_frame(::Ctx* c, bool up) {
             g_id = g_begin_id;
             g_move = g_begin_move;
             g_map = g_begin_map;
+            g_has_dream = g_begin_has_dream;
+            g_dream = g_begin_dream;
             g_since = t;
             g_wait.clear();
             g_packed = false;

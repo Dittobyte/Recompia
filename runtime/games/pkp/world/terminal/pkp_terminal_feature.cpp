@@ -25,6 +25,7 @@
 #include "world/proto/pkp_world_proto.h"
 #include "world/shared/pkp_world_befriended.h"
 #include "world/shared/pkp_world_creature_store.h"
+#include "world/shared/pkp_world_dream.h"
 #include "world/shared/pkp_world_ledger.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_title.h"
@@ -108,7 +109,20 @@ bool provide_save(const std::string& key, std::vector<fsapi::SaveImageFile>* fil
         play::request_quit("recompia-world: no snapshot from server");
         return false;
     }
-    for (world::proto::SnapshotFile& f : s.files) files->push_back({std::move(f.path), std::move(f.bytes)});
+    for (world::proto::SnapshotFile& f : s.files) {
+        if (f.path == world::dream::kSidecarPath) {
+            world::dream::State ds;
+            std::string dwhy;
+            if (world::dream::decode_sidecar(f.bytes.data(), f.bytes.size(), &ds, &dwhy)) {
+                world::terminal::travel::set_join_dream(ds);
+                NXLOG_I(kTag, "terminal: decoded join %s (%s)", world::dream::kSidecarPath, world::dream::describe(ds).c_str());
+            } else {
+                NXLOG_W(kTag, "terminal: failed to decode join %s: %s", world::dream::kSidecarPath, dwhy.c_str());
+            }
+            continue;
+        }
+        files->push_back({std::move(f.path), std::move(f.bytes)});
+    }
     return true;
 }
 

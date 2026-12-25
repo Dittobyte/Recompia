@@ -24,6 +24,8 @@ uint64_t g_base = 0;
 const char* g_who = "";
 bool (*g_stage_ready)(uint64_t) = nullptr;
 OnMove g_on_move = nullptr;
+OnDreamEnter g_on_dream_enter = nullptr;
+OnDreamLeave g_on_dream_leave = nullptr;
 bool (*g_may_unload)() = nullptr;
 bool g_filing = false;          // inside file()'s call of the filer
 bool g_unload_waits = false;
@@ -153,6 +155,28 @@ int refuse_travel(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+int on_dream_enter(::Ctx* c, uint64_t pc, void* opaque) {
+    if (g_on_dream_enter) {
+        const auto seed = static_cast<uint32_t>(c->x[2]);
+        const auto theme = static_cast<uint16_t>(c->x[3]);
+        const auto themed = static_cast<uint8_t>(c->x[4] & 1u);
+        const auto param = static_cast<uint16_t>(c->x[5]);
+        const float scale = c->v[0].f[0];
+        NXLOG_I(kTag, "%s trip: kDreamIslandEnter held back (seed 0x%08x theme %u themed %u param %u scale %.2f)", g_who, seed, theme, themed,
+                param, scale);
+        g_on_dream_enter(seed, theme, themed, param, scale);
+    }
+    return refuse_travel(c, pc, opaque);
+}
+
+int on_dream_leave(::Ctx* c, uint64_t pc, void* opaque) {
+    if (g_on_dream_leave) {
+        NXLOG_I(kTag, "%s trip: kDreamIslandLeave held back (stage %d)", g_who, stage(g_base));
+        g_on_dream_leave();
+    }
+    return refuse_travel(c, pc, opaque);
+}
+
 uint8_t index_stage(::Ctx* c, uint32_t index) {
     if (index > kMaxStage) return 0;
     const uint64_t s = guest::call(c, g_base + L::kIndexStage, index, 0, 0, 0, 0, guest::scratch(c)) & 0xff;
@@ -222,8 +246,8 @@ void install(HookSet& hooks, uint64_t base, const char* who, bool (*stage_ready)
     g_who = who;
     g_stage_ready = stage_ready;
     hooks.add_entry(base + L::kGateEntry, &on_gate_entry);
-    hooks.add_entry(base + L::kDreamIslandEnter, &refuse_travel);
-    hooks.add_entry(base + L::kDreamIslandLeave, &refuse_travel);
+    hooks.add_entry(base + L::kDreamIslandEnter, &on_dream_enter);
+    hooks.add_entry(base + L::kDreamIslandLeave, &on_dream_leave);
     hooks.add_entry(base + L::kMoveByStage, &on_filer);
     hooks.add_entry(base + L::kMoveByIndex, &on_filer);
     hooks.add_entry(base + L::kLeaveStep, &on_leave_step);
@@ -243,6 +267,10 @@ void gate_move(::Ctx* c, uint32_t index) {
 }
 
 void set_on_move(OnMove f) { g_on_move = f; }
+void set_on_dream(OnDreamEnter enter, OnDreamLeave leave) {
+    g_on_dream_enter = enter;
+    g_on_dream_leave = leave;
+}
 void set_may_unload(bool (*may)()) { g_may_unload = may; }
 void set_before_arrival(void (*f)()) { g_before_arrival = f; }
 
@@ -250,6 +278,8 @@ void reset() {
     finish_join();
     g_base = 0;
     g_on_move = nullptr;
+    g_on_dream_enter = nullptr;
+    g_on_dream_leave = nullptr;
     g_may_unload = nullptr;
     g_before_arrival = nullptr;
     g_filing = g_unload_waits = false;

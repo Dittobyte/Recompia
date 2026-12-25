@@ -145,11 +145,13 @@ private:
         trip::Move move;
         proto::TravelReason reason = proto::TravelReason::Map;
         uint8_t requester = proto::kTravelByServer;
+        bool has_dream = false;
+        dream::State dream;
         bool asked_again = false;   // the arrival's save, a second time
         bool told = false;          // somebody reads the notice: the move waits for it
         double since_s = 0, log_s = 0;
     } trip_;
-    std::string travel_ask(const trip::Move& m, proto::TravelReason reason, uint8_t requester);
+    std::string travel_ask(const trip::Move& m, proto::TravelReason reason, uint8_t requester, const dream::State* dream = nullptr);
     void on_travel(Slot& s, const uint8_t* body, size_t n);
     void travel_state(Trip::State to);
     bool travel_send(Slot& s, proto::TravelType type, const std::vector<uint8_t>* save = nullptr);

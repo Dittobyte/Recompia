@@ -18,6 +18,7 @@
 #include "world/client/pkp_world_own_player.h"
 #include "world/client/pkp_world_replica.h"
 #include "world/client/pkp_world_shared.h"
+#include "world/shared/pkp_world_dream.h"
 #include "world/shared/pkp_world_trip.h"
 #include "world/terminal/pkp_terminal_habitats.h"
 #include "world/terminal/pkp_terminal_input.h"
@@ -39,11 +40,13 @@ using proto::kTag;
 constexpr double kLogSeconds = 5.0;
 
 uint64_t g_base = 0;
-std::atomic<bool> g_holding{false}, g_save_in{false};
+std::atomic<bool> g_holding{false}, g_save_in{false}, g_dream_pending{false};
 std::mutex g_mu;
 // shared (g_mu)
 uint32_t g_id = 0, g_snapshot = 0;
 trip::Move g_move;
+bool g_has_dream = false, g_has_join_dream = false;
+dream::State g_dream, g_join_dream;
 bool g_filed = false;
 double g_began_s = 0;
 std::string g_end;
@@ -54,8 +57,11 @@ std::vector<proto::Travel> g_out;
 uint32_t g_loads = 0;
 double g_log_s = 0;
 
-// The unload step's next state reads the save files, so it waits for the new area's.
-bool may_unload() { return !g_holding.load(std::memory_order_acquire) || g_save_in.load(std::memory_order_acquire); }
+// The unload step's next state reads the save files, so it waits for the new area's (and for any Dream Island state to be applied).
+bool may_unload() {
+    return !g_holding.load(std::memory_order_acquire) ||
+           (g_save_in.load(std::memory_order_acquire) && !g_dream_pending.load(std::memory_order_acquire));
+}
 
 void end_session(const std::string& why) {   // g_mu held
     NXLOG_E(kTag, "travel %u: the session cannot go on: %s", g_id, why.c_str());
@@ -81,6 +87,45 @@ void request(const trip::Move& m, proto::TravelReason reason) {
 
 // A gate the player walked into, or a move its game filed by itself.
 void on_own_move(const trip::Move& m, bool gate) { request(m, gate ? proto::TravelReason::Gate : proto::TravelReason::Story); }
+
+[[maybe_unused]] void request_dream_enter(uint32_t seed, uint16_t theme, uint8_t themed, uint16_t param, float scale) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    const double t = qpc::seconds();
+    if (g_holding.load(std::memory_order_acquire) || (g_asked_s && t - g_asked_s < kAnswerSeconds)) return;
+    g_asked_s = t;
+    g_accepted = false;
+    proto::Travel r;
+    r.type = proto::TravelType::Request;
+    r.reason = proto::TravelReason::DreamEnter;
+    r.filer = static_cast<uint8_t>(trip::Filer::ByStage);
+    r.stage = L::kStageDreamOffline;
+    r.w[2] = 1;
+    r.dream_seed = seed ? seed : 1u;
+    r.dream_theme = theme;
+    r.dream_themed = themed;
+    r.dream_param = param;
+    r.dream_scale = scale > 0.0f ? scale : 1.0f;
+    r.dream_return_stage = static_cast<uint8_t>(trip::stage(g_base) > 0 ? trip::stage(g_base) : 1);
+    g_out.push_back(std::move(r));
+    NXLOG_I(kTag, "travel: this player wants to visit Dream Island (seed 0x%08x theme %u themed %u): the server is asked",
+            seed ? seed : 1u, theme, themed);
+}
+
+[[maybe_unused]] void request_dream_leave() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    const double t = qpc::seconds();
+    if (g_holding.load(std::memory_order_acquire) || (g_asked_s && t - g_asked_s < kAnswerSeconds)) return;
+    g_asked_s = t;
+    g_accepted = false;
+    proto::Travel r;
+    r.type = proto::TravelType::Request;
+    r.reason = proto::TravelReason::DreamLeave;
+    r.filer = static_cast<uint8_t>(trip::Filer::ByStage);
+    r.stage = dream::read_return_stage(g_base);
+    r.dream_return_stage = r.stage;
+    g_out.push_back(std::move(r));
+    NXLOG_I(kTag, "travel: this player wants to leave Dream Island back to stage %u: the server is asked", r.stage);
+}
 
 // The map's three departures play the leaving scene and then file the move. Together the server goes first, so the scene is not started.
 int depart(uint64_t stage) {
@@ -154,6 +199,19 @@ void on_begin(const proto::Travel& t) {
     g_move.stage = t.stage;
     g_move.index = t.index;
     std::memcpy(g_move.w, t.w, sizeof g_move.w);
+    g_has_dream = (t.reason == proto::TravelReason::DreamEnter || trip::dream_mark(g_move)) && (t.dream_seed != 0 || t.dream_theme != 0);
+    if (g_has_dream) {
+        g_dream = {};
+        g_dream.seed = t.dream_seed;
+        g_dream.theme = t.dream_theme;
+        g_dream.themed = t.dream_themed;
+        g_dream.param = t.dream_param;
+        g_dream.scale = t.dream_scale > 0.0f ? t.dream_scale : 1.0f;
+        g_dream.return_stage = t.dream_return_stage ? t.dream_return_stage : 1;
+        g_dream_pending.store(true, std::memory_order_release);
+    } else {
+        g_dream_pending.store(false, std::memory_order_release);
+    }
     g_filed = false;
     g_began_s = qpc::seconds();
     g_save_in.store(false, std::memory_order_release);
@@ -178,7 +236,22 @@ void on_go(const proto::Travel& t) {
     if (!proto::decode(t.snapshot.data(), t.snapshot.size(), &snap, &sizes, &why)) return end_session("the new area did not decode: " + why);
     std::vector<fsapi::SaveImageFile> files;
     files.reserve(snap.files.size());
-    for (proto::SnapshotFile& f : snap.files) files.push_back({std::move(f.path), std::move(f.bytes)});
+    for (proto::SnapshotFile& f : snap.files) {
+        if (f.path == dream::kSidecarPath) {
+            dream::State ds;
+            std::string dwhy;
+            if (dream::decode_sidecar(f.bytes.data(), f.bytes.size(), &ds, &dwhy)) {
+                g_dream = ds;
+                g_has_dream = true;
+                g_dream_pending.store(true, std::memory_order_release);
+                NXLOG_I(kTag, "travel %u: decoded %s (%s)", t.id, dream::kSidecarPath, dream::describe(ds).c_str());
+            } else {
+                NXLOG_W(kTag, "travel %u: failed to decode %s: %s", t.id, dream::kSidecarPath, dwhy.c_str());
+            }
+            continue;
+        }
+        files.push_back({std::move(f.path), std::move(f.bytes)});
+    }
     if (!fsapi::update_save_images(files)) return end_session("no save took the new area's files");
     NXLOG_I(kTag, "travel %u: the new area is here (snapshot %u, %zu files, %zu bytes), %.1f s after the start", t.id, snap.id, files.size(), sizes.raw,
             qpc::seconds() - g_began_s);
@@ -221,11 +294,19 @@ void stop() {
     g_base = 0;
     g_id = g_snapshot = 0;
     g_filed = false;
+    g_has_dream = g_has_join_dream = false;
     g_end.clear();
     g_out.clear();
     g_asked_s = 0;
     g_holding.store(false, std::memory_order_release);
     g_save_in.store(false, std::memory_order_release);
+    g_dream_pending.store(false, std::memory_order_release);
+}
+
+void set_join_dream(const dream::State& s) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_join_dream = s;
+    g_has_join_dream = true;
 }
 
 bool holding() { return g_holding.load(std::memory_order_acquire); }
@@ -269,6 +350,13 @@ bool take_session_end(std::string* why) {
 void game_frame(::Ctx* c, bool ready) {
     if (!g_base) return;
     std::lock_guard<std::mutex> lk(g_mu);
+    if (g_has_join_dream && dream::apply_memory(g_base, g_join_dream, "client join")) g_has_join_dream = false;
+    if (g_has_dream) {
+        if (dream::apply_memory(g_base, g_dream, "client travel")) {
+            g_has_dream = false;
+            g_dream_pending.store(false, std::memory_order_release);
+        }
+    }
     const double t = qpc::seconds();
     if (!holding()) {
         if (g_asked_s && t - g_asked_s >= kAnswerSeconds) {
