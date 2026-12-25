@@ -148,6 +148,8 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
         if (item_requests::edits_building(s.root, r_off, fn_rel)) return ww::FaultAction::Release;   // a kit this player opens or closes
         if (r_off >= L::kHouseInside && r_off < L::kHouseInside + 4) return ww::FaultAction::Release;   // which house its player is in
         if (r_off >= L::kPhotoAlbum && r_off < L::kSaveRootSize) return ww::FaultAction::Release;   // the player's own photo album
+        // The player's own options and button assignments, saved in a file of this PC only. The name and user id before them stay guarded.
+        if (r_off >= L::kSystemOptions && r_off < L::kSaveCommon) return ww::FaultAction::Release;
         if (album::may_write(r_off)) return ww::FaultAction::Release;   // what the game's packing renews while it writes that album
         // The photo screen marks what was photographed for the first time; the server is told (pkp_terminal_photo_count.h).
         if (r_off > L::kPhotoHistory && r_off <= L::kPhotoHistory + L::kPhotoSubjectMax) return ww::FaultAction::Release;

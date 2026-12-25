@@ -531,7 +531,22 @@ if(TARGET nxrt_gfx)
         "${_pkp}/ui/pkp_craft.cpp"
         "${_pkp}/ui/pkp_key_guide.cpp"
         "${_pkp}/ui/pkp_sort.cpp"
-        "${_pkp}/ui/pkp_title.cpp")
+        "${_pkp}/ui/pkp_title.cpp"
+        # the tabs in the game's Settings screen, as in solo (pkp_options.cpp leaves out what is not in co-op)
+        "${_pkp}/ui/pkp_item_edit.cpp"
+        "${_pkp}/ui/pkp_options.cpp"
+        "${_pkp}/ui/pkp_options_capture.cpp"
+        "${_pkp}/ui/pkp_options_icons.cpp"
+        "${_pkp}/ui/pkp_options_ids.cpp"
+        "${_pkp}/ui/pkp_options_items.cpp"
+        "${_pkp}/ui/pkp_options_model.cpp"
+        "${_pkp}/ui/pkp_options_mods.cpp"
+        "${_pkp}/ui/pkp_options_online.cpp"
+        "${_pkp}/ui/pkp_options_players.cpp"
+        "${_pkp}/ui/pkp_options_rows.cpp"
+        "${_pkp}/ui/pkp_options_time.cpp"
+        "${_pkp}/ui/pkp_player_session.cpp"
+        "${_pkp}/ui/pkp_time.cpp")
     target_link_libraries(nxrt_game_pkp_terminal PUBLIC nxrt_game_pkp_world_common PRIVATE nxrt_miniz)
     if(NXRT_TESTTOOLS)
         target_sources(nxrt_game_pkp_terminal PRIVATE

@@ -1475,6 +1475,7 @@ constexpr uint64_t kBagDrop = M(0x31ab6c);
 constexpr uint64_t kBarSlotOf = M(0x31b04c);        // (save root + kSaveCommon, bar slot) -> the bag slot it shows (the drop's own lookup)
 // The save root is one allocation of this size. Its system part ends where the common part starts (kSaveCommon).
 constexpr uint64_t kSaveRootSize = V300(0x170a3c0, 0x171b4e0), kSaveSystemPart = V300(0x1400f30, 0x13d3a60);
+constexpr uint64_t kSystemOptions = kOwnUserId + 0x10;   // the system part after the player's name and user id: options, buttons
 // save root + : the player's photo album (G00/SCSHDAT.BIN), from here to the end of the save root. In no shared region: each player has their own.
 constexpr uint64_t kPhotoAlbum = kDropTestArg;
 // Its first kPhotoAlbumKept bytes list the photos the player kept (a size table and rows, twice). The three photos being looked at follow.
