@@ -3671,4 +3671,11 @@ constexpr uint64_t kTramWrite = V300(0x340fe0, 0), kTramRead = V300(0x341440, 0)
 constexpr uint64_t kTramStep = V300(0x32fea0, 0);
 constexpr uint64_t kTramRowSize = V300(0x510, 0), kTramRowSlotOff = V300(0x4e4, 0), kTramRowDriverOff = V300(0x4e5, 0), kTramRowStateOff = V300(0x4e7, 0);
 
+// Non-follow interactive cameras (3.0.0): room camera (mode 4) and look-around/zoom cameras (modes 5 and 6) right-stick X/Y midhook sites.
+constexpr uint64_t kRoomStickX = V300(0x9acd0ull, 0ull), kRoomStickY = V300(0x9ae84ull, 0ull);
+constexpr uint32_t kRoomSiteWord = 0x1e2a1000u;   // `fmov s0, #0.25` at both room camera sites
+constexpr size_t kRoomPitchRate = 0xac, kRoomYawRate = 0xb0;
+constexpr uint64_t kLook1StickX = V300(0x9ca54ull, 0ull), kLook1StickY = V300(0x9cb3cull, 0ull);
+constexpr uint64_t kLook2StickX = V300(0x9e1c8ull, 0ull), kLook2StickY = V300(0x9e2b0ull, 0ull);
+
 }  // namespace nxrt::games::pkp::layout
