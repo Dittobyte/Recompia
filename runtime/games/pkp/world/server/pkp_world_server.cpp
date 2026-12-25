@@ -209,6 +209,8 @@ void Server::on_request(const wl::Event& e) {
         s.streaming = s.travelling = false;
         s.since_s = now_s_;
     }
+    if (dream::active(main_base_))
+        return refuse(e.conn, e.peer, who, proto::kRefuseFull, "everyone is on a Dream Island right now — try again once they return");
     const int i = pick_slot(h.uuid);
     if (i < 0) {
         bool fenced = false;

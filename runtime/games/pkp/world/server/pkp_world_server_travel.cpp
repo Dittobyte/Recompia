@@ -83,20 +83,23 @@ void Server::on_travel(Slot& s, const uint8_t* body, size_t n) {
     const uint8_t slot = static_cast<uint8_t>(&s - slots_.data());
     if (!s.streaming || s.travelling || s.awaiting) why = "you are still arriving";
     else if (t.reason == proto::TravelReason::DreamEnter) {
-        trip::Move m;
-        m.filer = trip::Filer::ByStage;
-        m.stage = layout::kStageDreamOffline;
-        m.w[2] = 1;   // offline Dream Island dream mark
-        dream::State ds;
-        ds.seed = t.dream_seed ? t.dream_seed : 1u;
-        ds.theme = t.dream_theme;
-        ds.themed = t.dream_themed ? 1 : (t.dream_theme ? 1 : 0);
-        ds.param = t.dream_param;
-        ds.scale = t.dream_scale > 0.0f ? t.dream_scale : 1.0f;
-        const int here = trip::stage(main_base_);
-        if (dream::active(main_base_)) ds.return_stage = dream::read_return_stage(main_base_);
-        else ds.return_stage = (here >= 1 && here <= trip::kMaxStage && here != layout::kStageDreamIsland) ? static_cast<uint8_t>(here) : 1;
-        why = travel_ask(m, t.reason, slot, &ds);
+        if (dream::active(main_base_)) why = "return from this Dream Island before visiting another";
+        else if (t.dream_seed == 0) why = "Dream Island seed cannot be 0";
+        else {
+            trip::Move m;
+            m.filer = trip::Filer::ByStage;
+            m.stage = layout::kStageDreamOffline;
+            m.w[2] = 1;   // offline Dream Island dream mark
+            dream::State ds;
+            ds.seed = t.dream_seed;
+            ds.theme = t.dream_theme;
+            ds.themed = t.dream_themed ? 1 : (t.dream_theme ? 1 : 0);
+            ds.param = t.dream_param;
+            ds.scale = t.dream_scale > 0.0f ? t.dream_scale : 1.0f;
+            const int here = trip::stage(main_base_);
+            ds.return_stage = (here >= 1 && here <= trip::kMaxStage && here != layout::kStageDreamIsland) ? static_cast<uint8_t>(here) : 1;
+            why = travel_ask(m, t.reason, slot, &ds);
+        }
     } else if (t.reason == proto::TravelReason::DreamLeave) {
         if (!dream::active(main_base_)) why = "everyone is not on a Dream Island";
         else {
@@ -212,7 +215,8 @@ bool Server::travel_save(const snapshot::Result& r) {
     if (trip_.state == Trip::Leaving || trip_.state == Trip::Moving) return true;   // the old area's
     if (trip_.state != Trip::Saving) return false;
     char want[32];
-    std::snprintf(want, sizeof want, "STGDAT%02d.BIN", trip::stage(main_base_));
+    if (dream::active(main_base_)) std::snprintf(want, sizeof want, "CMNDAT.BIN");
+    else std::snprintf(want, sizeof want, "STGDAT%02d.BIN", trip::stage(main_base_));
     bool has = false;
     for (const auto& [path, bytes] : r.files) has |= path.size() >= std::strlen(want) && path.ends_with(want);
     if (!r.ok || !has) {

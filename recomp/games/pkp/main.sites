@@ -619,6 +619,12 @@ midhook 0x710023b7e0
 midhook 0x71004f24c4
 midhook 0x71004f2b38
 midhook 0x71004f3254
+#   Co-op Dream Island enter/leave script callbacks (pkp_terminal_travel.cpp): after IsVisitor (0x39f44) so visitors reach
+#   kDreamIslandEnter / kDreamIslandLeave, and after online mask bit 32 (0x20f10) to skip duplicate native IslandCommand sends.
+midhook 0x71004f2e28
+midhook 0x71004f2f1c
+midhook 0x71004f3e08
+midhook 0x71004f3e40
 entryhook 0x7100a6fc4c
 #   Link Play, the host's story dig spots (pkp_link_digspots.cpp): the dig-spot manager's frame 0x710097d184, at `bl 0x710097d660`
 #   (the glows' refresh; x0 = the manager)

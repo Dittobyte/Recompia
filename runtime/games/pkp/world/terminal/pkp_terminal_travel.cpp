@@ -27,6 +27,7 @@
 #include "world/terminal/pkp_terminal_pp.h"
 #include "world/terminal/pkp_terminal_tunnel.h"
 #include "world/terminal/pkp_terminal_tunnel_session.h"
+#include "world/terminal/pkp_terminal_wall.h"
 #include "world/terminal/pkp_terminal_world_items.h"
 
 namespace nxrt::games::pkp::world::terminal::travel {
@@ -40,7 +41,7 @@ using proto::kTag;
 constexpr double kLogSeconds = 5.0;
 
 uint64_t g_base = 0;
-std::atomic<bool> g_holding{false}, g_save_in{false}, g_dream_pending{false};
+std::atomic<bool> g_holding{false}, g_save_in{false}, g_dream_pending{false}, g_dream_vote_bypass{false};
 std::mutex g_mu;
 // shared (g_mu)
 uint32_t g_id = 0, g_snapshot = 0;
@@ -65,6 +66,8 @@ bool may_unload() {
 
 void end_session(const std::string& why) {   // g_mu held
     NXLOG_E(kTag, "travel %u: the session cannot go on: %s", g_id, why.c_str());
+    g_has_dream = g_has_join_dream = false;
+    g_dream_pending.store(false, std::memory_order_release);
     if (g_end.empty()) g_end = why;
 }
 
@@ -100,7 +103,7 @@ void on_own_move(const trip::Move& m, bool gate) { request(m, gate ? proto::Trav
     r.filer = static_cast<uint8_t>(trip::Filer::ByStage);
     r.stage = L::kStageDreamOffline;
     r.w[2] = 1;
-    r.dream_seed = seed ? seed : 1u;
+    r.dream_seed = seed;
     r.dream_theme = theme;
     r.dream_themed = themed;
     r.dream_param = param;
@@ -108,7 +111,7 @@ void on_own_move(const trip::Move& m, bool gate) { request(m, gate ? proto::Trav
     r.dream_return_stage = static_cast<uint8_t>(trip::stage(g_base) > 0 ? trip::stage(g_base) : 1);
     g_out.push_back(std::move(r));
     NXLOG_I(kTag, "travel: this player wants to visit Dream Island (seed 0x%08x theme %u themed %u): the server is asked",
-            seed ? seed : 1u, theme, themed);
+            seed, theme, themed);
 }
 
 [[maybe_unused]] void request_dream_leave() {
@@ -130,7 +133,9 @@ void on_own_move(const trip::Move& m, bool gate) { request(m, gate ? proto::Trav
 // The map's three departures play the leaving scene and then file the move. Together the server goes first, so the scene is not started.
 int depart(uint64_t stage) {
     const auto to = static_cast<uint8_t>(stage);
-    if (!g_base || !to || to > trip::kMaxStage || to == trip::stage(g_base)) return 0;   // inside this area the game's own relocation runs
+    if (!g_base || !to || to > trip::kMaxStage ||
+        (to == trip::stage(g_base) && !(to == L::kStageDreamOffline && dream::active(g_base))))
+        return 0;   // inside this area the game's own relocation runs
     trip::Move m;
     m.stage = to;
     m.w[1] = 1;   // as the departure's own filing; the server's game works out w[0]
@@ -178,11 +183,31 @@ int on_gate_followers(::Ctx* c, uint64_t, void*) {
 // Online, a script asks all players before some trips and holds this player until the host has counted the votes. The dedicated server
 // counts none. Told that no vote opened, the script goes on at once with the game's own result for that case, and the player is free.
 int on_vote_open(::Ctx* c, uint64_t, void*) {
+    const unsigned kind = unsigned(c->x[1] & 0xff);
     const uint64_t target = c->x[2];
-    NXLOG_I(kTag, "travel: the game wanted a vote (kind %u, target %u): none opens, its script goes on", unsigned(c->x[1] & 0xff),
+    if (tunnel_session::active() && kind == 2) g_dream_vote_bypass.store(true, std::memory_order_release);
+    NXLOG_I(kTag, "travel: the game wanted a vote (kind %u, target %u): none opens, its script goes on", kind,
             guest::ok(target, 1) ? unsigned(guest::rd<uint8_t>(target)) : 0u);
     c->x[0] = 0;
     return 1;
+}
+
+// When on_vote_open returns 0, the game's poll fallback (0x4baea8) writes goes=0 into slot_ctx+0x1f76 so 0x4f2400/0x4f2900/0x4f3254
+// would queue 0xfb2 (cancelled) instead of 0xfc8. Flip w9 -> 1 for the bypassed Dream vote so the native 0xfc8 script runs.
+int on_dream_vote_result(::Ctx* c, uint64_t, void*) {
+    if (!tunnel_session::active() || !g_dream_vote_bypass.exchange(false, std::memory_order_acq_rel)) return 0;
+    if ((c->x[9] & 0xff) == 0) {
+        c->x[9] = 1;
+        NXLOG_I(kTag, "travel: Dream vote fallback bypassed (w9 0 -> 1) so native 0xfc8 script runs");
+    }
+    return 0;
+}
+
+// In 0x4f2d68 (enter) and 0x4f3ddc (leave), IsVisitor (0x39f44) skips kDreamIslandEnter / kDreamIslandLeave on native visitors,
+// and 0x20f10 sends a duplicate native IslandCommand packet. Clear w0 at both checks while the co-op session is active.
+int on_dream_script_clear_x0(::Ctx* c, uint64_t, void*) {
+    if (tunnel_session::active()) c->x[0] = 0;
+    return 0;
 }
 
 void on_begin(const proto::Travel& t) {
@@ -284,6 +309,13 @@ void install(HookSet& hooks, uint64_t base) {
     if (L::kHomeRowHost) hooks.add_mid(base + L::kHomeRowHost, &on_home_list_host);
     if (L::kHomeConfirmHost) hooks.add_mid(base + L::kHomeConfirmHost, &on_home_list_host);
     if (L::kVoteOpen) hooks.add_entry(base + L::kVoteOpen, &on_vote_open);
+    if (L::kDreamVoteResult0) hooks.add_mid(base + L::kDreamVoteResult0, &on_dream_vote_result);
+    if (L::kDreamVoteResult1) hooks.add_mid(base + L::kDreamVoteResult1, &on_dream_vote_result);
+    if (L::kDreamVoteResult2) hooks.add_mid(base + L::kDreamVoteResult2, &on_dream_vote_result);
+    if (L::kDreamEnterVisitor) hooks.add_mid(base + L::kDreamEnterVisitor, &on_dream_script_clear_x0);
+    if (L::kDreamEnterNetSend) hooks.add_mid(base + L::kDreamEnterNetSend, &on_dream_script_clear_x0);
+    if (L::kDreamLeaveVisitor) hooks.add_mid(base + L::kDreamLeaveVisitor, &on_dream_script_clear_x0);
+    if (L::kDreamLeaveNetSend) hooks.add_mid(base + L::kDreamLeaveNetSend, &on_dream_script_clear_x0);
     if (L::kGateFollowers) hooks.add_mid(base + L::kGateFollowers, &on_gate_followers);
     if (L::kGateOpened) hooks.add_entry(base + L::kGateOpened, &on_gate_opened);
 }
@@ -301,6 +333,7 @@ void stop() {
     g_holding.store(false, std::memory_order_release);
     g_save_in.store(false, std::memory_order_release);
     g_dream_pending.store(false, std::memory_order_release);
+    g_dream_vote_bypass.store(false, std::memory_order_release);
 }
 
 void set_join_dream(const dream::State& s) {
@@ -350,8 +383,13 @@ bool take_session_end(std::string* why) {
 void game_frame(::Ctx* c, bool ready) {
     if (!g_base) return;
     std::lock_guard<std::mutex> lk(g_mu);
-    if (g_has_join_dream && dream::apply_memory(g_base, g_join_dream, "client join")) g_has_join_dream = false;
-    if (g_has_dream) {
+    if (g_has_join_dream) {
+        wall::OwnerScope own;
+        if (dream::apply_memory(g_base, g_join_dream, "client join")) g_has_join_dream = false;
+    }
+    // Apply Dream Island memory only after Go has arrived (g_save_in), right before unload, so a refused/failed trip never mutates the old area.
+    if (g_has_dream && g_save_in.load(std::memory_order_acquire)) {
+        wall::OwnerScope own;
         if (dream::apply_memory(g_base, g_dream, "client travel")) {
             g_has_dream = false;
             g_dream_pending.store(false, std::memory_order_release);

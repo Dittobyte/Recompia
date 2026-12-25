@@ -2305,6 +2305,11 @@ constexpr uint64_t kWorldGenDone = 0x6c050c0;        // u32, terrain generator j
 constexpr uint64_t kWorldGenProgress = 0x6c050c4;    // f32, terrain generator sub-step progress (job + 12)
 constexpr uint64_t kWorldMeshProgress = 0x6c050e8;   // f32, terrain mesh build progress
 constexpr uint64_t kDreamIslandEnter = M(0xa6fc4c), kDreamIslandLeave = M(0xa6fe00);
+// Online doll script vote-result checks (w9 "goes" byte before cbz; already in main.sites) and enter/leave callback checks
+// after IsVisitor (0x39f44) and online mask bit 32 (0x20f10) (new 3.0.0 hook sites in main.sites).
+constexpr uint64_t kDreamVoteResult0 = M(0x4f24c4), kDreamVoteResult1 = M(0x4f2b38), kDreamVoteResult2 = M(0x4f3254);
+constexpr uint64_t kDreamEnterVisitor = V300(0x4f2e28ull, 0ull), kDreamEnterNetSend = V300(0x4f2f1cull, 0ull);
+constexpr uint64_t kDreamLeaveVisitor = V300(0x4f3e08ull, 0ull), kDreamLeaveNetSend = V300(0x4f3e40ull, 0ull);
 // Resolves doll theme item id -> table-330 index (1..31), or 0 if invalid / locked (causes terrain gen wait-3 spin if 0).
 constexpr uint64_t kDreamThemeResolve = V300(0xa68480ull, 0ull);
 // Stage asset loaders checked by terrain generator wait 1 / wait 4 (*(*(main + this)) + 0x14 != 0).
