@@ -583,6 +583,7 @@ void step(::Ctx* c) {
         NXLOG_I(kTag, "talk screen: creature 0x%x points at %d %d %d%s", guest::rd<uint16_t>(r + L::kRunnerSubject), g_run->place ? (*g_run->place)[0] : -1,
                 g_run->place ? (*g_run->place)[1] : -1, g_run->place ? (*g_run->place)[2] : -1,
                 !g_run->place ? ": the server sent no place" : place ? "" : ": the creature is not here, no card");
+    const pc::State pc_before = p.command == 0x4d && !g_run->frames ? pc::state() : pc::State{};
     keyboard::take_calls(p.command == proto::kNamesTown);
     const uint64_t result = guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, command}, sp) & 0xff;
     keyboard::take_calls(false);
@@ -597,6 +598,16 @@ void step(::Ctx* c) {
     if (at != g_run->step) NXLOG_I(kTag, "talk screen: command 0x%x (%u) step %u, returned %llu", p.command, p.seq, at, static_cast<unsigned long long>(result));
     g_run->step = at;
     if (g_run->frames == 1 && g_run->screen->after == L::kEventCamRestore) log_camera(p);
+    if (g_run->frames == 1 && p.command == 0x4d) {
+        const auto arg = [&](size_t i) -> uint32_t {
+            if ((i + 1) * 8 > p.args.size()) return 0;
+            uint32_t tag = 0, val = 0;
+            std::memcpy(&tag, p.args.data() + i * 8, 4);
+            std::memcpy(&val, p.args.data() + i * 8 + 4, 4);
+            return (tag & 5u) == 1u ? val : 0;
+        };
+        pc::log_command(p.talk, p.command, p.seq, p.causer, arg(0), arg(1), pc_before);
+    }
     if (keyboard::asked()) return;
     if (result != 1 || g_run->screen->once) finish(c, r, result);
 }
