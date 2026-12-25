@@ -3738,6 +3738,8 @@ constexpr uint64_t kCampaignStartDay = 35, kCampaignStartHour = 36, kCampaignSta
 constexpr uint32_t kCampaignChara = 4;
 constexpr uint64_t kCampaignHistorySize = 6, kCampaignHistoryArea = 4;   // in kSaveCampaignHistory; byte 0 bit 0: the visitor was met
 constexpr uint64_t kCampaignAreaOpen = V300(0x2fd3c0, 0), kCampaignCreatureHere = V300(0x400028, 0), kCampaignHidden = V300(0x51880, 0);
+// kCampaignSpot(0, &vec4, &f32) -> bit 0: the visitor has a spot in this area, written to the vec4 with its heading. It stays hidden without one.
+constexpr uint64_t kCampaignSpot = V300(0x3d7d58, 0);
 constexpr uint64_t kCampaignCenter = V300(0xa0ec20, 0), kCampaignCenterDone = 160, kCampaignCenterReady = 200;
 
 // Non-follow interactive cameras (3.0.0): room camera (mode 4) and look-around/zoom cameras (modes 5 and 6) right-stick X/Y midhook sites.

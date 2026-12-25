@@ -20,7 +20,7 @@ using proto::kTag;
 
 // What the log line of an event says. A change of it is worth a new line; where the visitor walks is not.
 struct State {
-    bool runs = false, made = false, parked = false, hidden = false, area_open = false, here = false;
+    bool runs = false, made = false, parked = false, hidden = false, area_open = false, here = false, spot = false;
     uint8_t center = 0;   // 0 none, 1 there, 2 finished
     uint8_t history = 0, history_area = 0, mode = 0;
     bool operator==(const State&) const = default;
@@ -44,7 +44,8 @@ const char* why(const State& s) {
                       : !s.here     ? "not made: the creature lives in another area"
                                     : "not made, and the area and the creature do not stop it";
     if (s.hidden) return s.center == 2 ? "kept out of sight, though the Pokemon Center is finished" : "kept out of sight: this area has no finished Pokemon Center";
-    return s.parked ? "waits off the map, nothing keeps it there" : "is out";
+    if (s.parked) return s.spot ? "waits off the map, nothing keeps it there" : "waits off the map: the game finds no spot for it here";
+    return "is out";
 }
 
 }  // namespace
@@ -82,6 +83,8 @@ void game_second(::Ctx* c, uint64_t base) {
             s.here = guest::call_n<3>(c, base + L::kCampaignCreatureHere, {chara, area, out}, sp) & 1;
             s.hidden = guest::call_n<1>(c, base + L::kCampaignHidden, {0}, sp) & 1;
             s.center = center(c, base, sp);
+            for (uint64_t at = 0; at < 0x20; at += 8) guest::wr<uint64_t>(out + at, 0);
+            s.spot = guest::call_n<3>(c, base + L::kCampaignSpot, {0, out, out + 0x10}, sp) & 1;
             if (const uint64_t actor = residents::actor_of(base, chara)) {
                 s.made = true;
                 for (unsigned i = 0; i < 3; ++i) pos[i] = guest::rd<float>(actor + L::kPosition + 4 * i);
@@ -91,20 +94,20 @@ void game_second(::Ctx* c, uint64_t base) {
         const State was = g_last[row];
         g_last[row] = s;
         if (s == was && !(all && s.runs)) continue;
-        if (++g_lines > 200 && g_lines % 50) continue;
+        if (!all && ++g_lines > 200 && g_lines % 50) continue;   // every area start and new date is logged
         if (!s.runs) {
             NXLOG_I(kTag, "events: event %u is over", row);
         } else if (!creature) {
             NXLOG_I(kTag, "events: event %u runs; it has no visitor", row);
         } else {
             NXLOG_I(kTag, "events: event %u runs from %u-%02u %02u:%02u to %u-%02u %02u:%02u: its visitor, creature %u, %s. At %.0f %.0f %.0f, met %d "
-                          "(record 0x%x, area %u), what it does %u, Pokemon Center %s, area open %d, may be here %d",
+                          "(record 0x%x, area %u), what it does %u, Pokemon Center %s, area open %d, may be here %d, has a spot %d",
                     row, guest::rd<uint8_t>(entry + L::kCampaignStartMonth), guest::rd<uint8_t>(entry + L::kCampaignStartDay),
                     guest::rd<uint8_t>(entry + L::kCampaignStartHour), guest::rd<uint8_t>(entry + L::kCampaignStartMinute),
                     guest::rd<uint8_t>(entry + L::kCampaignEndMonth), guest::rd<uint8_t>(entry + L::kCampaignEndDay),
                     guest::rd<uint8_t>(entry + L::kCampaignEndHour), guest::rd<uint8_t>(entry + L::kCampaignEndMinute), creature, why(s), pos[0], pos[1],
                     pos[2], s.history & 1, s.history, s.history_area, s.mode, s.center == 2 ? "finished" : s.center ? "not finished" : "none", s.area_open,
-                    s.here);
+                    s.here, s.spot);
         }
     }
 }
