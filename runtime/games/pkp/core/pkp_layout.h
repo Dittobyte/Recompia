@@ -3720,6 +3720,20 @@ constexpr uint64_t kTramWrite = V300(0x340fe0, 0), kTramRead = V300(0x341440, 0)
 constexpr uint64_t kTramStep = V300(0x32fea0, 0);
 constexpr uint64_t kTramRowSize = V300(0x510, 0), kTramRowSlotOff = V300(0x4e4, 0), kTramRowDriverOff = V300(0x4e5, 0), kTramRowStateOff = V300(0x4e7, 0);
 
+// Timed events (kSaveCampaignHistory): the game's table kCampaignTable has kCampaignRows rows, one per event (the lookup's + 8 -> the row). The manager *(main + kCampaignManager)
+// has the running ones as bits (row = bit) at + kCampaignActive. The visitor is the creature with the row's number + kCampaignChara.
+// kCampaignAreaOpen(manager, area, 0, 0): events can have their visitor in this area. kCampaignCreatureHere(chara, area, &u8): it lives in no
+// other area. kCampaignHidden(): the visitor stays out of sight (server_event_visitor_300.py takes "the game is online" out of its reasons).
+// kCampaignCenter(room manager): the area's Pokemon Center, its vtable kCampaignCenterDone and kCampaignCenterReady ask whether it is finished.
+constexpr uint32_t kCampaignRows = V300(15, 0);
+constexpr uint64_t kCampaignTable = V300(0x500, 0), kCampaignManager = V300(0x36e8030, 0), kCampaignActive = 4;
+constexpr uint64_t kCampaignCreature = 4, kCampaignEndHour = 28, kCampaignEndMinute = 29, kCampaignEndDay = 27, kCampaignEndMonth = 30;
+constexpr uint64_t kCampaignStartDay = 35, kCampaignStartHour = 36, kCampaignStartMinute = 37, kCampaignStartMonth = 38;
+constexpr uint32_t kCampaignChara = 4;
+constexpr uint64_t kCampaignHistorySize = 6, kCampaignHistoryArea = 4;   // in kSaveCampaignHistory; byte 0 bit 0: the visitor was met
+constexpr uint64_t kCampaignAreaOpen = V300(0x2fd3c0, 0), kCampaignCreatureHere = V300(0x400028, 0), kCampaignHidden = V300(0x51880, 0);
+constexpr uint64_t kCampaignCenter = V300(0xa0ec20, 0), kCampaignCenterDone = 160, kCampaignCenterReady = 200;
+
 // Non-follow interactive cameras (3.0.0): room camera (mode 4) and look-around/zoom cameras (modes 5 and 6) right-stick X/Y midhook sites.
 constexpr uint64_t kRoomStickX = V300(0x9acd0ull, 0ull), kRoomStickY = V300(0x9ae84ull, 0ull);
 constexpr uint32_t kRoomSiteWord = 0x1e2a1000u;   // `fmov s0, #0.25` at both room camera sites

@@ -337,6 +337,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_records.cpp"
         "${_pkp}/world/server/pkp_world_actions.cpp"
         "${_pkp}/world/server/pkp_world_challenge_players.cpp"
+        "${_pkp}/world/server/pkp_world_campaigns.cpp"
         "${_pkp}/world/server/pkp_world_menu_ops.cpp"
         "${_pkp}/world/server/pkp_world_tree_hits.cpp"
         "${_pkp}/world/server/pkp_world_story_notices.cpp"
