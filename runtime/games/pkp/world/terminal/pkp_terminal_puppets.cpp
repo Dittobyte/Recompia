@@ -476,9 +476,10 @@ void log_creature_hidden(const std::vector<ActorEntry>& actors) {
         it->second = now;
         if (++lines > 300 && lines % 50 != 0) continue;
         NXLOG_I(kTag, "puppets: creature %u beside the own player (%.1f blocks): hidden by 0x%05x (bit = kind of fade, 0 = by nothing), draw %u, "
-                      "model %u, choice %u, see-through %.2f, action %u, at %.0f %.0f %.0f, drawn at %.0f %.0f %.0f (line %u)",
+                      "model %u, choice %u, see-through %.2f, size %.2f, action %u, at %.0f %.0f %.0f, drawn at %.0f %.0f %.0f (line %u)",
                 chara, away / 100.0f, fades, draw, model, guest::rd<uint8_t>(e.actor + L::kActorVisChoice),
-                guest::rd<float>(e.actor + L::kActorDrawAlpha), now.action, at[0], at[1], at[2],
+                guest::rd<float>(e.actor + L::kActorDrawAlpha),
+                guest::rd<float>(e.actor + L::kActorOffAnimScale + L::kActorAnimScaleValOff), now.action, at[0], at[1], at[2],
                 guest::rd<float>(e.actor + L::kActorOffXformPos), guest::rd<float>(e.actor + L::kActorOffXformPos + 4),
                 guest::rd<float>(e.actor + L::kActorOffXformPos + 8), lines);
     }
