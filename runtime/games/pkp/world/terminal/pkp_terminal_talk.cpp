@@ -189,6 +189,30 @@ void close_object_text(::Ctx* c, uint64_t base) {
     g_before_use.reset();
 }
 
+// The game's window for this player's messages and the writer that types its text, 0 for what is not there.
+struct TextPlace { uint64_t window = 0, writer = 0; };
+TextPlace text_place(::Ctx* c, uint64_t base) {
+    TextPlace t;
+    const uint64_t owner = guest::deref(base + L::kUiOwner);
+    uint64_t count = 0;
+    if (!owner || !guest::read(owner + L::kUiCount, count) || count <= L::kTalkClass) return t;
+    const uint64_t entry = guest::deref(guest::deref(owner + L::kUiList) + L::kTalkClass * 8);
+    const uint64_t screen = guest::deref(guest::deref(guest::deref(entry)));   // the first of its kind, as every window call for slot 0 takes it
+    if (!screen) return t;
+    t.window = guest::call(c, base + L::kTalkWindowOf, screen);
+    if (!guest::ok(t.window, L::kTalkWindowBytes)) return t = {};
+    const uint64_t pane = guest::deref(t.window + L::kTalkWindowPane), id_of = guest::deref(guest::deref(t.window) + L::kTalkWindowTextId);
+    if (!pane || !id_of) return t;
+    t.writer = guest::call(c, base + L::kTextWriterOf, pane, guest::call(c, id_of, t.window, 0));
+    if (!guest::ok(t.writer, L::kTextWriterBytes)) t.writer = 0;
+    return t;
+}
+
+// Diagnostic offsets inside the message struct (proto::kMessageBytes), talk window (kTalkWindowBytes), and text writer (kTextWriterBytes).
+constexpr uint64_t kMsgSpeaker = 0x358, kMsgStyle = 0x35a, kMsgVoice = 0x360;
+constexpr uint64_t kTalkWindowStyle = 0xb2, kTalkWindowVoice = 0xb8, kTalkWindowVoiceWait = 0xbc;
+constexpr uint64_t kTextWriterFlagA = 0x1f15, kTextWriterFlagB = 0x1f16;
+
 // The game's own message window with the server's text. False while the game cannot open one yet.
 bool show_message(::Ctx* c, uint64_t base, const proto::Present& p) {
     // The server went on without this player. The game itself puts a next text only behind one that was read to its end: behind one that
@@ -212,12 +236,32 @@ bool show_message(::Ctx* c, uint64_t base, const proto::Present& p) {
     if (text) put_text(m, g_message_text, sizeof g_message_text, p.texts[0].expanded);
     g_laid_out = 0;
     guest::wr<uint8_t>(m + L::kMsgClosable, 1);   // the server's Close and End must be able to take it down
-    if (up) guest::call(c, base + L::kWinNext, 0, m, 0, 0, 0, sp);
-    else if (p.mode == 2) guest::call_nf<4, 1>(c, base + L::kWinOpenTimed, {0, m, 1, 1}, {L::kWinTimedSeconds}, nullptr, sp);
-    else guest::call(c, base + L::kWinOpen, 0, m, 0, 0, 0, sp);
+    const TextPlace pre = text_place(c, base);
+    const unsigned can_next = up ? static_cast<unsigned>(guest::call(c, base + L::kWinCanNext, 0, m, 0, 0, 0, sp) & 1) : 0u;
+    uint64_t win_ret = 0;
+    if (up) win_ret = guest::call(c, base + L::kWinNext, 0, m, 0, 0, 0, sp);
+    else if (p.mode == 2) win_ret = guest::call_nf<4, 1>(c, base + L::kWinOpenTimed, {0, m, 1, 1}, {L::kWinTimedSeconds}, nullptr, sp);
+    else win_ret = guest::call(c, base + L::kWinOpen, 0, m, 0, 0, 0, sp);
+    const TextPlace post = text_place(c, base);
     if (!up) free_input(c, base, "with the message's window");
-    NXLOG_I(kTag, "talk: talk %u message %u shown (%s, %zu bytes%s)", p.talk, p.seq, up ? "next text" : p.mode == 2 ? "timed window" : "new window",
-            text ? p.texts[0].expanded.size() : size_t{0}, text ? "" : ": no text from the server, the game looks it up itself");
+    using guest::rd;
+    NXLOG_I(kTag,
+            "talk: talk %u message %u shown (%s, mode %u, can_next %u, ret %lld, %zu bytes%s; msg spk 0x%x style %u voice %u; "
+            "pre win %u/%u/0x%x/s%u wr %u -> post win %u/%u/0x%x/s%u wr %u)",
+            p.talk, p.seq, up ? "next text" : p.mode == 2 ? "timed window" : "new window", p.mode, can_next,
+            static_cast<long long>(static_cast<int32_t>(win_ret)), text ? p.texts[0].expanded.size() : size_t{0},
+            text ? "" : ": no text from the server, the game looks it up itself",
+            rd<uint16_t>(m + kMsgSpeaker), rd<uint8_t>(m + kMsgStyle), rd<uint16_t>(m + kMsgVoice),
+            pre.window ? rd<uint32_t>(pre.window + L::kTalkWindowState) : 0u,
+            pre.window ? rd<uint16_t>(pre.window + L::kTalkWindowSaw) : 0u,
+            pre.window ? rd<uint32_t>(pre.window + L::kTalkWindowFlags) : 0u,
+            pre.window ? rd<uint8_t>(pre.window + kTalkWindowStyle) : 0u,
+            pre.writer ? rd<uint16_t>(pre.writer + L::kTextWriterState) : 0u,
+            post.window ? rd<uint32_t>(post.window + L::kTalkWindowState) : 0u,
+            post.window ? rd<uint16_t>(post.window + L::kTalkWindowSaw) : 0u,
+            post.window ? rd<uint32_t>(post.window + L::kTalkWindowFlags) : 0u,
+            post.window ? rd<uint8_t>(post.window + kTalkWindowStyle) : 0u,
+            post.writer ? rd<uint16_t>(post.writer + L::kTextWriterState) : 0u);
     return true;
 }
 
@@ -240,25 +284,6 @@ void show_choices(::Ctx* c, uint64_t base, const proto::Present& p) {
     NXLOG_I(kTag, "talk: talk %u choices %u shown (%zu entries, cancel index %u)", p.talk, p.seq, p.choice_ids.size(), g_cancel);
 }
 
-// The game's window for this player's messages and the writer that types its text, 0 for what is not there.
-struct TextPlace { uint64_t window = 0, writer = 0; };
-TextPlace text_place(::Ctx* c, uint64_t base) {
-    TextPlace t;
-    const uint64_t owner = guest::deref(base + L::kUiOwner);
-    uint64_t count = 0;
-    if (!owner || !guest::read(owner + L::kUiCount, count) || count <= L::kTalkClass) return t;
-    const uint64_t entry = guest::deref(guest::deref(owner + L::kUiList) + L::kTalkClass * 8);
-    const uint64_t screen = guest::deref(guest::deref(guest::deref(entry)));   // the first of its kind, as every window call for slot 0 takes it
-    if (!screen) return t;
-    t.window = guest::call(c, base + L::kTalkWindowOf, screen);
-    if (!guest::ok(t.window, L::kTalkWindowBytes)) return t = {};
-    const uint64_t pane = guest::deref(t.window + L::kTalkWindowPane), id_of = guest::deref(guest::deref(t.window) + L::kTalkWindowTextId);
-    if (!pane || !id_of) return t;
-    t.writer = guest::call(c, base + L::kTextWriterOf, pane, guest::call(c, id_of, t.window, 0));
-    if (!guest::ok(t.writer, L::kTextWriterBytes)) t.writer = 0;
-    return t;
-}
-
 // Everything the game asks before it types on, for a text that does not come up.
 void log_text(uint64_t base, const TextPlace& t, const char* when) {
     using guest::rd;
@@ -271,16 +296,18 @@ void log_text(uint64_t base, const TextPlace& t, const char* when) {
     uint32_t now = ~0u, next = ~0u;
     if (runner) guest::read(runner + L::kRunnerNow, now), guest::read(runner + L::kRunnerNext, next);
     NXLOG_W(kTag,
-            "talk: talk %u message %u %s after %.1f s: window state %u opened 0x%x flags 0x%x ended %d saw %u; writer state %u, read to %llu, "
-            "%llu shown, speed %.3f budget %.3f, waits %.2f %.2f %.2f %.2f, held %u fast %u skip %u key %u; frame time %.4f, laid out %u times, "
-            "runner %u/%u, top screen %u",
+            "talk: talk %u message %u %s after %.1f s: window state %u opened 0x%x flags 0x%x ended %d saw %u style %u voice %u/%.2f; "
+            "writer state %u, read to %llu, %llu shown, speed %.3f budget %.3f, waits %.2f %.2f %.2f %.2f, held %u fast %u skip %u key %u "
+            "flags %u/%u; frame time %.4f, laid out %u times, runner %u/%u, top screen %u",
             g_talk, g_wait_seq, when, now_s() - g_text_s, rd<uint32_t>(w + L::kTalkWindowState), rd<uint8_t>(w + L::kTalkWindowOpened),
             rd<uint32_t>(w + L::kTalkWindowFlags), rd<int32_t>(w + L::kTalkWindowEnded), rd<uint16_t>(w + L::kTalkWindowSaw),
+            rd<uint8_t>(w + kTalkWindowStyle), rd<uint16_t>(w + kTalkWindowVoice), rd<float>(w + kTalkWindowVoiceWait),
             rd<uint16_t>(x + L::kTextWriterState), static_cast<unsigned long long>(rd<uint64_t>(x + L::kTextWriterRead)),
             static_cast<unsigned long long>(rd<uint64_t>(x + L::kTextWriterShown)), rd<float>(x + L::kTextWriterSpeed),
             rd<float>(x + L::kTextWriterBudget), rd<float>(x + L::kTextWriterWaits), rd<float>(x + L::kTextWriterWaits + 4),
             rd<float>(x + L::kTextWriterWaits + 8), rd<float>(x + L::kTextWriterDelay), rd<uint8_t>(x + L::kTextWriterHeld),
             rd<uint8_t>(x + L::kTextWriterFast), rd<uint8_t>(x + L::kTextWriterSkip), rd<uint8_t>(x + L::kTextWriterKey),
+            rd<uint8_t>(x + kTextWriterFlagA), rd<uint8_t>(x + kTextWriterFlagB),
             rd<float>(base + L::kTextFrameTime), g_laid_out, now, next, screens::top(base, 0).cls);
 }
 
