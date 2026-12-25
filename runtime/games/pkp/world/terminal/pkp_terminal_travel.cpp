@@ -94,7 +94,7 @@ void request(const trip::Move& m, proto::TravelReason reason) {
 // A gate the player walked into, or a move its game filed by itself.
 void on_own_move(const trip::Move& m, bool gate) { request(m, gate ? proto::TravelReason::Gate : proto::TravelReason::Story); }
 
-[[maybe_unused]] void request_dream_enter(uint32_t seed, uint16_t theme, uint8_t themed, uint16_t param, float scale) {
+void request_dream_enter(uint32_t seed, uint16_t theme, uint8_t themed, uint16_t param, float scale) {
     std::lock_guard<std::mutex> lk(g_mu);
     const double t = qpc::seconds();
     if (g_holding.load(std::memory_order_acquire) || (g_asked_s && t - g_asked_s < kAnswerSeconds)) return;
@@ -117,7 +117,7 @@ void on_own_move(const trip::Move& m, bool gate) { request(m, gate ? proto::Trav
             seed, theme, themed);
 }
 
-[[maybe_unused]] void request_dream_leave() {
+void request_dream_leave() {
     std::lock_guard<std::mutex> lk(g_mu);
     const double t = qpc::seconds();
     if (g_holding.load(std::memory_order_acquire) || (g_asked_s && t - g_asked_s < kAnswerSeconds)) return;
@@ -336,6 +336,7 @@ void install(HookSet& hooks, uint64_t base) {
     g_base = base;
     trip::set_may_unload(&may_unload);
     trip::set_on_move(&on_own_move);
+    trip::set_on_dream(&request_dream_enter, &request_dream_leave);
     hooks.add_entry(base + L::kDepartEvent, &on_depart_event);
     hooks.add_entry(base + L::kDepartFollower, &on_depart_follower);
     hooks.add_entry(base + L::kDepartFollower2, &on_depart_follower2);
@@ -360,6 +361,7 @@ void install(HookSet& hooks, uint64_t base) {
 
 void stop() {
     trip::set_may_unload(nullptr);
+    trip::set_on_dream(nullptr, nullptr);
     std::lock_guard<std::mutex> lk(g_mu);
     g_base = 0;
     g_id = g_snapshot = 0;
