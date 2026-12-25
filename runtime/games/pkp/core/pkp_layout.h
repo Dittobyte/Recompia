@@ -342,6 +342,9 @@ constexpr uint32_t kNoMode = 0xffffffffu;
 constexpr uint64_t kWaterControllerActor = V300(8, 8), kWaterControllerState = V300(16, 16);
 constexpr uint64_t kQueueRecId = 0, kQueueRecKind = 0x664, kQueueRecFlags = 0x704;
 constexpr uint64_t kQueueRecActor = V300(0x660, 0);   // record: u16 the creature the event is about; the game's "none" (kSceneActorPtr): no creature
+// 3.0.0: a tutorial that a press queues by itself (0x27baa0): kind kTipEventKind, no event id, the tip's id at +kQueueRecTip.
+constexpr uint32_t kTipEventKind = 5, kDollTip = 0xdd;   // kDollTip: what a doll is for. Shown at the Inspect press while its seen bit is clear
+constexpr uint64_t kQueueRecTip = V300(0x1d0, 0);
 constexpr uint64_t kQueueNodeRec = 8, kQueueNodeChildren = 0x10, kQueueNodeStarted = 0x128;
 constexpr uint32_t kQueueRecords = 0x40, kQueuePendingMax = 0x30;
 constexpr uint64_t kEventRunners = M(0x36e7ff8), kRunnerSize = V300(0x2030ull, 0x2010ull), kRunnerNow = 8, kRunnerNext = 0xc, kRunnerEvent = 0x10;
