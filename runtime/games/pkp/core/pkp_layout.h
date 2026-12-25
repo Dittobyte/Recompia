@@ -769,6 +769,9 @@ constexpr uint32_t kCondLook = 0x96a;
 // And one about what that player holds (kPlayerHandState, kPlayerHandItem): a liquid of kind u8 +8, any when that is no kind.
 constexpr uint64_t kStoryHand = V300(0x1398e0, 0x127660);
 constexpr uint32_t kCondHand = 0x88e;
+// Guide-tip conditions: holding any liquid (inline check in the condition switch) and creatures near the player.
+constexpr uint64_t kStoryHolding = V300(0x1375a4, 0), kStoryCreatureNear = V300(0x139440, 0);
+constexpr uint32_t kCondHolding = 0x889;
 // The run slot: u32 the actions it ran (the record's progress keeps the number in the save), u32 how many there are, u64 -> the next one.
 // The run returns 1; with actions left it is called again with the next tick, and the records behind it wait. A record whose progress
 // state is 1 runs on from its number after a load. kStoryNextAction(x1 action) -> the action after it.

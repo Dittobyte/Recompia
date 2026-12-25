@@ -1596,3 +1596,6 @@ entryhook 0x71006a50b8
 entryhook 0x7101277be0
 # creature trace hint writer (world/terminal/pkp_terminal_habitats.cpp): forwards (creature, habitat) hints to the server
 entryhook 0x7100b7ab88
+# guide tips conditions about the asked player (world/server/pkp_world_story_players.cpp): holding any liquid (w8), creature nearby
+midhook 0x71001375a4
+entryhook 0x7100139440
