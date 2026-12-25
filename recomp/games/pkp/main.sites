@@ -1594,3 +1594,5 @@ entryhook 0x71002866e0
 entryhook 0x71006a50b8
 # the game's keyboard, which waits for its answer: the town's name (world/terminal/pkp_terminal_keyboard.cpp; world/server/pkp_world_talk_screen.cpp)
 entryhook 0x7101277be0
+# creature trace hint writer (world/terminal/pkp_terminal_habitats.cpp): forwards (creature, habitat) hints to the server
+entryhook 0x7100b7ab88

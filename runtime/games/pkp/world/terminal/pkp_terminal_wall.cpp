@@ -79,6 +79,7 @@ struct State {
     std::atomic<uint64_t> logic_violations{0};
     std::atomic<uint64_t> habitat_tick_skips{0};
     bool center_server = false, center_sent = false;   // game thread: the Pokemon Center machine's bit as the server last gave it; told of since
+    std::atomic<uint32_t> trace_hint_off{0};
     std::atomic_flag building_role_logged{};
     std::mutex log_mu;
     std::unordered_map<uint64_t, uint64_t> seen;  // key = (page << 24) ^ (guest_fn & 0xffffff) -> hit count
@@ -132,6 +133,14 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
         // Resting at the Pokemon Center machine sets a bit of the stage flags word; tell_center_machine() sees it.
         if (L::kCenterMachineCmd && r_off == L::kCenterMachineWord && nxrt::guest_function_of(host_rip) == s.base + L::kCenterMachineCmd)
             return ww::FaultAction::Release;
+        // Inspecting a creature trace sets its hint bit in m_habitatHistory[hab]+4 inline; release it and forward the mark on the game thread.
+        if (L::kTraceInvestigate && r_off >= L::kHabitatHistory + L::kHabitatHistorySize + 4 &&
+            r_off < L::kHabitatHistory + (L::kHabitatMax + 1) * L::kHabitatHistorySize &&
+            (r_off - L::kHabitatHistory) % L::kHabitatHistorySize == 4 &&
+            nxrt::guest_function_of(host_rip) == s.base + L::kTraceInvestigate) {
+            s.trace_hint_off.store(static_cast<uint32_t>(r_off), std::memory_order_release);
+            return ww::FaultAction::Release;
+        }
         if (box::may_write(r_off)) return ww::FaultAction::Release;   // the game's box screen moving items (pkp_terminal_box.h)
         if (mode::may_write(r_off)) return ww::FaultAction::Release;   // a creature sits down or gets up (pkp_terminal_mode.h)
         if (character::may_write(r_off)) return ww::FaultAction::Release;   // the look the player chose (pkp_terminal_character.h)
@@ -1219,6 +1228,7 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kDropInit, &observe_drop);
     hooks.add_entry(base + L::kCellWriter, &on_native_cell_write);
     s.break_roles = s.break_pending = false;
+    s.trace_hint_off.store(0, std::memory_order_relaxed);
     if (base) {
         s.break_pending = hooks.add_mid(base + L::kEditOnlineSite, &break_online) && hooks.add_mid(base + L::kEditVisitorSite, &break_visitor);
         if (!s.break_pending) NXLOG_W(kTag, "ChangeBlock client disabled: incomplete hook registration");
@@ -1270,6 +1280,7 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
 void remove() {
     State& s = st();
     s.break_roles = s.break_pending = false;
+    s.trace_hint_off.store(0, std::memory_order_relaxed);
     const uint64_t v = s.violations.load(std::memory_order_relaxed);
     if (s.base)
         NXLOG_I(kTag, "write-wall: removed (%llu total violations)", static_cast<unsigned long long>(v));
@@ -1328,6 +1339,18 @@ void game_frame(bool stage_up) {
     }
     rearm_written_pages();
     tell_center_machine(s);
+    if (const uint32_t off = s.trace_hint_off.exchange(0, std::memory_order_acq_rel); off && tunnel::active() && s.root) {
+        uint32_t val = 0;
+        if (guest::read(s.root + off, val) && val) {
+            proto::Intent in;
+            in.type = proto::IntentType::Mark;
+            in.menu[0] = off;
+            in.menu[1] = val;
+            in.menu[2] = val;
+            input::queue_intent(in);
+            NXLOG_I(kTag, "marks: creature trace hint: save root +0x%x |= 0x%x sent to the server", off, val);
+        }
+    }
 }
 
 OwnerScope::OwnerScope() { ++g_owner_depth; }

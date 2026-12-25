@@ -3293,6 +3293,7 @@ constexpr uint16_t kBallOfPieces = 0x14e;
 // kHintTold(creature, habitat), which also marks the habitat as found.
 constexpr uint64_t kItemRecipe = V300(0xb1e4bc, 0xa3dc2c), kItemRecipeSet = V300(0xb1e558, 0xa3dcc8), kItemHint = V300(0xb1e524, 0xa3dc94);
 constexpr uint64_t kRecipeSetTable = V300(0xd60, 0xbb8), kHintTable = V300(0x658, 0x5a0), kHintTold = V300(0xb7ab88, 0xa96e28);
+constexpr uint64_t kTraceInvestigate = V300(0x1d80c0, 0);
 constexpr uint32_t kRecipeSetSize = 11, kHintCreatureMax = 0x3ff;
 constexpr uint64_t kPickPartsCellOff = 0x34, kPickPartsMemberOff = 0x3a;
 constexpr uint64_t kPickPartsReplyOk = 0x3a;   // the reply: +0x34 cell, +0x38 part, +0x3a u8 accepted
@@ -3583,6 +3584,9 @@ inline constexpr ListMark kListMarks[] = {
     {V300(0x75aba7, 0x73ce63), V300(0x75abc6, 0x73ce82), 1, 1, 0xff, "how often a scene was watched"},
     {kSaveGateHistory, kSaveGateHistory + kGateCount, 1, 1, 1, "an opened area gate"},
     {kCenterMachineWord, kCenterMachineWord + 4, 4, 4, kCenterMachineBit, "the Pokemon Center machine"},
+    {static_cast<uint32_t>(kHabitatHistory + kHabitatHistorySize + 4),
+     static_cast<uint32_t>(kHabitatHistory + (kHabitatMax + 1) * kHabitatHistorySize),
+     static_cast<uint16_t>(kHabitatHistorySize), 4, 0xffffffffu, "a habitat's trace hint", 1, true},
 };
 // Shaking grass and habitats, 2.0.1a, as the game sends them to a visitor (event list and stream pair as above, part 0 only; bit 1 of the parts
 // is the quiet form for a joining player). Arrivals: *(main + kArrivalManager), kArrivalRows rows. Habitats: two writers and two readers on the

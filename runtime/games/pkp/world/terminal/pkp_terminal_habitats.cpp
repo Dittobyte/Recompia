@@ -152,13 +152,43 @@ int on_found(::Ctx* c, uint64_t, void*) {
     if (!tunnel_session::active()) return 0;
     const uint32_t id = static_cast<uint32_t>(c->x[0] & 0xffff);
     const uint64_t root = guest::deref(g_base + L::kSaveRoot);
-    if (!id || id >= L::kHabitatMax || !root) return 1;
+    if (!id || id > L::kHabitatMax || !root) return 1;
     if (guest::rd<uint8_t>(root + L::kHabitatHistory + uint64_t{id} * L::kHabitatHistorySize) & 1) return 1;   // the world knows it
     proto::Intent in;
     in.type = proto::IntentType::HabitatFound;
     in.menu[0] = id;
     input::queue_intent(in);
     NXLOG_I(kTag, "habitats: this player discovered habitat %u: told to the server", id);
+    return 1;
+}
+
+// Creature trace hint: dex bit 3 and (creature, habitat) hint belong to the world's shared histories.
+int on_dex_hint(::Ctx* c, uint64_t, void*) {
+    if (!tunnel_session::active()) return 0;
+    c->x[0] = 0;
+    return 1;
+}
+
+int on_hint_told(::Ctx* c, uint64_t, void*) {
+    if (!tunnel_session::active()) return 0;
+    const uint32_t creature = static_cast<uint32_t>(c->x[0] & 0xffff);
+    const uint32_t habitat = static_cast<uint32_t>(c->x[1] & 0xffff);
+    const uint64_t root = guest::deref(g_base + L::kSaveRoot);
+    if (!creature || creature > L::kHintCreatureMax || !habitat || habitat > L::kHabitatMax || !root) {
+        c->x[0] = 0;
+        return 1;
+    }
+    const uint64_t byte_at = root + L::kHabitatHints + uint64_t{creature} * L::kHabitatHintSize + (habitat >> 3);
+    const bool known = (guest::rd<uint8_t>(byte_at) >> (habitat & 7)) & 1;
+    c->x[0] = known ? 0 : 1;
+    if (!known) {
+        proto::Intent in;
+        in.type = proto::IntentType::HabitatFound;
+        in.menu[0] = habitat;
+        in.menu[1] = creature;
+        input::queue_intent(in);
+        NXLOG_I(kTag, "habitats: this player found a trace hint for creature %u in habitat %u: told to the server", creature, habitat);
+    }
     return 1;
 }
 
@@ -169,6 +199,8 @@ void install(HookSet& hooks, uint64_t base) {
     if (!base) return;
     hooks.add_entry(base + L::kHabitatSeen, &on_seen);
     hooks.add_entry(base + L::kHabitatFound, &on_found);
+    hooks.add_entry(base + L::kDexSetters[3], &on_dex_hint);
+    hooks.add_entry(base + L::kHintTold, &on_hint_told);
     NXLOG_I(kTag, "arrival: the server plays the scene with a new creature (receiver changed %d)", int(pkp_newcomer_scene_lift()));
 }
 
