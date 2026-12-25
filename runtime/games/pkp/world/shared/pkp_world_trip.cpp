@@ -181,6 +181,19 @@ int refuse_travel(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+// The loader starts an island in the name of "no member", which is this game itself only when it is played alone. The server and
+// every player here have a member number, so the game takes the island for somebody else's, leaves its own steps out and waits for
+// them forever. The same start in this game's own name runs them.
+int on_dream_start(::Ctx* c, uint64_t, void*) {
+    if ((c->x[1] & 0xffu) != L::kDreamAskedAlone) return 0;
+    const uint64_t nm = guest::deref(guest::deref(g_base + L::kOwnMemberIndexRef));
+    uint8_t own = L::kDreamAskedAlone;
+    if (!guest::read(nm + L::kOwnMemberIndex, own) || own == L::kDreamAskedAlone) return 0;
+    NXLOG_I(kTag, "%s trip: the loader starts the island in this game's own name (member %u)", g_who, own);
+    c->x[1] = own;
+    return 0;
+}
+
 int on_dream_enter(::Ctx* c, uint64_t pc, void* opaque) {
     if (g_on_dream_enter) {
         const auto seed = static_cast<uint32_t>(c->x[2]);
@@ -273,6 +286,8 @@ void install(HookSet& hooks, uint64_t base, const char* who, bool (*stage_ready)
     g_stage_ready = stage_ready;
     hooks.add_entry(base + L::kGateEntry, &on_gate_entry);
     hooks.add_entry(base + L::kDreamIslandEnter, &on_dream_enter);
+    hooks.add_entry(base + L::kDreamStartThemed, &on_dream_start);
+    hooks.add_entry(base + L::kDreamStartPlain, &on_dream_start);
     hooks.add_entry(base + L::kDreamIslandLeave, &on_dream_leave);
     hooks.add_entry(base + L::kMoveByStage, &on_filer);
     hooks.add_entry(base + L::kMoveByIndex, &on_filer);

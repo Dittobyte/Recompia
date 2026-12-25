@@ -2343,6 +2343,10 @@ constexpr uint64_t kStageAssetLoaderReady = 0x14;
 // kOwnMemberIndexFn() -> u8 at kOwnMemberIndex of *(main + kOwnMemberIndexRef): this process's own member index. The enter's 0x99cac0
 // keeps island phase 1 only when its requester (w1) equals it, else it sets phase 0 (rig3 run 2: requester 0, phase 0, enter refused).
 constexpr uint64_t kOwnMemberIndexFn = M(0x27a9a8);
+// The island start itself (x0 islandState, w1 requester): with a theme (the function that comparison is in) and without one. Loader
+// state 11 calls them with kDreamAskedAlone, which is the own index only in a game played alone.
+constexpr uint64_t kDreamStartThemed = V300(0xa67740ull, 0ull), kDreamStartPlain = V300(0xa67e80ull, 0ull);
+constexpr uint8_t kDreamAskedAlone = 0xff;
 constexpr uint64_t kDreamStateRoot = M(0x35fa5d0), kDreamStateOffset = V300(0x342fc0ull, 0x327d40ull);
 constexpr uint64_t kDreamStateReq = 0x0, kDreamStatePhase = 0x4, kDreamStateLeavePhase = 0x8;
 constexpr uint64_t kDreamStateParam = 0x1b8, kDreamStateScale = 0x1bc, kDreamStateThemed = 0x1dc, kDreamStateTarget = 0x1f0;
