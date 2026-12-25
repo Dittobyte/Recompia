@@ -42,7 +42,7 @@ constexpr int kSettleFrames = 2;       // a window needs this long before it tel
 constexpr double kStuckAdvanceSeconds = 5.0;   // repeated A/B presses on an unchanged finished page that does not advance
 constexpr unsigned kStuckAdvancePresses = 3;
 constexpr double kStuckChoiceSeconds = 15.0;   // the same for a list that gets no button: a card in front of it may take its own reading
-constexpr double kLockGraceSeconds = 0.30;     // keep the script's lock briefly after a normal end so consecutive scenes do not flash the bars
+constexpr double kHudGraceSeconds = 0.30;      // keep only the HUD hidden briefly after a normal end so consecutive scenes do not flash the bars
 
 constexpr uint64_t kObjectAt = 0x10, kMessageRoom = 0x400, kChoiceRoom = 0x1500;
 constexpr size_t kChoiceTextRoom = 0x400;
@@ -100,7 +100,7 @@ uint32_t g_window = 0;
 std::optional<int32_t> g_before_use;       // the talk answers this player's use of an object: the last window's number before that use
 uint64_t g_held_body = 0;                  // the body whose busy byte and lock this module set
 bool g_set_busy = false, g_set_lock = false;
-double g_lock_until = 0;                   // 0: no grace hold; else when the script's lock lets go if no next scene starts
+double g_hud_until = 0;                    // 0: no HUD grace hold; else when the HUD comes back if no next scene starts
 bool g_hud_left = false;                   // that body went away with the lock on: the lock's hold on the item bar and the hints is still there
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -334,6 +334,7 @@ void hold(::Ctx* c, uint64_t base, uint64_t body) {
     g_held_body = body;
     if (!guest::rd<uint8_t>(body + L::kPressBusy)) guest::wr<uint8_t>(body + L::kPressBusy, 1), g_set_busy = true;
     if (!(guest::rd<uint8_t>(body + L::kPlayerLocks) & 1u << L::kScriptLock)) script_lock(c, base, body, true), g_set_lock = true;
+    g_hud_until = 0;   // the script's lock now owns the HUD hold
 }
 void let_go(::Ctx* c, uint64_t base, uint64_t body) {
     if (body && body == g_held_body) {
@@ -344,7 +345,26 @@ void let_go(::Ctx* c, uint64_t base, uint64_t body) {
     }
     g_held_body = 0;
     g_set_busy = g_set_lock = false;
-    g_lock_until = 0;
+}
+
+// Keep only the HUD hidden for a short grace window after the input lock is released, using the game's own hide/show calls.
+void hold_hud_grace(::Ctx* c, uint64_t base) {
+    const uint64_t ui = guest::deref(base + L::kUiOwner);
+    if (!ui || !L::kHudHide || !L::kHudShow) return;
+    guest::call_n<3>(c, base + L::kHudHide, {ui, 0, L::kScriptLock}, guest::scratch(c));
+    g_hud_until = now_s() + kHudGraceSeconds;
+}
+void release_hud_grace(::Ctx* c, uint64_t base, bool stage_up, const char* why) {
+    if (!g_hud_until) return;
+    g_hud_until = 0;
+    const uint64_t body = stage_up ? players::in_slot(base, 0) : 0, ui = guest::deref(base + L::kUiOwner);
+    if (!body || !ui || !guest::ok(body + L::kPlayerLocks, 1)) {
+        g_hud_left = true;
+        return;
+    }
+    const bool locked = guest::rd<uint8_t>(body + L::kPlayerLocks) & 1u << L::kScriptLock;
+    if (!locked && L::kHudShow) guest::call_n<4>(c, base + L::kHudShow, {ui, 0, L::kHudScriptReason, 0}, guest::scratch(c));
+    NXLOG_I(kTag, "talk: the HUD grace hold ended (%s): the item bar and the hints %s", why, locked ? "wait for a script of this game" : "come back");
 }
 
 // The next area is up without a talk: the item bar and the hints may come back. A script of this game's own that runs by then lets go itself.
@@ -375,12 +395,12 @@ void finish(::Ctx* c, uint64_t base, bool stage_up, const char* why, bool keep_l
     if (stage_up) close_window(c, base, 0, why);
     g_window = 0;   // an area that is gone took its windows along
     if (keep_lock && body && body == g_held_body) {
-        g_lock_until = 0;
-    } else if (grace && g_set_lock && body && body == g_held_body) {
-        if (g_set_busy) guest::wr<uint8_t>(body + L::kPressBusy, 0), g_set_busy = false;
-        g_lock_until = now_s() + kLockGraceSeconds;
+        g_hud_until = 0;
     } else {
+        const bool had_lock = g_set_lock && body && body == g_held_body;
         let_go(c, base, body);
+        if (grace && had_lock) hold_hud_grace(c, base);
+        else release_hud_grace(c, base, stage_up, why);
     }
     g_talk = 0;
     g_wait = Wait::None;
@@ -396,7 +416,6 @@ void finish(::Ctx* c, uint64_t base, bool stage_up, const char* why, bool keep_l
 bool step(::Ctx* c, uint64_t base, const proto::Present& p) {
     using T = proto::PresentType;
     if (p.type == T::Start) {
-        g_lock_until = 0;
         if (g_talk) finish(c, base, true, "another talk started", /*keep_lock=*/true);
         NXLOG_I(kTag, "talk: talk %u with creature %u started, %.2f s after the ask", p.talk, p.chara, g_ask_s ? now_s() - g_ask_s : 0.0);
         g_asked = g_ask_s != 0;
@@ -659,8 +678,8 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
         std::lock_guard<std::mutex> lk(g_mu);
         why.swap(g_clear);
     }
-    if (why.empty() && !stage_up && (g_talk || g_ask_s || g_held_body)) why = "the area went away";
-    if (!why.empty() && (g_talk || g_ask_s || g_window || g_held_body)) finish(c, base, stage_up, why.c_str());
+    if (why.empty() && !stage_up && (g_talk || g_ask_s || g_held_body || g_hud_until)) why = "the area went away";
+    if (!why.empty() && (g_talk || g_ask_s || g_window || g_held_body || g_hud_until)) finish(c, base, stage_up, why.c_str());
     if (!stage_up) return;
     if (g_ask_s && now_s() - g_ask_s > kAskSeconds) {
         NXLOG_W(kTag, "talk: the server answered an ask with neither a start nor an end for %.0f s: the player may ask again", kAskSeconds);
@@ -682,7 +701,12 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
         break;
     }
     if (!g_talk) {
-        if (g_lock_until && now_s() >= g_lock_until) let_go(c, base, players::in_slot(base, 0));
+        if (g_hud_until) {
+            const bool menu = screens::top(base, 0).cls != 0;
+            const bool lost = !players::in_slot(base, 0);
+            if (menu || lost || now_s() >= g_hud_until)
+                release_hud_grace(c, base, stage_up, menu ? "a menu opened" : lost ? "the body went away" : "grace ended");
+        }
         if (g_hud_left) free_hud(c, base);
         return;
     }

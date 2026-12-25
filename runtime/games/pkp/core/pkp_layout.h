@@ -3309,7 +3309,7 @@ constexpr uint64_t kPlayerInputLockCall = V300(0x260200, 0x243ce0);
 // The lock a running script puts on its player: with it the call above also hides the item bar, the ability wheel and the button hints, and
 // lets them come back. They stay hidden while the UI owner holds any reason; kHudShow(*(main + kUiOwner), player, reason, 0) takes one away.
 constexpr uint32_t kScriptLock = 0, kHudScriptReason = 1;
-constexpr uint64_t kHudShow = V300(0x108ba50, 0);
+constexpr uint64_t kHudShow = V300(0x108ba50, 0), kHudHide = V300(0x115be14, 0);
 // The lock of a request that waits for the host's reply (items have 8), and the text the game's refusal shows with it.
 constexpr uint32_t kReplyLock = 16, kReplyRefusedText = 0xf0;
 constexpr uint64_t kPlayerReqLockByte = V300(0xb7b8, 0xa988);
