@@ -41,6 +41,7 @@
 #include "world/terminal/pkp_terminal_stands.h"
 #include "world/terminal/pkp_terminal_frame.h"
 #include "world/terminal/pkp_terminal_habitats.h"
+#include "world/terminal/pkp_terminal_house_text.h"
 #include "world/terminal/pkp_terminal_handy_bag.h"
 #include "world/terminal/pkp_terminal_hud.h"
 #include "world/terminal/pkp_terminal_input.h"
@@ -156,6 +157,7 @@ void install(const FeatureInstall& in) {
     if (ported(Part::Shop)) world::terminal::stands::start(in.base);
     if (ported(Part::Quests)) world::terminal::request_bubbles::start(in.base);
     if (ported(Part::Habitats)) world::terminal::habitats::install(in.hooks, in.base);
+    if (ported(Part::Habitats)) world::terminal::house_text::install(in.hooks, in.base);
     if (ported(Part::Quests)) world::terminal::daily_finds::start(in.base);
     if (ported(Part::Quests)) world::terminal::photo_count::install(in.hooks, in.base);
     if (ported(Part::Talks)) wc::moments::start(in.base);

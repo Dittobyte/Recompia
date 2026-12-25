@@ -2993,6 +2993,9 @@ constexpr uint64_t kAbilityActorHit = M(0x474520);       // (handler, attacker, 
 // + kHabitatAverageAt i32 where the average of its surroundings has got to (-1 done): only while it is not done the step writes the save.
 constexpr uint64_t kHabitatStep = V300(0xa1e800, 0x9544c0), kHabitatDwellers = V300(0x2ebfc0, 0x2c1b00), kHabitatDweller = V300(0x2eabbc, 0x2c06fc);
 constexpr uint64_t kHabitatNumber = 0x1c, kHabitatInside = 0x20, kHabitatAverageAt = 0x2c;
+// The text for the house with the players' house mark, after the question whether the area is Cloud Island (w0 bit 0): in the name window,
+// in the house label, and in the label once more before it looks for the host's name. Yes: "Shared house", no name asked.
+constexpr uint64_t kHouseWindowShared = V300(0x107b0d0, 0xf67dd0), kHouseLabelShared = V300(0xf99de8, 0xea3c08), kHouseLabelName = V300(0xf99e94, 0xea3cb4);
 constexpr uint64_t kRoomManagerTick = M(0xa2a620);       // (RoomManager, dt): room enter/exit transition FSM (zero R writes)
 constexpr uint64_t kBuildingVisitorResult = V300(0x91372c, 0x85981c); // building update, immediately after IsVisitor
 constexpr uint64_t kRoomInteriorWrite = M(0xa0f920);     // offline/host room interior R+0xa4f880 writer (skipped by Link Play visitors)

@@ -1599,3 +1599,8 @@ entryhook 0x7100b7ab88
 # guide tips conditions about the asked player (world/server/pkp_world_story_players.cpp): holding any liquid (w8), creature nearby
 midhook 0x71001375a4
 entryhook 0x7100139440
+# the text for the players' own house (world/terminal/pkp_terminal_house_text.cpp), after the question whether the area is Cloud Island:
+# in the name window, in the house label, and in the label before the host's name (w0 bit 0 the answer)
+midhook 0x710107b0d0
+midhook 0x7100f99de8
+midhook 0x7100f99e94

@@ -447,6 +447,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_outbound.cpp"
         "${_pkp}/world/terminal/pkp_terminal_tunnel_session.cpp"
         "${_pkp}/world/terminal/pkp_terminal_habitats.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_house_text.cpp"
         "${_pkp}/world/terminal/pkp_terminal_world_items.cpp"
         "${_pkp}/world/terminal/pkp_terminal_item_requests.cpp"
         "${_pkp}/world/terminal/pkp_terminal_own_waits.cpp"
