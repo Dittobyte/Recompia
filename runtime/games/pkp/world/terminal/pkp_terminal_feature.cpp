@@ -43,6 +43,7 @@
 #include "world/terminal/pkp_terminal_daily_finds.h"
 #include "world/terminal/pkp_terminal_follow.h"
 #include "world/terminal/pkp_terminal_stands.h"
+#include "world/terminal/pkp_terminal_bubbles.h"
 #include "world/terminal/pkp_terminal_frame.h"
 #include "world/terminal/pkp_terminal_habitats.h"
 #include "world/terminal/pkp_terminal_house_text.h"
@@ -206,6 +207,7 @@ void install(const FeatureInstall& in) {
     wc::state_check::set_unsent_edit(&world::terminal::box::unsent_edit);
     wc::shared::set_save_writer(&world::terminal::wall::write_save);
     if (ported(Part::Buildings)) world::terminal::build_bubble::start(in.base);
+    if (ported(Part::Talks)) world::terminal::bubbles::start(in.base);
     if (ported(Part::Talks)) world::terminal::bubble_log::start(in.base);
     world::terminal::input::start(in.base);
     if (ported(Part::Abilities)) world::terminal::pp::start(in.base);
@@ -313,6 +315,7 @@ void game_frame(::Ctx* c) {
     world::terminal::character::game_frame(c, s.base, up);
     if (ported(Part::Talks)) world::terminal::notice::game_frame(c, up);
     if (ported(Part::Buildings)) world::terminal::build_bubble::game_frame(c, up);
+    if (ported(Part::Talks)) world::terminal::bubbles::game_frame(c, up);
     if (ported(Part::Talks)) world::terminal::bubble_log::game_frame(c, up);
     world::terminal::album::game_frame(c, up);
     world::terminal::handy_bag::game_frame(up);
@@ -343,6 +346,7 @@ void remove() {
         world::terminal::daily_finds::stop();
         world::terminal::input::stop();
         world::terminal::build_bubble::stop();
+        world::terminal::bubbles::stop();
         world::terminal::bubble_log::stop();
         world::terminal::talk_screen::stop();
         world::terminal::pp::stop();

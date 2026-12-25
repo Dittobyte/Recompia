@@ -1982,6 +1982,14 @@ constexpr uint64_t kBubbleView = V300(0x36c8, 0x3478), kBubbleHandle = 0x10, kBu
 constexpr uint64_t kBubbleImportant = 0x42;   // u8, non-zero draws the orange/important speech bubble (style 0xa5d)
 constexpr uint64_t kBubbleSet = 0x60, kBubbleSetSize = 0x10, kTalkRequests = V300(0x48, 0x28), kTalkOthers = V300(0x128, 0x108), kTalkBusy = V300(0x300, 0x2dc);
 constexpr uint16_t kBubblePicture = 1500;
+// Sets one of the two short overhead bubble layers on a creature's kBubbleView:
+// (view, u8 player_idx, u16 line, u8 icon, u8 nature, u32 layer, u8 arg_type, u32 arg_val; stack: flag0, flag1, flag3, &target_actor).
+// On a visitor it writes only the in-memory set entry (+ kBubbleSet + layer * kBubbleSetSize); the client's display pass looks up
+// the line in its own language and shows it only to target_actor when target_actor names a player, or to everybody near otherwise.
+constexpr uint64_t kBubbleSetFn = V300(0x24eb2c, 0);
+constexpr uint64_t kBubbleSetFlags = 0x00, kBubbleSetLine = 0x02, kBubbleSetIcon = 0x04, kBubbleSetNature = 0x05;
+constexpr uint64_t kBubbleSetArgType = 0x06, kBubbleSetArgVal = 0x08, kBubbleSetTarget = 0x0c;
+constexpr uint8_t kBubbleSetWireFlags = 0x0bu, kBubbleSetDismissed = 0x10u;
 // A UI the game opens for a script's player (by the runner's slot byte, kRunnerSlot) reads and answers that slot's runner
 // (ER + slot * kRunnerSize): command 0x42's bag picker (0x43ce14 step 1) takes per slot an enable filter (GOT 0x34857e8 = 0x456cb4 for
 // slot 0, 0x34857e0 = 0x456d00 for slot 1 -> 0x46eb30(slot, item): reads the runner's subject actor id at + kRunnerSubject (bit 0xb set
@@ -3507,6 +3515,7 @@ constexpr uint32_t kWorldItemRows = 0x1000;
 // change kStandChange (all) / kWaresChange (wares only, takes the sold ones off the stand). kStandStep(part, s0 dt) tells a stand that was not
 // there. The stand (class vtable kStandClass): u16 its creature, ten goods of kStandGoodSize (i16 below 0: none), i8 how many.
 constexpr uint8_t kGameEventStand = 0xf0;   // ours, the game has no such event number: row the creature, one record
+constexpr uint8_t kGameEventBubble = 0xf1;  // ours, the game has no such event number: row the creature, two overhead bubble layers
 constexpr uint64_t kStandPart = V300(0x2f40, 0x2ce8), kStandChara = 0xc, kStandOpen = 0x1c, kStandCell = 0x1e, kStandTell = 0x28;
 constexpr uint64_t kTrades = V300(0x7722a8, 0x754188), kTradeSize = 0x48, kTradeCount = 8, kTradeWares = 0xa, kTradeWareSize = 4;
 constexpr uint64_t kTradeMark = V300(0x41, 0), kTradeWareSent = V300(4, 3);   // 0: this version has no such mark; bytes of a ware in the record

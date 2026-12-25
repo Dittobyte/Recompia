@@ -43,6 +43,7 @@
 #include "world/server/pkp_world_moments.h"
 #include "world/server/pkp_world_party_sync.h"
 #include "world/server/pkp_world_stand_sync.h"
+#include "world/server/pkp_world_bubble_sync.h"
 #include "world/server/pkp_world_passcode.h"
 #include "world/server/pkp_world_part_source.h"
 #include "world/server/pkp_world_pause.h"
@@ -181,6 +182,7 @@ void install(const FeatureInstall& in) {
     if (ported(Part::Items)) world::server::items_sync::install(in.hooks, in.base);
     if (ported(Part::Follow)) world::server::party_sync::start(in.base);
     if (ported(Part::Shop)) world::server::stand_sync::start(in.base);
+    if (ported(Part::Talks)) world::server::bubble_sync::start(in.base);
     if (ported(Part::Habitats)) world::server::habitat_sync::install(in.hooks, in.base);
     if (ported(Part::Buildings)) {
         world::server::building::start(in.base);
@@ -334,6 +336,7 @@ void game_frame(::Ctx* c) {
     if (ported(Part::Follow)) world::server::followers::game_frame(c, up);
     if (ported(Part::Follow)) world::server::party_sync::game_frame(c, up);
     if (ported(Part::Shop)) world::server::stand_sync::game_frame(c, up);
+    if (ported(Part::Talks)) world::server::bubble_sync::game_frame(c, up);
     if (ported(Part::Travel)) world::server::passcode::game_frame(c, up);
     if (ported(Part::Talks)) world::server::event_watch::game_frame(c, up);
     if (ported(Part::Weather)) world::server::weather::game_frame(c, up);
@@ -366,6 +369,7 @@ void remove() {
         world::server::items_sync::stop();
         world::server::party_sync::stop();
         world::server::stand_sync::stop();
+        world::server::bubble_sync::stop();
         world::server::habitat_sync::stop();
         world::server::tunnel::stop();
         world::server::strength::stop();

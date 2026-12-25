@@ -32,6 +32,7 @@
 #include "world/terminal/pkp_terminal_character.h"
 #include "world/terminal/pkp_terminal_follow.h"
 #include "world/terminal/pkp_terminal_stands.h"
+#include "world/terminal/pkp_terminal_bubbles.h"
 #include "world/terminal/pkp_terminal_habitats.h"
 #include "world/terminal/pkp_terminal_hud.h"
 #include "world/terminal/pkp_terminal_input.h"
@@ -355,6 +356,7 @@ void TerminalClient::on_message(const wl::Event& e) {
             if (state_ != State::Joined) return;
             if (ev.event == layout::kGameEventParty) follow::on_incoming(ev);
             else if (ev.event == layout::kGameEventStand) stands::on_incoming(ev);
+            else if (ev.event == layout::kGameEventBubble) bubbles::on_incoming(ev);
             else if (habitats::carries(ev.event)) habitats::on_incoming(std::move(ev), ++wire_seq_);
             else world_items::on_incoming(std::move(ev), ++wire_seq_);
             return;

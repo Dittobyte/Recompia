@@ -32,6 +32,7 @@
 #include "world/server/pkp_world_items_sync.h"
 #include "world/server/pkp_world_party_sync.h"
 #include "world/server/pkp_world_stand_sync.h"
+#include "world/server/pkp_world_bubble_sync.h"
 #include "world/server/pkp_world_regions.h"
 #include "world/server/pkp_world_scene_limits.h"
 #include "world/server/pkp_world_snapshot.h"
@@ -891,6 +892,7 @@ void Server::start_stream(Slot& s, uint32_t gen) {
     items_sync::request_snapshot(static_cast<unsigned>(slot));
     party_sync::request_snapshot(static_cast<unsigned>(slot));
     stand_sync::request_snapshot(static_cast<unsigned>(slot));
+    bubble_sync::request_snapshot(static_cast<unsigned>(slot));
     habitat_sync::request_snapshot(static_cast<unsigned>(slot));
     regions::stream(static_cast<unsigned>(slot), gen);   // P6a: its catch-up of the shared regions since its save's ask
     player_data::resend(static_cast<unsigned>(slot));    // and its own ability points
