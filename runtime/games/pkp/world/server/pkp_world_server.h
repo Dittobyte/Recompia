@@ -93,6 +93,7 @@ private:
         bool awaiting = false;   // connected, the join snapshot not sent yet
         double asked_s = 0;      // when the snapshot was asked for this slot
         bool streaming = false;  // the snapshot is sent: entities, players and time go to this player
+        uint32_t picture = 0;    // the 4-byte portrait this player's game packed from its look; 0: not known yet
         std::vector<uint8_t> roster_sent;   // the last player list it got; empty: none on this stream
         // the player's own position (D1): received, applied, the newest sequence, first / last arrival
         uint64_t pos_rx = 0, pos_rx_logged = 0, pos_stale = 0;

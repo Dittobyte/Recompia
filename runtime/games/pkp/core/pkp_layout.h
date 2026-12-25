@@ -3167,9 +3167,11 @@ constexpr size_t kMemberNameBytes = 25;
 constexpr uint64_t kMemberRowCallback = V300(0x11e3c64, 0x10a7184), kMemberNameCallback = V300(0x714604, 0x692244), kMemberSexCallback = V300(0x7147ec, 0x69242c);
 constexpr uint64_t kCallbackSelf = 0x20, kCallbackRun = 0x30;
 constexpr uint64_t kRowCallbackList = 8, kRowListCount = 8;   // the row callable -> the list it fills; u64 rows in it so far
-// (member) -> u32: the profile picture a member's session station carries; the player list leaves out a player without a valid one.
+// (member) -> u32: the 4-byte portrait icon (skin colour index, hair colour index, hair style, hat); the player list skips a player without one.
 constexpr uint64_t kMemberPicture = V300(0x596f5c, 0x532920);
 constexpr uint32_t kMemberPictureFirst = 0x01010101;
+// () -> u32: packs that 4-byte portrait icon from save look slot 0 (kLookRecords + kLookPayload).
+constexpr uint64_t kMakeMemberPicture = V300(0x59d4e0, 0);
 constexpr uint64_t kWriterEnd = V300(0x18d0424, 0x178a184);
 constexpr uint64_t kWriterFree = V300(0x18d03d0, 0x178a130);
 // The game's own message registry: a tree of {left +0, right +8, type hash +0x18, factory +0x28}, larger hashes to the right. The factory returns

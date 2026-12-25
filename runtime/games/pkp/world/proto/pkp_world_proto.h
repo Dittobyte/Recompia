@@ -914,6 +914,7 @@ inline constexpr size_t kMaxNameBytes = 24;   // what the game's name entry retu
 struct Character {
     std::string name;            // empty: unchanged
     std::vector<uint8_t> look;   // empty: unchanged; else the look bytes of Hello
+    uint32_t picture = 0;        // 0: unchanged; else the 4-byte portrait packed by the game from this player's look
 };
 std::vector<uint8_t> encode(const Character& m);
 bool decode(const uint8_t* body, size_t n, Character* m, std::string* why);
@@ -948,6 +949,7 @@ struct Roster {
         uint8_t member = 0;     // its seat, 1 and up
         uint8_t uid[16] = {};
         uint8_t sex = 0;        // the first byte of its look; 0: not known yet
+        uint32_t picture = 0;   // 0: not known yet; else the 4-byte portrait packed by that player's game
         std::string name;
     };
     std::vector<Player> players;
