@@ -1991,6 +1991,8 @@ constexpr uint64_t kRunnerAnswer = 0x1fec, kRunnerSubject = 0x1a86;
 constexpr uint64_t kRunnerDexCreature = V300(0x1558, 0);   // runner + u32: the creature whose card 0x25 opens when its script names none
 // The part of a runner a script works in, from here to kRunnerSlot; before it are the runner's own table and state words.
 constexpr uint64_t kRunnerPlayFrom = kRunnerNext + 4;
+// Script register/work area after the 32 tracks (0x38 + 32 * 0xa0 = 0x1438 .. kRunnerSlot): read by text-tag getters.
+constexpr uint64_t kRunnerRegsFrom = 0x1438, kRunnerRegsBytes = kRunnerSlot - kRunnerRegsFrom;
 
 // World server P6c (modding-docs world-server/P6-NOTES.md P6c). The workbench crafting screen (UI class 0xe3, one instance, vtable
 // pointer main + kCraftScreenVtable): per frame kCraftScreenFrame(x0 screen) while shown; + kCraftScreenState u32 (1 browsing, 6 the
