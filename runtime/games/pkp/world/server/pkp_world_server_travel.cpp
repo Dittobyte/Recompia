@@ -224,8 +224,7 @@ bool Server::travel_save(const snapshot::Result& r) {
     if (trip_.state == Trip::Leaving || trip_.state == Trip::Moving) return true;   // the old area's
     if (trip_.state != Trip::Saving) return false;
     char want[32];
-    if (dream::active(main_base_)) std::snprintf(want, sizeof want, "CMNDAT.BIN");
-    else std::snprintf(want, sizeof want, "STGDAT%02d.BIN", trip::stage(main_base_));
+    std::snprintf(want, sizeof want, "STGDAT%02d.BIN", trip::stage(main_base_));
     bool has = false;
     for (const auto& [path, bytes] : r.files) has |= path.size() >= std::strlen(want) && path.ends_with(want);
     if (!r.ok || !has) {

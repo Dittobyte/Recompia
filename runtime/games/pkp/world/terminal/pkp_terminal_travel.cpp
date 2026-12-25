@@ -376,7 +376,7 @@ void game_frame(::Ctx* c, bool ready) {
         if (!ready) wait = "this game's own area is still loading";
         else if (tunnel::active()) wait = "the visitor session is closing";
         else if (trip::idle(g_base, &wait)) {
-            if (g_move.stage && !trip::dream_mark(g_move)) trip::set_visited(g_base, g_move.stage);   // an area read from its file, not built new
+            if (g_move.stage) trip::set_visited(g_base, g_move.stage);   // an area read from its file, not built new
             g_loads = trip::area_loads();
             g_filed = trip::file(c, g_base, &g_move, &wait);
             g_log_s = t;

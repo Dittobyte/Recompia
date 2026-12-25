@@ -3,8 +3,8 @@
 // The game keeps Dream Island's seed/theme/themed only in memory (*(GM + kDreamGenObj) + kDreamGenSeed/Theme/Themed) and its
 // manager parameters only in memory (islandState = *(main + kDreamStateRoot) + kDreamStateOffset), while the return stage lives
 // in CMNDAT at R + kDreamReturnStage. The server carries the memory-only state alongside CMNDAT.BIN in its travel snapshot
-// (/G00/DREAMSTATE.BIN) so every client generates the exact same island; on disk, CMNDAT.BIN records the return stage and
-// STGDAT12.BIN is skipped so Palette Town is never overwritten and a restart boots into the return stage.
+// (/G00/DREAMSTATE.BIN). The island's land is in STGDAT12.BIN, the file it shares with the free-build town; CMNDAT.BIN names the return
+// stage as the area to start in.
 #pragma once
 #include <cstdint>
 #include <string>

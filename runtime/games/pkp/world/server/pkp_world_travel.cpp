@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// World server: the area move on the server's own game (pkp_world_travel.h), and the Dream Island saves of older worlds.
+// World server: the area move on the server's own game (pkp_world_travel.h), and saves made on a Dream Island.
 #include "world/server/pkp_world_travel.h"
 
 #include <chrono>
@@ -222,25 +222,18 @@ void follow_move(bool up, double t) {
             trip::phase(g_base), trip::stage(g_base), up ? "up" : "down", trip::loader_state(), trip::scene_running(g_base) ? "running" : "free");
 }
 
-// #1270: offline Dream Island shares stage 12 (0xc) with Palette Town (kPaletteTown).
-// Following the game's own Cloud Island / visitor save rule (f_7100617070 + f_7100610220):
-//   - record the return stage (R + kDreamReturnStage) in CMNDAT.BIN (req+5) so a crash/restart never boots into Palette Town with island state;
-//   - set req_kind (req+8) to 3 for autosave (mode 2) or 2 for stage-leave save (mode 0) so f_7100610220 skips STGDAT12.BIN and never overwrites Palette Town.
+// The town and the Dream Island lie on one map and share one area file, which the game reads and writes for both: the island of the day comes
+// back from it on a second trip. Only the area the world starts in is changed here: a restarted server starts where the group came from,
+// because the mark that makes the area an island is not saved and the game alone would start in the town.
 int on_save_request(::Ctx* c, uint64_t, void*) {
     if (!g_base || !dream::active(g_base)) return 0;
     const uint64_t req = c->x[1];
-    const uint32_t mode = static_cast<uint32_t>(c->x[2]);
     if (!guest::ok(req, 12)) return 0;
-    const uint8_t req_stage = guest::rd<uint8_t>(req + 4);
-    const uint8_t req_cmndat = guest::rd<uint8_t>(req + 5);
-    const uint32_t req_kind = guest::rd<uint32_t>(req + 8);
-    if (req_stage != L::kStageDreamOffline && req_stage != L::kStageDreamIsland) return 0;
-    const uint8_t ret_stage = dream::read_return_stage(g_base);
-    const uint32_t skip_kind = (mode == 2) ? 3u : 2u;
-    if (req_cmndat != ret_stage) guest::wr<uint8_t>(req + 5, ret_stage);
-    if (req_kind != skip_kind) guest::wr<uint32_t>(req + 8, skip_kind);
-    NXLOG_I(kTag, "server dream: kSaveRequest (mode %u, stage %u): cmndat stage %u -> %u, kind %u -> %u (STGDAT%02u.BIN skipped to protect Palette Town)",
-            mode, req_stage, req_cmndat, ret_stage, req_kind, skip_kind, req_stage);
+    const uint8_t area = guest::rd<uint8_t>(req + 4), start = guest::rd<uint8_t>(req + 5);
+    const uint8_t home = dream::read_return_stage(g_base);
+    if (start == area && start != home) guest::wr<uint8_t>(req + 5, home);
+    NXLOG_I(kTag, "server dream: a save on the island (mode %u, kind %d, area file %u): the world starts in area %u, the game's own request said %u",
+            static_cast<uint32_t>(c->x[2]), guest::rd<int32_t>(req + 8), area, guest::rd<uint8_t>(req + 5), start);
     return 0;
 }
 
