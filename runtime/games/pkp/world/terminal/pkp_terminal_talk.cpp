@@ -138,16 +138,6 @@ unsigned g_same_lang_diffs = 0;   // rate-limit for same-language mismatch logs
 constexpr unsigned kSameLangDiffCap = 20;
 constexpr uint64_t kExpandArgsAt = 0x10, kExpandOutAt = 0x100, kExpandRoom = kExpandOutAt + L::kTextBuf + 0x100;
 
-std::string read_guest_str(uint64_t p, size_t max) {
-    std::string s;
-    for (size_t i = 0; i < max && guest::ok(p + i, 1); ++i) {
-        const char ch = guest::rd<char>(p + i);
-        if (!ch) break;
-        s.push_back(ch);
-    }
-    return s;
-}
-
 std::string log_snippet(const std::string& in) {
     std::string s = in.size() > 140 ? in.substr(0, 140) + "..." : in;
     for (char& ch : s)
@@ -220,14 +210,21 @@ void unpack_text_ref(uint64_t dst, size_t dst_bytes, const std::vector<uint8_t>&
     }
 }
 
+// True when the client should treat the text as the same language as the server (including unknown/out-of-range).
+bool same_language(uint64_t base, uint8_t server_lang) {
+    const uint64_t p = guest::rd<uint64_t>(base + L::kLanguage);
+    const uint32_t my_lang = p && guest::ok(p, 4) ? guest::rd<uint32_t>(p) : language::kCount;
+    return server_lang >= language::kCount || my_lang >= language::kCount || server_lang == my_lang;
+}
+
 // Expands `ref` in this client's own language via kTextLookup + kTextExpand using scratch `s` (disjoint from `ref`).
-// Falls back to `server_expanded` if lookup fails or an unexpanded tag remains (logging the text id and tag).
+// Falls back (returns false) if lookup or expand is empty or an unexpanded tag remains. Logs diffs when server and client share a language.
 bool expand_local(::Ctx* c, uint64_t base, uint64_t s, uint64_t ref, const std::string& server_expanded, uint8_t server_lang,
                   uint32_t talk, uint32_t seq, std::string* out) {
     const uint32_t kind = guest::rd<uint32_t>(ref);
     const uint16_t text_id = guest::rd<uint16_t>(ref + L::kTextRefTextId);
     const uint64_t raw_ptr = guest::call(c, base + L::kTextLookup, ref, 0, 0, 0, 0, s);
-    const std::string raw = read_guest_str(raw_ptr, proto::kTextMax);
+    const std::string raw = text_args::read_str(raw_ptr, proto::kTextMax);
     if (raw.empty()) {
         NXLOG_W(kTag, "talk: talk %u seq %u text kind 0x%x id 0x%x: local lookup empty; falling back to server text", talk, seq, kind, text_id);
         return false;
@@ -236,7 +233,11 @@ bool expand_local(::Ctx* c, uint64_t base, uint64_t s, uint64_t ref, const std::
     if (guest::ok(base + L::kTextExpandCache, 1)) guest::wr<uint8_t>(base + L::kTextExpandCache, 0);
     std::memcpy(reinterpret_cast<void*>(s + kExpandOutAt), raw.c_str(), raw.size() + 1);
     guest::call_n<8>(c, base + L::kTextExpand, {0, 0, s + kExpandOutAt, L::kTextBuf, s + kExpandOutAt, s + kExpandArgsAt, n, 0}, s);
-    std::string local = read_guest_str(s + kExpandOutAt, proto::kTextMax);
+    std::string local = text_args::read_str(s + kExpandOutAt, proto::kTextMax);
+    if (local.empty()) {
+        NXLOG_W(kTag, "talk: talk %u seq %u text kind 0x%x id 0x%x: local expand empty; falling back to server text", talk, seq, kind, text_id);
+        return false;
+    }
     std::string bad_tag;
     const unsigned local_tags = text_args::count_tags(local, &bad_tag);
     const unsigned server_tags = text_args::count_tags(server_expanded);
@@ -246,7 +247,8 @@ bool expand_local(::Ctx* c, uint64_t base, uint64_t s, uint64_t ref, const std::
         return false;
     }
     const uint32_t my_lang = language::index(base);
-    if (server_lang == my_lang && !server_expanded.empty() && local != server_expanded && ++g_same_lang_diffs <= kSameLangDiffCap) {
+    if (server_lang < language::kCount && server_lang == my_lang && !server_expanded.empty() && local != server_expanded &&
+        ++g_same_lang_diffs <= kSameLangDiffCap) {
         NXLOG_W(kTag, "talk: talk %u seq %u text kind 0x%x id 0x%x: same-language (lang %u) diff #%u: client \"%s\" vs server \"%s\"",
                 talk, seq, kind, text_id, my_lang, g_same_lang_diffs, log_snippet(local).c_str(), log_snippet(server_expanded).c_str());
     }
@@ -361,7 +363,9 @@ bool show_message(::Ctx* c, uint64_t base, const proto::Present& p) {
         RunnerRegsScope regs(base, p.image);
         local_ok = expand_local(c, base, expand_sp, m, server_text, p.lang, p.talk, p.seq, &chosen_text);
     }
-    const std::string& shown_text = local_ok ? chosen_text : server_text;
+    const bool same_lang = same_language(base, p.lang);
+    const bool use_local = !same_lang && local_ok;
+    const std::string& shown_text = (same_lang && !server_text.empty()) ? server_text : (local_ok ? chosen_text : server_text);
     const bool text = !shown_text.empty();
     if (text) put_text(m, g_message_text, sizeof g_message_text, shown_text);
     g_laid_out = 0;
@@ -380,7 +384,8 @@ bool show_message(::Ctx* c, uint64_t base, const proto::Present& p) {
             "pre win %u/%u/0x%x/s%u wr %u -> post win %u/%u/0x%x/s%u wr %u)",
             p.talk, p.seq, up ? "next text" : p.mode == 2 ? "timed window" : "new window", p.mode, can_next,
             static_cast<long long>(static_cast<int32_t>(win_ret)), shown_text.size(),
-            text ? (local_ok ? " (local)" : " (server fallback)") : ": no text from the server, the game looks it up itself",
+            text ? (use_local ? " (local)" : same_lang ? " (server, same lang)" : " (server fallback)")
+                 : ": no text from the server, the game looks it up itself",
             rd<uint16_t>(m + kMsgSpeaker), rd<uint8_t>(m + kMsgStyle), rd<uint16_t>(m + kMsgVoice),
             pre.window ? rd<uint32_t>(pre.window + L::kTalkWindowState) : 0u,
             pre.window ? rd<uint16_t>(pre.window + L::kTalkWindowSaw) : 0u,
@@ -399,6 +404,7 @@ void show_choices(::Ctx* c, uint64_t base, const proto::Present& p) {
     const uint64_t expand_sp = guest::scratch(c, kChoiceRoom + kExpandRoom), sp = expand_sp + kExpandRoom, list = sp + kObjectAt;
     guest::call(c, base + L::kChoiceListInit, list, 0, 0, 0, 0, sp);
     std::memcpy(reinterpret_cast<void*>(list + proto::kChoiceTailAt), p.choice_tail, proto::kChoiceTail);
+    const bool same_lang = same_language(base, p.lang);
     {
         RunnerRegsScope regs(base, p.image);
         for (size_t i = 0; i < p.choice_ids.size() && i < proto::kChoiceMax; ++i) {
@@ -412,10 +418,9 @@ void show_choices(::Ctx* c, uint64_t base, const proto::Present& p) {
                 unpack_text_ref(ref, proto::kTextRefBytes, p.choice_refs[i], i < p.choice_arg_strs.size() ? p.choice_arg_strs[i] : kEmptyStrs);
                 local_ok = expand_local(c, base, expand_sp, ref, server_text, p.lang, p.talk, p.seq, &chosen_text);
             }
-            if (local_ok && !chosen_text.empty()) {
-                put_text(ref, g_choice_text[i], kChoiceTextRoom, chosen_text);
-            } else if (!server_text.empty()) {
-                put_text(ref, g_choice_text[i], kChoiceTextRoom, server_text);
+            const std::string& shown = (same_lang && !server_text.empty()) ? server_text : (local_ok ? chosen_text : server_text);
+            if (!shown.empty()) {
+                put_text(ref, g_choice_text[i], kChoiceTextRoom, shown);
             } else {
                 guest::wr<uint32_t>(ref, i < p.choice_kinds.size() ? p.choice_kinds[i] : 0);
                 guest::wr<uint16_t>(ref + L::kTextRefTextId, p.choice_ids[i]);

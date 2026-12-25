@@ -12,6 +12,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/server/pkp_world_talk_text.h"
+#include "world/shared/pkp_world_text_args.h"
 
 namespace nxrt::games::pkp::world::server::talk_window {
 namespace {
@@ -67,16 +68,6 @@ void add_text(::Ctx* c, uint64_t ref, std::vector<proto::TextPair>* out) {
     out->push_back(std::move(t));   // one per message or entry, empty when it failed, so the entries keep their places
 }
 
-std::string read_cstr(uint64_t p, size_t max) {
-    std::string s;
-    for (size_t i = 0; i < max && guest::ok(p + i, 1); ++i) {
-        const char ch = guest::rd<char>(p + i);
-        if (!ch) break;
-        s.push_back(ch);
-    }
-    return s;
-}
-
 // Copies a text ref (`bytes` = kMessageBytes or kTextRefBytes), turns its args pointer into an offset, extracts any
 // kTextArgTypePtr strings into `out_arg_strs`, and zeroes every server pointer so no server address crosses the wire.
 std::vector<uint8_t> pack_text_ref(uint64_t ref, size_t bytes, std::vector<std::string>* out_arg_strs, std::string* line) {
@@ -108,7 +99,7 @@ std::vector<uint8_t> pack_text_ref(uint64_t ref, size_t bytes, std::vector<std::
             if (ty == L::kTextArgTypePtr) {
                 const uint64_t ptr = guest::rd<uint64_t>(ref + e_off + L::kTextArgPtrOff);
                 if (out_arg_strs->size() <= i) out_arg_strs->resize(static_cast<size_t>(i) + 1);
-                if (ptr) (*out_arg_strs)[static_cast<size_t>(i)] = read_cstr(ptr, proto::kTextMax);
+                if (ptr) (*out_arg_strs)[static_cast<size_t>(i)] = text_args::read_str(ptr, proto::kTextMax);
                 const uint64_t zero = 0;
                 std::memcpy(b.data() + e_off + L::kTextArgPtrOff, &zero, sizeof zero);
             }

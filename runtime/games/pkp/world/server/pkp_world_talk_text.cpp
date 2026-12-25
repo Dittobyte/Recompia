@@ -17,16 +17,6 @@ namespace L = layout;
 constexpr uint64_t kArgsAt = 0x10, kOutAt = 0x100, kRoom = kOutAt + L::kTextBuf + 0x100;
 constexpr unsigned kLane = 0;   // the server's talks run on the game's first event lane
 
-std::string read_str(uint64_t p, size_t max) {
-    std::string s;
-    for (size_t i = 0; i < max && guest::ok(p + i, 1); ++i) {
-        const char ch = guest::rd<char>(p + i);
-        if (!ch) break;
-        s.push_back(ch);
-    }
-    return s;
-}
-
 }  // namespace
 
 bool resolve(::Ctx* c, uint64_t base, uint64_t ref, proto::TextPair* out, std::string* why) {
@@ -36,7 +26,7 @@ bool resolve(::Ctx* c, uint64_t base, uint64_t ref, proto::TextPair* out, std::s
     }
     const uint64_t s = guest::scratch(c, kRoom);
     const uint64_t raw = guest::call(c, base + L::kTextLookup, ref, 0, 0, 0, 0, s);
-    out->raw = read_str(raw, proto::kTextMax);
+    out->raw = text_args::read_str(raw, proto::kTextMax);
     if (out->raw.empty()) {
         *why = "the game has no text for it";
         return false;
@@ -48,7 +38,7 @@ bool resolve(::Ctx* c, uint64_t base, uint64_t ref, proto::TextPair* out, std::s
         guest::wr<uint8_t>(base + L::kTextExpandCache + kLane * L::kTextBuf, 0);
     std::memcpy(reinterpret_cast<void*>(s + kOutAt), out->raw.c_str(), out->raw.size() + 1);
     guest::call_n<8>(c, base + L::kTextExpand, {0, kLane, s + kOutAt, L::kTextBuf, s + kOutAt, s + kArgsAt, n, 0}, s);
-    out->expanded = read_str(s + kOutAt, proto::kTextMax);
+    out->expanded = text_args::read_str(s + kOutAt, proto::kTextMax);
     return true;
 }
 

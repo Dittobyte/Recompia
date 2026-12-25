@@ -11,6 +11,17 @@
 
 namespace nxrt::games::pkp::world::text_args {
 
+// Reads a NUL-terminated guest string up to `max` bytes.
+inline std::string read_str(uint64_t p, size_t max) {
+    std::string s;
+    for (size_t i = 0; i < max && guest::ok(p + i, 1); ++i) {
+        const char ch = guest::rd<char>(p + i);
+        if (!ch) break;
+        s.push_back(ch);
+    }
+    return s;
+}
+
 // Converts a text ref's arguments into the 0x18-byte array kTextExpand expects (the conversion the game's own caller makes).
 inline unsigned put(uint64_t base, uint64_t ref, uint64_t out) {
     namespace L = layout;
