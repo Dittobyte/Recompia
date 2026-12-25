@@ -357,7 +357,12 @@ void game_frame(::Ctx* c, bool ready) {
     // Apply Dream Island memory only after Go has arrived (g_save_in), right before unload, so a refused/failed trip never mutates the old area.
     if (g_has_dream && g_save_in.load(std::memory_order_acquire)) {
         wall::OwnerScope own;
-        if (dream::apply_memory(g_base, g_dream, "client travel")) {
+        // The server's game has built the island and it is in the area file that came with Go. The game's own start for an island that is
+        // already there shows it as it is; building it here again would give this player other plants and objects.
+        dream::State built = g_dream;
+        built.theme = 0;
+        built.themed = 0;
+        if (dream::apply_memory(g_base, built, "client travel")) {
             g_has_dream = false;
             g_dream_pending.store(false, std::memory_order_release);
         }

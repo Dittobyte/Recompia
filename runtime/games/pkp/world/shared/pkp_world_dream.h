@@ -3,8 +3,8 @@
 // The game keeps Dream Island's seed/theme/themed only in memory (*(GM + kDreamGenObj) + kDreamGenSeed/Theme/Themed) and its
 // manager parameters only in memory (islandState = *(main + kDreamStateRoot) + kDreamStateOffset), while the return stage lives
 // in CMNDAT at R + kDreamReturnStage. The server carries the memory-only state alongside CMNDAT.BIN in its travel snapshot
-// (/G00/DREAMSTATE.BIN). The island's land is in STGDAT12.BIN, the file it shares with the free-build town; CMNDAT.BIN names the return
-// stage as the area to start in.
+// (/G00/DREAMSTATE.BIN). The land is in STGDAT12.BIN, the area file the island shares with the free-build town: a player's game shows the
+// island in that file and never builds it again. CMNDAT.BIN names the return stage as the area to start in.
 #pragma once
 #include <cstdint>
 #include <string>
