@@ -86,7 +86,7 @@ Each world folder has a `server.toml` file created automatically on first start.
 | `autosave_minutes` | `3` | How often the server saves the world automatically while someone plays (`0` disables timed autosave). |
 | `backup_every` | `20` | Create a timestamped backup folder every N autosaves (`0` disables automatic backups). |
 | `backups_kept` | `10` | Number of recent backups to keep before pruning the oldest ones. |
-| `pause_when_empty` | `false` | When `true`, freezes the world clock and AI while 0 players are connected. |
+| `pause_when_empty` | `false` | When `true`, freezes the world clock and AI while 0 players are connected. When someone joins, the world catches up to today's date. |
 | `log_level` | `"info"` | Log verbosity (`error`, `warn`, `info`, `debug`). |
 | `relay` | `""` | Relay server address (`host:port`) when hosting via relay. |
 | `server_id` | `""` | Unique ID (`1`–`32` letters, numbers, `-` or `_`) used to find this server on the relay. |

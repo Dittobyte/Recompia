@@ -1400,6 +1400,12 @@ constexpr uint32_t kRainWork = V300(0xa638c8, 0xa447e8), kRainWorkState = 8, kRa
 // seconds, after a pause; it does nothing for a visitor), the stamp card's check at play start, and the marks of campaigns already begun.
 constexpr uint64_t kWorldDate = V300(0x1400b08, 0x13d3640), kGrowthDays = V300(0xa620a2, 0xa42fc2);
 constexpr uint64_t kClockTick = V300(0x20e2b8, 0x1f79b8), kClockRealTime = V300(0x20fa80, 0x1f9140);
+// The clock C's own marks: + kClockLookAsked u8: the tick takes over the time that passed, all of it at once and without the "time passes" scene
+// (that scene and the return from sleep end here too). + kClockDailyDue u8: the daily change runs at the next tick. The game follows the real
+// clock only with kUnlockRealTime (kUnlocked(id, 0xff) -> bit 0) and not in the island phases kClockOffPhaseFirst..Last.
+constexpr uint64_t kClockLookAsked = V300(179, 0), kClockDailyDue = V300(177, 0);
+constexpr uint64_t kUnlocked = M(0x122910);
+constexpr uint32_t kUnlockRealTime = 0x12, kClockOffPhaseFirst = 3, kClockOffPhaseLast = 14;
 constexpr uint64_t kStampCardAtStart = V300(0x6c8f0c, 0x64ebec), kCampaignsBegun = V300(0x554f00, 0x4f1360);
 // The four live look records (split/IDENTITY-GUEST-RE 2): save root + kLookRecords + i * kLookRecordSize, payload (kLookBytes: sex, hair,
 // hat, bag, upper, lower, shoes, then on 3.0.0 also face, forehead, neck, hip and the stains of hat, bag, face, forehead, neck, hip, and

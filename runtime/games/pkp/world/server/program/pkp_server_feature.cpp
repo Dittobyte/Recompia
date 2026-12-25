@@ -313,7 +313,7 @@ void game_frame(::Ctx* c) {
     if (ported(Part::Talks)) world::server::story_reader::game_frame(c, s.base, up);
     world::server::entities::game_frame(c, up);
     world::server::tick::game_frame(up);
-    world::server::pause::game_frame(up);
+    world::server::pause::game_frame(c, up);
     world::server::actions::game_frame(c, up);
     world::server::carry::game_frame(c, up);
     if (ported(Part::Talks)) world::server::talks::game_frame(c, up);
