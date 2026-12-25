@@ -42,6 +42,7 @@ constexpr double kLogSeconds = 5.0;
 
 uint64_t g_base = 0;
 std::atomic<bool> g_holding{false}, g_save_in{false}, g_dream_pending{false}, g_dream_vote_bypass{false};
+std::atomic<double> g_dream_vote_s{0.0};
 std::mutex g_mu;
 // shared (g_mu)
 uint32_t g_id = 0, g_snapshot = 0;
@@ -185,7 +186,13 @@ int on_gate_followers(::Ctx* c, uint64_t, void*) {
 int on_vote_open(::Ctx* c, uint64_t, void*) {
     const unsigned kind = unsigned(c->x[1] & 0xff);
     const uint64_t target = c->x[2];
-    if (tunnel_session::active() && kind == 2) g_dream_vote_bypass.store(true, std::memory_order_release);
+    if (tunnel_session::active() && kind == 2) {
+        g_dream_vote_s.store(qpc::seconds(), std::memory_order_release);
+        g_dream_vote_bypass.store(true, std::memory_order_release);
+    } else {
+        g_dream_vote_bypass.store(false, std::memory_order_release);
+        g_dream_vote_s.store(0.0, std::memory_order_release);
+    }
     NXLOG_I(kTag, "travel: the game wanted a vote (kind %u, target %u): none opens, its script goes on", kind,
             guest::ok(target, 1) ? unsigned(guest::rd<uint8_t>(target)) : 0u);
     c->x[0] = 0;
@@ -193,12 +200,18 @@ int on_vote_open(::Ctx* c, uint64_t, void*) {
 }
 
 // When on_vote_open returns 0, the game's poll fallback (0x4baea8) writes goes=0 into slot_ctx+0x1f76 so 0x4f2400/0x4f2900/0x4f3254
-// would queue 0xfb2 (cancelled) instead of 0xfc8. Flip w9 -> 1 for the bypassed Dream vote so the native 0xfc8 script runs.
+// would queue 0xfb2 (cancelled) instead of 0xfc8. Flip w9 -> 1 for the bypassed Dream vote (within 1 s) so the native 0xfc8 script runs.
 int on_dream_vote_result(::Ctx* c, uint64_t, void*) {
     if (!tunnel_session::active() || !g_dream_vote_bypass.exchange(false, std::memory_order_acq_rel)) return 0;
+    const double dt = qpc::seconds() - g_dream_vote_s.load(std::memory_order_acquire);
+    g_dream_vote_s.store(0.0, std::memory_order_release);
+    if (dt < 0.0 || dt > 1.0) {
+        NXLOG_W(kTag, "travel: Dream vote bypass expired (%.2f s since vote open): not applied", dt);
+        return 0;
+    }
     if ((c->x[9] & 0xff) == 0) {
         c->x[9] = 1;
-        NXLOG_I(kTag, "travel: Dream vote fallback bypassed (w9 0 -> 1) so native 0xfc8 script runs");
+        NXLOG_I(kTag, "travel: Dream vote fallback bypassed (w9 0 -> 1, %.3f s after vote open) so native 0xfc8 script runs", dt);
     }
     return 0;
 }
@@ -210,6 +223,19 @@ int on_dream_script_clear_x0(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
+// Right after kDreamIslandEnter / kDreamIslandLeave, 0x4f2d68 (L_71004f3068) and 0x4f3ddc (L_71004f3f9c) set
+// *(main + kDreamEventLockRoot) + kDreamEventLockOff = 1 and lock the player actor in state 0x15. In co-op the server
+// decides whether the trip happens (and may refuse or time out), so clear the lock byte and skip the 0x15 actor lock.
+int on_dream_script_skip_lock(::Ctx* c, uint64_t, void*) {
+    if (!tunnel_session::active()) return 0;
+    if (L::kDreamEventLockRoot) {
+        const uint64_t obj = guest::deref(g_base + L::kDreamEventLockRoot);
+        if (obj && guest::ok(obj + L::kDreamEventLockOff, 1)) guest::wr<uint8_t>(obj + L::kDreamEventLockOff, 0);
+    }
+    c->x[0] = 0;
+    return 0;
+}
+
 void on_begin(const proto::Travel& t) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_holding.load(std::memory_order_acquire)) return end_session("another area move began before the last one was over");
@@ -217,6 +243,8 @@ void on_begin(const proto::Travel& t) {
             t.requester == proto::kTravelByServer ? -1 : int(t.requester));
     g_id = t.id;
     g_asked_s = 0;
+    g_dream_vote_bypass.store(false, std::memory_order_release);
+    g_dream_vote_s.store(0.0, std::memory_order_release);
     notice::clear();   // the fade says it now
     g_snapshot = 0;
     g_move = {};
@@ -314,8 +342,10 @@ void install(HookSet& hooks, uint64_t base) {
     if (L::kDreamVoteResult2) hooks.add_mid(base + L::kDreamVoteResult2, &on_dream_vote_result);
     if (L::kDreamEnterVisitor) hooks.add_mid(base + L::kDreamEnterVisitor, &on_dream_script_clear_x0);
     if (L::kDreamEnterNetSend) hooks.add_mid(base + L::kDreamEnterNetSend, &on_dream_script_clear_x0);
+    if (L::kDreamEnterLock) hooks.add_mid(base + L::kDreamEnterLock, &on_dream_script_skip_lock);
     if (L::kDreamLeaveVisitor) hooks.add_mid(base + L::kDreamLeaveVisitor, &on_dream_script_clear_x0);
     if (L::kDreamLeaveNetSend) hooks.add_mid(base + L::kDreamLeaveNetSend, &on_dream_script_clear_x0);
+    if (L::kDreamLeaveLock) hooks.add_mid(base + L::kDreamLeaveLock, &on_dream_script_skip_lock);
     if (L::kGateFollowers) hooks.add_mid(base + L::kGateFollowers, &on_gate_followers);
     if (L::kGateOpened) hooks.add_entry(base + L::kGateOpened, &on_gate_opened);
 }
@@ -334,6 +364,7 @@ void stop() {
     g_save_in.store(false, std::memory_order_release);
     g_dream_pending.store(false, std::memory_order_release);
     g_dream_vote_bypass.store(false, std::memory_order_release);
+    g_dream_vote_s.store(0.0, std::memory_order_release);
 }
 
 void set_join_dream(const dream::State& s) {
@@ -409,7 +440,7 @@ void game_frame(::Ctx* c, bool ready) {
         if (!ready) wait = "this game's own area is still loading";
         else if (tunnel::active()) wait = "the visitor session is closing";
         else if (trip::idle(g_base, &wait)) {
-            if (g_move.stage) trip::set_visited(g_base, g_move.stage);   // an area read from its file, not built new
+            if (g_move.stage && !trip::dream_mark(g_move)) trip::set_visited(g_base, g_move.stage);   // an area read from its file, not built new
             g_loads = trip::area_loads();
             g_filed = trip::file(c, g_base, &g_move, &wait);
             g_log_s = t;

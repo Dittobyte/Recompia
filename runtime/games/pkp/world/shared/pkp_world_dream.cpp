@@ -4,8 +4,6 @@
 
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -154,43 +152,6 @@ bool decode_sidecar(const uint8_t* data, size_t n, State* out, std::string* why)
     if (s.return_stage < 1 || s.return_stage > trip::kMaxStage || s.return_stage == L::kStageDreamIsland) s.return_stage = 1;
     *out = s;
     return true;
-}
-
-bool load_disk(const std::string& world_dir, State* out) {
-    if (world_dir.empty()) return false;
-    const std::filesystem::path p = std::filesystem::path(world_dir) / kDiskRelPath;
-    std::ifstream f(p, std::ios::binary);
-    if (!f) return false;
-    const std::vector<uint8_t> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    std::string why;
-    if (!decode_sidecar(b.data(), b.size(), out, &why)) {
-        NXLOG_W(kTag, "server dream: failed to load %s: %s", p.string().c_str(), why.c_str());
-        return false;
-    }
-    NXLOG_I(kTag, "server dream: loaded %s (%s)", p.string().c_str(), describe(*out).c_str());
-    return true;
-}
-
-bool save_disk(const std::string& world_dir, const State& s) {
-    if (world_dir.empty()) return false;
-    std::error_code ec;
-    const std::filesystem::path p = std::filesystem::path(world_dir) / kDiskRelPath;
-    std::filesystem::create_directories(p.parent_path(), ec);
-    const std::vector<uint8_t> b = encode_sidecar(s);
-    std::ofstream f(p, std::ios::binary | std::ios::trunc);
-    if (!f || !f.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()))) {
-        NXLOG_W(kTag, "server dream: failed to write %s", p.string().c_str());
-        return false;
-    }
-    NXLOG_I(kTag, "server dream: saved %s (%s)", p.string().c_str(), describe(s).c_str());
-    return true;
-}
-
-void clear_disk(const std::string& world_dir) {
-    if (world_dir.empty()) return;
-    std::error_code ec;
-    const std::filesystem::path p = std::filesystem::path(world_dir) / kDiskRelPath;
-    if (std::filesystem::remove(p, ec)) NXLOG_I(kTag, "server dream: cleared %s", p.string().c_str());
 }
 
 }  // namespace nxrt::games::pkp::world::dream

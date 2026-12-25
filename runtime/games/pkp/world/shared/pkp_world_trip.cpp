@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_hook_set.h"
@@ -29,6 +30,7 @@ OnDreamLeave g_on_dream_leave = nullptr;
 bool (*g_may_unload)() = nullptr;
 bool g_filing = false;          // inside file()'s call of the filer
 bool g_unload_waits = false;
+bool g_dream_clear_visited = false;   // Palette Town (stage 12) was unvisited before this Dream Island load
 uint32_t g_area_loads = 0;
 // The progress hooks' last states (game thread): a line per change only, they run every frame of a move.
 uint32_t g_leave_state = 0xffffffffu, g_loader_state = 0xffffffffu;
@@ -122,6 +124,30 @@ int on_loader_step(::Ctx* c, uint64_t, void*) {
         return 0;
     }
     if (ld != g_loader || g_loader_state == 0xffffffffu || s < g_loader_state) ++g_area_loads;
+    // #1270: offline Dream Island shares stage 12 with Palette Town. If Palette Town was visited (kVisitedBits bit 12),
+    // f_71000c7320 sets GM + kStateLoadKind = 1, which makes loader state 1 (f_710025e040 -> f_7100610d48) read STGDAT12.BIN.
+    // Force kStateLoadKind = 0 before state 1 runs so neither server nor client reads STGDAT12.BIN for a Dream Island.
+    if (s == 1 && dream::active(g_base)) {
+        const uint64_t gm = game_state(g_base);
+        g_dream_clear_visited = (stage(g_base) == L::kStageDreamOffline) && !visited(L::kStageDreamOffline);
+        if (gm && guest::ok(gm + L::kStateLoadKind, 4) && guest::rd<uint32_t>(gm + L::kStateLoadKind) == 1) {
+            guest::wr<uint32_t>(gm + L::kStateLoadKind, 0);
+            NXLOG_I(kTag, "%s trip: Dream Island load (stage %d, dream mark 1): kStateLoadKind 1 -> 0 so STGDAT%02d.BIN is not read", g_who,
+                    stage(g_base), stage(g_base));
+        }
+    }
+    // f_71000baa80 (loader state 4) sets kVisitedBits bit 12 when kStateLoadKind == 0; restore it on the server if Palette Town was unvisited.
+    if (s == 7 && g_dream_clear_visited) {
+        g_dream_clear_visited = false;
+        if (std::strcmp(g_who, "server") == 0) {
+            const uint64_t r = save_root(g_base);
+            if (r) {
+                guest::wr<uint32_t>(r + L::kVisitedBits, guest::rd<uint32_t>(r + L::kVisitedBits) & ~(1u << L::kStageDreamOffline));
+                NXLOG_I(kTag, "%s trip: Dream Island load cleared transient kVisitedBits bit %u (Palette Town was unvisited)", g_who,
+                        L::kStageDreamOffline);
+            }
+        }
+    }
     NXLOG_I(kTag, "%s trip: stage loader 0x%llx state %u -> %u (%.2f s in the last; stage %d, load kind %u, visited bits 0x%08x)", g_who,
             static_cast<unsigned long long>(ld), g_loader_state, s, g_loader_since ? t - g_loader_since : 0.0, stage(g_base),
             game_state(g_base) ? guest::rd<uint32_t>(game_state(g_base) + L::kStateLoadKind) : 0, visited_word(g_base));
@@ -282,7 +308,7 @@ void reset() {
     g_on_dream_leave = nullptr;
     g_may_unload = nullptr;
     g_before_arrival = nullptr;
-    g_filing = g_unload_waits = false;
+    g_filing = g_unload_waits = g_dream_clear_visited = false;
     g_area_loads = 0;
     g_leave_state = g_loader_state = 0xffffffffu;
     g_leave_seq = g_loader = 0;

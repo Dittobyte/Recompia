@@ -50,6 +50,8 @@ std::string Server::travel_ask(const trip::Move& m, proto::TravelReason reason, 
     else if (m.filer == trip::Filer::ByStage && (!m.stage || m.stage > trip::kMaxStage)) why = "there is no such area";
     else if (m.stage == layout::kStageCloudIsland || m.stage == layout::kStageDreamIsland || (m.stage == layout::kStageDreamOffline && dream))
         why = "that island cannot be visited together yet";
+    else if (dream && (!dream_in || dream_in->seed == 0))
+        why = "Dream Island trip has no island data";
     else if (m.stage && m.stage == here && !(m.stage == layout::kStageDreamOffline && (dream != dream::active(main_base_))))
         why = "everyone is in that area already";
     NXLOG_I(kTag, "server travel: %s asked by %s from stage %d to %s: %s", proto::reason_name(reason),

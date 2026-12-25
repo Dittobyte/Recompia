@@ -11,7 +11,6 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_hook_set.h"
 #include "core/pkp_layout.h"
-#include "core/pkp_save_files.h"
 #include "nxrt/log.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/server/pkp_world_follower_carry.h"
@@ -28,7 +27,6 @@ using proto::kTag;
 namespace L = layout;
 
 uint64_t g_base = 0;
-bool g_dream_disk_checked = false;
 
 constexpr double kSpotSeconds = 5.0;           // after an arrival: the look at the spot the game remembers for it
 constexpr double kSameRequestSeconds = 10.0;   // an event that files the same move every frame asks once
@@ -225,7 +223,6 @@ int on_save_request(::Ctx* c, uint64_t, void*) {
 
 void install(HookSet& hooks, uint64_t base) {
     g_base = base;
-    g_dream_disk_checked = false;
     trip::install(hooks, base, "server");
     trip::set_on_move(&on_own_move);
     hooks.add_entry(base + L::kSaveRequest, &on_save_request);
@@ -269,12 +266,6 @@ std::vector<trip::Move> take_requests() {
 
 void game_frame(::Ctx* c, bool up) {
     if (!g_base) return;
-    // #1270: Dream Island saves record the return stage in CMNDAT.BIN and skip STGDAT12.BIN, so a restart always boots into the return stage;
-    // clear any stale world-server/dream-state.bin left by older builds.
-    if (up && !g_dream_disk_checked) {
-        g_dream_disk_checked = true;
-        dream::clear_disk(save_files::u8(save_files::save_dir()));
-    }
     const double t = now_s();
     if (g_arrived_s && up && t - g_arrived_s >= kSpotSeconds) {
         log_arrival_spot(t);

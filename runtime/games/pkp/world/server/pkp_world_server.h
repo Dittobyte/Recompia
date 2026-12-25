@@ -230,8 +230,10 @@ private:
     // The last player gone with unsaved cells: a world save through the same path as the timed autosave (snapshot::ask), once nothing
     // else is saving or travelling; given up after kEmptySaveWaitSeconds (the timed autosave remains).
     static constexpr double kEmptySaveWaitSeconds = 60.0;
+    static constexpr double kDreamEmptyRetrySeconds = 5.0;
     bool save_when_empty_ = false, empty_save_inflight_ = false;
     double save_when_empty_s_ = 0;
+    double dream_empty_try_s_ = 0;
     std::string save_when_empty_why_;
     void arm_empty_save(const char* why);   // a no-op while any player is Connected: called after the leaving seat stopped being one
     void empty_save_frame();

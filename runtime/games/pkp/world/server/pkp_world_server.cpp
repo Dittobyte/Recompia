@@ -209,8 +209,13 @@ void Server::on_request(const wl::Event& e) {
         s.streaming = s.travelling = false;
         s.since_s = now_s_;
     }
-    if (dream::active(main_base_))
-        return refuse(e.conn, e.peer, who, proto::kRefuseFull, "everyone is on a Dream Island right now — try again once they return");
+    if (dream::active(main_base_)) {
+        const bool held_alone = !players() && pick_slot(h.uuid) >= 0 && slots_[pick_slot(h.uuid)].state == Slot::Held;
+        return refuse(e.conn, e.peer, who, proto::kRefuseFull,
+                      held_alone ? fmt("you disconnected on a Dream Island; the island will close in about %.0f s and return to the mainland — join again then",
+                                       kHoldSeconds)
+                                 : "everyone is on a Dream Island right now — try again once they return");
+    }
     const int i = pick_slot(h.uuid);
     if (i < 0) {
         bool fenced = false;
@@ -680,6 +685,22 @@ void Server::frame(double now_s, uint64_t ticks) {
         ask_world_save("timed autosave");
     }
     empty_save_frame();
+    if (!dream::active(main_base_)) {
+        dream_empty_try_s_ = 0;
+    } else if (!stop_saving_ && trip_.state == Trip::None && !talks::busy() && have_local_ && ticks_ > 60 && !players()) {
+        bool any_held = false;
+        for (const Slot& s : slots_)
+            if (s.state == Slot::Held) any_held = true;
+        if (!any_held && (dream_empty_try_s_ == 0 || now_s - dream_empty_try_s_ >= kDreamEmptyRetrySeconds)) {
+            dream_empty_try_s_ = now_s;
+            trip::Move m;
+            m.filer = trip::Filer::ByStage;
+            m.stage = dream::read_return_stage(main_base_);
+            NXLOG_I(kTag, "server dream: island is empty (no connected or held seats); returning to stage %u", m.stage);
+            const std::string why = travel_ask(m, proto::TravelReason::DreamLeave, proto::kTravelByServer);
+            if (!why.empty()) NXLOG_W(kTag, "server dream: empty-island return refused: %s (will retry in %.0f s)", why.c_str(), kDreamEmptyRetrySeconds);
+        }
+    }
     save_alarm_frame();
     stream();
     for (const moments::Outgoing& o : moments::take_out()) {   // H16: send server-queued moments to the acting client
@@ -1150,7 +1171,7 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
         NXLOG_I(kTag, "server: %s (slot %d) is %s a building at %.1f %.1f %.1f: its place for a return %s", s.name.c_str(), slot,
                 indoors ? "inside" : "outside", p.pos[0], p.pos[1], p.pos[2], indoors ? "stays at the door" : "follows it again");
     }
-    if (!indoors) records::set_position(s.uuid, p.pos, p.heading);
+    if (!indoors && !dream::active(main_base_)) records::set_position(s.uuid, p.pos, p.heading);
     bodies::drive(static_cast<unsigned>(slot), p.pos, p.heading, idle);
 }
 
