@@ -522,6 +522,9 @@ static_assert(kSaveEffectCommands == kSaveEffectRecord + 8);
 // four above its data number 0x2c. Tips and timers follow in the record: they are each game's own.
 constexpr uint32_t kStoryFlags = V300(0x994e68, 0), kStoryFlagsEnd = V300(0x994e69, 0), kStoryHatCreature = 0x30;
 constexpr uint8_t kStoryHatBit = 0x10;
+// In (x0 &actor id, w1 slot) -> the accessory the story puts on, right before its test of the session byte's visitor bit (w8). A visitor gets
+// none in the game: its save is not the world's. Here these flags are the world's (kSharedRegions).
+constexpr uint64_t kStoryHatVisitorCheck = V300(0x127524, 0);
 // W + this: u16 the waiting tip's id (0 none). Contents action 0x836 (0x12b94c; id [cmd+4] 1..500, mode [cmd+8] 1..2, anything else
 // returns with nothing done): mode 1 closes the stored tip, shows the new one with no time (0xa8cc30(0, id, 0, 1)) and stores it
 // (0x5fa240); mode 2 closes the stored tip and clears it (tail call 0x5fa260(W)); getter 0x5fa258. pkp_coop_tutorials.cpp owns it in

@@ -1606,3 +1606,5 @@ midhook 0x7100f99de8
 midhook 0x7100f99e94
 # the Pokedex level's rewards, which the game also gives while an area loads (world/terminal/pkp_terminal_habitats.cpp): the server's alone
 entryhook 0x7100b7b640
+# a creature's story accessory, right before the visitor test (w8 the session byte; world/terminal/pkp_terminal_tunnel_session.cpp)
+midhook 0x7100127524
