@@ -167,8 +167,7 @@ struct RunnerRegsScope {
         guest::wr<uint32_t>(er + L::kRunnerNext, L::kRunnerScript);
         guest::wr<uint16_t>(er + L::kRunnerEvent, ev);
         std::memcpy(reinterpret_cast<void*>(er + L::kRunnerRegsFrom), image.data() + 2, L::kRunnerRegsBytes);
-        guest::wr<uint64_t>(er + L::kRunnerActorArray, 0);
-        guest::wr<uint32_t>(er + L::kRunnerActorCount, 0);
+        guest::wr<uint64_t>(er + L::kRunnerActorArray, er + L::kRunnerActorStore);   // the talk's actors came with the registers
         guest::wr<uint64_t>(er + L::kRunnerObject, 0);
         active = true;
     }

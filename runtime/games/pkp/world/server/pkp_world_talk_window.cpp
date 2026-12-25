@@ -124,7 +124,6 @@ void pack_runner_regs(std::vector<uint8_t>* out) {
             std::memset(out->data() + 2 + (field_off - L::kRunnerRegsFrom), 0, sz);
     };
     zero_field(L::kRunnerActorArray, 8);
-    zero_field(L::kRunnerActorCount, 4);
     zero_field(L::kRunnerObject, 8);
 }
 

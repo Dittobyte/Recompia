@@ -1769,6 +1769,9 @@ constexpr uint64_t kStatusPanelOpen = M(0xb786f0), kStatusPanelClose = M(0xb7879
 // Talk-replay census (R15-TALK-REPLAY-CENSUS.md): server heap pointers in the runner image (must be zeroed on the client),
 // actor resolve/find for cue null-checks, and closers for commands that leave UI/camera/fade active or are aborted mid-wait.
 constexpr uint64_t kRunnerActorArray = 0x1a88, kRunnerActorCount = 0x1a90;
+// The array always points at its own runner + kRunnerActorStore (set once by the runner's constructor 0x4cd440): 8 u16 actor ids. The word
+// after the count (+0x1a98) is the room, always 8, not a length: a reader (0x4bb3f0) that finds room takes entry 0 even with a count of 0.
+constexpr uint64_t kRunnerActorStore = 0x1aa0;
 constexpr uint64_t kRunnerNewActor = 0x1514;   // u32: the actor id of the creature command proto::kMakesCreature made
 constexpr uint64_t kActorResolve = M(0x4a0460), kActorFind = M(0x2a8384);
 // The highest actor code a camera cue's arg resolves to an actor (R15: codes 1024..1057 go 0x456814 -> kActorFind); the cue check
