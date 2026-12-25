@@ -2299,9 +2299,18 @@ constexpr uint8_t kStageDreamIsland = 0xb, kStageDreamOffline = 0xc;
 constexpr uint64_t kGmDreamFlags = 0x10;   // GM + 0x10 bit 0: Dream Island active in-place on stage 0xc
 constexpr uint64_t kGmDreamOffline = V300(0x5bull, 0x41ull);  // GM + 0x41 (u8): the move's w4 (1 = offline Dream Island load)
 // Read by the loader stall log (#1270, loader states 22 / 27): *(main + kWorld) + these.
+constexpr uint64_t kWorldMeshGate = 0x6c05045;       // u8, mesh-build enable (cleared during Dream gen, set in phase 15)
+constexpr uint64_t kWorldGenJob = 0x6c050b8;         // terrain generator job object submitted to async queue
+constexpr uint64_t kWorldGenDone = 0x6c050c0;        // u32, terrain generator job completion word (job + 8)
+constexpr uint64_t kWorldGenProgress = 0x6c050c4;    // f32, terrain generator sub-step progress (job + 12)
 constexpr uint64_t kWorldMeshProgress = 0x6c050e8;   // f32, terrain mesh build progress
-constexpr uint64_t kWorldGenDone = 0x6c050c0;        // u32, terrain generator job completion word
 constexpr uint64_t kDreamIslandEnter = M(0xa6fc4c), kDreamIslandLeave = M(0xa6fe00);
+// Resolves doll theme item id -> table-330 index (1..31), or 0 if invalid / locked (causes terrain gen wait-3 spin if 0).
+constexpr uint64_t kDreamThemeResolve = V300(0xa68480ull, 0ull);
+// Stage asset loaders checked by terrain generator wait 1 / wait 4 (*(*(main + this)) + 0x14 != 0).
+constexpr uint64_t kStageAssetLoader1 = V300(0x35faa80ull, 0ull);
+constexpr uint64_t kStageAssetLoader2 = V300(0x35faa88ull, 0ull);
+constexpr uint64_t kStageAssetLoaderReady = 0x14;
 // kOwnMemberIndexFn() -> u8 at kOwnMemberIndex of *(main + kOwnMemberIndexRef): this process's own member index. The enter's 0x99cac0
 // keeps island phase 1 only when its requester (w1) equals it, else it sets phase 0 (rig3 run 2: requester 0, phase 0, enter refused).
 constexpr uint64_t kOwnMemberIndexFn = M(0x27a9a8);
@@ -2309,6 +2318,7 @@ constexpr uint64_t kDreamStateRoot = M(0x35fa5d0), kDreamStateOffset = V300(0x34
 constexpr uint64_t kDreamStateReq = 0x0, kDreamStatePhase = 0x4, kDreamStateLeavePhase = 0x8;
 constexpr uint64_t kDreamStateParam = 0x1b8, kDreamStateScale = 0x1bc, kDreamStateThemed = 0x1dc, kDreamStateTarget = 0x1f0;
 constexpr uint64_t kDreamGenObj = V300(0xb8ull, 0x98ull), kDreamGenSeed = 0xa1ec, kDreamGenTheme = 0xa1f0, kDreamGenThemed = 0xa1f2;
+constexpr uint64_t kDreamGenFileHandle = 0xa1f8, kDreamGenFileLoaded = 0x28, kDreamGenReady = 0xa200;
 constexpr uint64_t kDreamReturnStage = V300(0x75f7c2ull, 0x7416daull);
 
 // ---- World server H11: home-return arrival flag (modding-docs world-server/re/HOME-ARRIVAL-RE.md) ----

@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+struct Ctx;
+
 namespace nxrt::games::pkp::world::dream {
 
 inline constexpr const char* kSidecarPath = "/G00/DREAMSTATE.BIN";
@@ -34,10 +36,15 @@ void write_return_stage(uint64_t base, uint8_t stage);
 bool read_memory(uint64_t base, State* out);
 bool apply_memory(uint64_t base, const State& s, const char* who);
 
+// Resolves a doll theme item id through the game's own table check (1..31 = valid & unlocked, 0 = invalid/locked, 0xff = unavailable).
+uint8_t resolve_theme(::Ctx* c, uint64_t base, uint16_t theme);
+
 // Sidecar binary codec (24 bytes: magic "PKPD", u16 version 1, State fields).
 std::vector<uint8_t> encode_sidecar(const State& s);
 bool decode_sidecar(const uint8_t* data, size_t n, State* out, std::string* why = nullptr);
 
 // Disk persistence in the server's world folder (world-server/dream-state.bin).
 bool load_disk(const std::string& world_dir, State* out);
+bool save_disk(const std::string& world_dir, const State& s);
+void clear_disk(const std::string& world_dir);
 }  // namespace nxrt::games::pkp::world::dream
