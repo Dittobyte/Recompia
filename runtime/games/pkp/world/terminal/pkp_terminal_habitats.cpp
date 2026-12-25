@@ -178,6 +178,17 @@ int on_hint_told(::Ctx* c, uint64_t, void*) {
         c->x[0] = 0;
         return 1;
     }
+    const uint32_t trace_off = static_cast<uint32_t>(L::kHabitatHistory + uint64_t{habitat} * L::kHabitatHistorySize + 4);
+    uint32_t trace_bits = 0;
+    if (guest::read(root + trace_off, trace_bits) && trace_bits) {
+        proto::Intent mark;
+        mark.type = proto::IntentType::Mark;
+        mark.menu[0] = trace_off;
+        mark.menu[1] = trace_bits;
+        mark.menu[2] = trace_bits;
+        input::queue_intent(mark);
+        NXLOG_I(kTag, "marks: creature trace hint: save root +0x%x |= 0x%x sent to the server", trace_off, trace_bits);
+    }
     const uint64_t byte_at = root + L::kHabitatHints + uint64_t{creature} * L::kHabitatHintSize + (habitat >> 3);
     const bool known = (guest::rd<uint8_t>(byte_at) >> (habitat & 7)) & 1;
     c->x[0] = known ? 0 : 1;
