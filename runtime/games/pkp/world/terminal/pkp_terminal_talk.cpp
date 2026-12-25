@@ -42,6 +42,7 @@ constexpr int kSettleFrames = 2;       // a window needs this long before it tel
 constexpr double kStuckAdvanceSeconds = 5.0;   // repeated A/B presses on an unchanged finished page that does not advance
 constexpr unsigned kStuckAdvancePresses = 3;
 constexpr double kStuckChoiceSeconds = 15.0;   // the same for a list that gets no button: a card in front of it may take its own reading
+constexpr double kLockGraceSeconds = 0.30;     // keep the script's lock briefly after a normal end so consecutive scenes do not flash the bars
 
 constexpr uint64_t kObjectAt = 0x10, kMessageRoom = 0x400, kChoiceRoom = 0x1500;
 constexpr size_t kChoiceTextRoom = 0x400;
@@ -99,6 +100,7 @@ uint32_t g_window = 0;
 std::optional<int32_t> g_before_use;       // the talk answers this player's use of an object: the last window's number before that use
 uint64_t g_held_body = 0;                  // the body whose busy byte and lock this module set
 bool g_set_busy = false, g_set_lock = false;
+double g_lock_until = 0;                   // 0: no grace hold; else when the script's lock lets go if no next scene starts
 bool g_hud_left = false;                   // that body went away with the lock on: the lock's hold on the item bar and the hints is still there
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -342,6 +344,7 @@ void let_go(::Ctx* c, uint64_t base, uint64_t body) {
     }
     g_held_body = 0;
     g_set_busy = g_set_lock = false;
+    g_lock_until = 0;
 }
 
 // The next area is up without a talk: the item bar and the hints may come back. A script of this game's own that runs by then lets go itself.
@@ -361,7 +364,7 @@ bool position(uint64_t body, float out[3]) {
     return true;
 }
 
-void finish(::Ctx* c, uint64_t base, bool stage_up, const char* why) {
+void finish(::Ctx* c, uint64_t base, bool stage_up, const char* why, bool keep_lock = false, bool grace = false) {
     const uint64_t body = stage_up ? players::in_slot(base, 0) : 0;
     if (g_talk) {
         float at[3] = {};
@@ -371,7 +374,14 @@ void finish(::Ctx* c, uint64_t base, bool stage_up, const char* why) {
     }
     if (stage_up) close_window(c, base, 0, why);
     g_window = 0;   // an area that is gone took its windows along
-    let_go(c, base, body);
+    if (keep_lock && body && body == g_held_body) {
+        g_lock_until = 0;
+    } else if (grace && g_set_lock && body && body == g_held_body) {
+        if (g_set_busy) guest::wr<uint8_t>(body + L::kPressBusy, 0), g_set_busy = false;
+        g_lock_until = now_s() + kLockGraceSeconds;
+    } else {
+        let_go(c, base, body);
+    }
     g_talk = 0;
     g_wait = Wait::None;
     reset_stuck_advance();
@@ -386,7 +396,8 @@ void finish(::Ctx* c, uint64_t base, bool stage_up, const char* why) {
 bool step(::Ctx* c, uint64_t base, const proto::Present& p) {
     using T = proto::PresentType;
     if (p.type == T::Start) {
-        if (g_talk) finish(c, base, true, "another talk started");
+        g_lock_until = 0;
+        if (g_talk) finish(c, base, true, "another talk started", /*keep_lock=*/true);
         NXLOG_I(kTag, "talk: talk %u with creature %u started, %.2f s after the ask", p.talk, p.chara, g_ask_s ? now_s() - g_ask_s : 0.0);
         g_asked = g_ask_s != 0;
         g_seen = false;
@@ -452,7 +463,7 @@ bool step(::Ctx* c, uint64_t base, const proto::Present& p) {
             return true;
         case T::End:
             if (g_asked && !g_seen) notice::refused("the talk this player asked for ended with nothing to see");
-            finish(c, base, true, p.why.c_str());
+            finish(c, base, true, p.why.c_str(), /*keep_lock=*/false, /*grace=*/p.why == "done");
             return true;
         case T::Command: g_seen = true; return true;   // world/terminal/pkp_terminal_talk_screen runs it
         default: NXLOG_W(kTag, "talk: %s of talk %u is not handled by this client", proto::present_name(p.type), p.talk); return true;
@@ -648,7 +659,7 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
         std::lock_guard<std::mutex> lk(g_mu);
         why.swap(g_clear);
     }
-    if (why.empty() && !stage_up && (g_talk || g_ask_s)) why = "the area went away";
+    if (why.empty() && !stage_up && (g_talk || g_ask_s || g_held_body)) why = "the area went away";
     if (!why.empty() && (g_talk || g_ask_s || g_window || g_held_body)) finish(c, base, stage_up, why.c_str());
     if (!stage_up) return;
     if (g_ask_s && now_s() - g_ask_s > kAskSeconds) {
@@ -671,6 +682,7 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
         break;
     }
     if (!g_talk) {
+        if (g_lock_until && now_s() >= g_lock_until) let_go(c, base, players::in_slot(base, 0));
         if (g_hud_left) free_hud(c, base);
         return;
     }
