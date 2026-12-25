@@ -2308,6 +2308,7 @@ constexpr uint64_t kDreamIslandEnter = M(0xa6fc4c), kDreamIslandLeave = M(0xa6fe
 // Online doll script vote-result checks (w9 "goes" byte before cbz; already in main.sites) and enter/leave callback checks
 // after IsVisitor (0x39f44), online mask bit 32 (0x20f10), and f_7100016f7c (0x15 actor lock; new 3.0.0 hook sites in main.sites).
 constexpr uint64_t kDreamVoteResult0 = M(0x4f24c4), kDreamVoteResult1 = M(0x4f2b38), kDreamVoteResult2 = M(0x4f3254);
+constexpr uint64_t kDreamLeaveVoteResult = V300(0x4f36f4ull, 0ull);   // the same check in the script home (w8, the row of vote kind 3)
 constexpr uint64_t kDreamEnterVisitor = V300(0x4f2e28ull, 0ull), kDreamEnterNetSend = V300(0x4f2f1cull, 0ull);
 constexpr uint64_t kDreamEnterLock = V300(0x4f308cull, 0ull);
 constexpr uint64_t kDreamLeaveVisitor = V300(0x4f3e08ull, 0ull), kDreamLeaveNetSend = V300(0x4f3e40ull, 0ull);
