@@ -2646,6 +2646,8 @@ constexpr uint64_t kActorPlayerPostBone = M(0x442340);      // (player + 0x28b0,
 constexpr uint64_t kActorSkelCommit = M(0x42b374);          // (actor + 0x5b8, dt): commits world render skeleton
 // (PM, dt): which bodies may ask for their movement data next. 3.0.0 has it at the end of the creature update, which the client's code
 // runs from there on (recomp/games/pkp/client_creature_models_300.py): never call it in a program without that change.
+constexpr uint64_t kActorModelDataStep = V300(0x28f9a4, 0);   // client lift keeps model requests and fade for resident puppets
+constexpr uint64_t kActorVisPending = V300(0x25d1, 0);         // actor +: load / give back
 constexpr uint64_t kActorVisBudget = V300(0x2b09a0, 0x288e80);
 constexpr uint64_t kActorVisListCount = V300(0x4ecull, 0ull), kActorVisCreated = V300(0x6880ull, 0ull);   // PM +: i32 bodies in its list, i32 bodies listed since their creation (not a waiting count)
 // Once a second 3.0.0 chooses which bodies get their data. Actor +: u8 the choice (2 = get it, 1 = give it back, 0 = done); creature +: f32
