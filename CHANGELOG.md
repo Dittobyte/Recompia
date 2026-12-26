@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**Update:** press **Update** in the launcher. No shader rebuild is needed.
+
+### Graphics
+- Skip empty draws and avoid sending repeated descriptor bindings to Vulkan. Draws with zero instances no longer render an unintended instance.
+
 ### Android
 - Photos now remember what is in them: the creatures you can see, the area and your own name for it, the weather, the in-game day, your player and more. In the viewer, press **Details** or drag the photo up. Photos taken before this version have only their date.
 - The launcher's Photos page can search them. Type a creature, an area, the weather, a player or a date, or pick from **Who**, **Where** and **Weather**. In a photo's details, press a creature or the area to see every photo with it.
