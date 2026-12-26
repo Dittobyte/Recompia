@@ -183,7 +183,7 @@
           [ "package.json" "package-lock.json" "index.html" "vite.config.js" "src" "scripts" ]
           [ ./runtime/docs ];
         sourceRoot = "source/launcher";
-        npmDepsHash = "sha256-QuFiy6pzrtYYYaGFfYPXmGB3pGaQGznoorOj+kFiAdU=";
+        npmDepsHash = "sha256-o3VQXwDJbhFdRGHvhBjZVIcEPCGHtw+12PiA2KP+qG4=";
         preBuild = ''
           mkdir -p public/pokohex
           cp -r ${pokohex-web}/wwwroot/* public/pokohex/
