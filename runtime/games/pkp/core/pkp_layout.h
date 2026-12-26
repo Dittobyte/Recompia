@@ -1874,6 +1874,9 @@ constexpr uint32_t kComfortEnd = kComfortOwn + kCharaCount * kComfortSize;
 constexpr uint32_t kComfortHostCopy = V300(0x1535028u, 0x1564d58u);
 inline constexpr SharedRegion kSharedRegions[] = {
     {kFriendOwn, kFriendOwn + kFriendCount * kFriendSize, "friendship (one record per creature)", true},
+#if PKP_GAME_BUILD == 300
+    {kCraftWorkOwn, kCraftWorkOwn + kCharaCount * kCraftWorkSize, "material jobs", true},
+#endif
     {0x8b860, 0x93ba0, "homes (m_Home: which habitat or house each creature lives in, P7w)"},
     {kTalkRecOwn, kTalkRecEnd, "story talks (one record per creature)", true},   // what the story lets a creature say: its bubble
     {kComfortOwn, kComfortEnd, "resident comfort (one record per creature)"},
@@ -1951,6 +1954,9 @@ struct HostCopy {
 };
 inline constexpr HostCopy kHostCopies[] = {
     {kFriendOwn, kFriendOwn + kFriendCount * kFriendSize, kFriendHostCopy, kFriendSize, "friendship"},
+#if PKP_GAME_BUILD == 300
+    {kCraftWorkOwn, kCraftWorkOwn + kCharaCount * kCraftWorkSize, kCraftWorkHostCopy, kCraftWorkSize, "material jobs"},
+#endif
     {kComfortOwn, kComfortEnd, kComfortHostCopy, kComfortSize, "resident comfort"},
     {kGeneralRequests, kGeneralRequests + kGeneralRequestCount * kGeneralRequestSize, kGeneralRequestsHostCopy, kGeneralRequestSize, "daily requests"},
     {kTalkRecOwn, kTalkRecEnd, kTalkRecHostCopy, kTalkRecSize, "story talks"},
