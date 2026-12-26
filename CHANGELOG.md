@@ -4,6 +4,8 @@
 
 **Update:** press **Update** in the launcher (on Android, install the new APK). If you come from 0.27.0, that is all. If you come from an older version, read the 0.27.0 notes below too. Saves, co-op worlds, settings and finished shaders are kept, and no shader is translated again.
 
+**Co-op:** everybody in a co-op world needs 0.27.1, servers too: it cannot play together with older versions. If the launcher shows **Update co-op**, press it once.
+
 **On a Mac with 0.27.0:** the launcher does not open, so it cannot update itself. Download 0.27.1 for macOS from this page and install it over the old version.
 
 ### Launcher
