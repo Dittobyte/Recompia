@@ -10,7 +10,7 @@
 - Players share habitat creation records and machine job updates. Daily finds show what fit in your bag, and travel notices include the requesting player’s name where the language calls for it.
 - Inspecting a Dream Island doll warns you before summoning Drifloon while trips are closed.
 - Added logging to investigate a shop problem.
-- Fixed a launcher crash when joining co-op with no working console for diagnostic messages.
+- Fixed a crash at startup or when joining co-op if the launcher could no longer write diagnostic messages.
 
 ## 0.27.0 (build E: Echidna)
 
