@@ -7,7 +7,6 @@
 ### Co-op
 - Fixed a startup problem when copying older co-op saves for game 3.0.0 (#1558). The launcher uses the original group's account and bag when importing, ignores temporary save folders and explains when the copy lacks a complete world.
 - **If a previous copy stops immediately:** keep the old folder. Create a new world from **Saves from the first online co-op** using the last host's complete original save. Choose your player under **Join as**. The original stays untouched.
-## Unreleased
 
 ### Recompia Events
 - New: **Recompia Events**, a mod for seasonal and community events. While an event runs, its gift waits in the game's own Mystery Gifts: at a PC, choose **Get Items > Mystery Gifts > Get via Internet**. Each save gets a gift once, and new events arrive without an update.
