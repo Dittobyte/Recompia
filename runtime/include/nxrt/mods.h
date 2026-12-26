@@ -42,6 +42,7 @@ namespace nxrt::mods {
 struct CoreApi {
     MtLoader* (*loader_new)(const MtOptions*, const MtBackend*);
     void (*loader_free)(MtLoader*);
+    int (*loader_set_config_account)(MtLoader*, const char*);   // required only for a launcher-selected co-op profile
     int (*loader_scan)(MtLoader*);
     int (*loader_start)(MtLoader*);
     void (*loader_frame)(MtLoader*);

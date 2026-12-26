@@ -214,7 +214,7 @@ void tell_held(MtLoader* L) {
 }
 
 // A new loader on the host's folders, the mods found and resolved. no_code: no code mod is loaded this time (data mods still are).
-MtLoader* open_loader(const MtBackend& be, const StartOptions& opt, bool no_code) {
+MtLoader* open_loader(const MtBackend& be, const StartOptions& opt, const std::string& account, bool no_code) {
     const auto& api = core_api();
     detail::Host& h = host();
     MtOptions o{};
@@ -225,6 +225,12 @@ MtLoader* open_loader(const MtBackend& be, const StartOptions& opt, bool no_code
     MtLoader* L = api.loader_new(&o, &be);
     if (!L) {
         NXLOG_E(kTag, "mods: the mod loader could not start");
+        return nullptr;
+    }
+    // Select the same mod settings that supplied the hook plan. The world's owner or the joining player's save identity stays intact.
+    if (!account.empty() && api.loader_set_config_account(L, account.c_str()) != MT_OK) {
+        NXLOG_E(kTag, "mods: cannot select the launcher's co-op mod profile, none loaded");
+        api.loader_free(L);
         return nullptr;
     }
     if (api.loader_scan(L) < 0) {
@@ -375,7 +381,8 @@ void start(const StartOptions& opt) {
     const Module* main = module_by_name("main");
     h.build_id = main ? main->build_id() : std::string();
     h.save_dir = services::save_dir();
-    detail::load_dynamic(utf8_of(mappings_path.parent_path()));
+    const std::string account = opt.role == Role::Solo ? "" : config_get_str("mods", "config_account", "");
+    detail::load_dynamic(utf8_of(mappings_path.parent_path()), !account.empty());
     for (const std::string& err : detail::write_mappings(h.mappings_dir)) NXLOG_W(kTag, "mods: cannot write the mappings: %s", err.c_str());
 
     // HOST.md section 3, before the game's first instruction: find and resolve the mods, lay the data over the RomFS, start the code. The
@@ -390,13 +397,13 @@ void start(const StartOptions& opt) {
     // [mods] hooks_built: the record of the points the game library has, for a host app that keeps it in its private storage (Android)
     const std::string record = config_get_str("mods", "hooks_built", opt.hooks_built ? opt.hooks_built : "");
     const size_t built = read_built(record.empty() ? gi.mods->hooks_built : record, be);
-    MtLoader* L = open_loader(be, opt, false);
+    MtLoader* L = open_loader(be, opt, account, false);
     if (!L) return;
     h.new_code = code_mods(L, true);
     if (!h.new_code.empty()) {
         api.loader_free(L);   // nothing was started: it unloads nothing
         h.code_held = true;
-        if (!(L = open_loader(be, opt, true))) return;
+        if (!(L = open_loader(be, opt, account, true))) return;
     }
     h.L = L;
     if (!h.code_held) register_hooks(L);   // held: no code runs, so no handler could be at any point

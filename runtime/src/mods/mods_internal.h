@@ -62,6 +62,6 @@ bool take_skip(uint64_t site);
 
 // Loads a newer ABI-compatible shared Modtopia library described by `<modtopia_dir>/runtime.json`, keeping the built-in static core
 // if absent, incompatible, older, or incomplete.
-bool load_dynamic(const std::string& modtopia_dir);
+bool load_dynamic(const std::string& modtopia_dir, bool need_config_account);
 
 }  // namespace nxrt::mods::detail
