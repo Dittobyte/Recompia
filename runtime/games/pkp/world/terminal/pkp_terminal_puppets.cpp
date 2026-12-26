@@ -215,7 +215,7 @@ void puppet_pre_step(::Ctx* c, uint64_t base, uint64_t pm, uint64_t gm, uint64_t
         set_s0(c, dt);
         guest::call(c, base + L::kActorModelPostC, actor + L::kActorOffModelPostC, actor);
     }
-    if (guest::rd<uint32_t>(actor + L::kActorOffModelPostDGate) == 0 && model_flag != 0) {
+    if (guest::rd<uint32_t>(actor + L::kActorOffModelPostDGate) == 0 && guest::rd<uint8_t>(actor + L::kActorModelFlag) != 0) {
         guest::call(c, base + L::kActorModelPostD, actor + L::kActorOffAnimPlay, actor);
     }
     // Intentionally OMIT 0x26a81c (actor + 0x1eb0 gameplay action/behavior component -> 0x276950/0x275760/0x3ee8fc/0x2b7a7c)
