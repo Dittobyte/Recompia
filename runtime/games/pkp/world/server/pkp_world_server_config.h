@@ -10,7 +10,7 @@ namespace nxrt::games::pkp::world::server::server_config {
 struct Values {
     std::string world_name = "My World";
     int port = 47620;
-    int max_players = 3;
+    int max_players = 4;
     std::string password;
     int autosave_minutes = 3;
     int backup_every = 20;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the session layer (modding-docs world-server/PLAN.md sections 3.5, 8). Listens on the world link, checks each hello
 // (exact build, password, UUID), binds the player's UUID to a player slot and tracks joins, leaves and drops, each logged with its
-// reason. Visitor seats start at 1. Slot 0 belongs to the native host and is never offered, even if another seat is fenced.
+// reason. Seat 0 uses the server's own body when every native seat is enabled. No player receives host authority.
 // The PM slot is also the player's member index, so a client knows which of the server's players it is. A player whose connection drops
 // (timeout, stall) keeps the slot for kHoldSeconds, so a rejoin with the same UUID gets it back; a clean quit frees it at once.
 // Every join (and rejoin) is answered, after the welcome, with the join snapshot (pkp_world_snapshot.h) on the reliable channel; a server
@@ -29,7 +29,7 @@ inline constexpr double kAbsentSeconds = 3.0;                         // a place
 
 struct Config {
     uint16_t port = 0;
-    int max_players = 3;        // [pkp] world_max_players
+    int max_players = 4;        // [pkp] world_max_players
     std::string password;       // empty: none
     int autosave_minutes = 3;  // [pkp] world_autosave_minutes (0: off)
     int backup_every = 20;       // [pkp] world_backup_every (0: manual only)
@@ -240,7 +240,7 @@ private:
     proto::Hello local_;
     uint32_t session_ = 0;
     std::unique_ptr<nxrt::world_link::Endpoint> link_;
-    std::vector<Slot> slots_;   // indexed by native seat, including the reserved host and any spares used after a fence
+    std::vector<Slot> slots_;   // indexed by native seat, including the host body and any spares used after a fence
     double now_s_ = 0, started_s_ = 0;
     // the sim tick rate, measured once a second
     uint64_t rate_ticks_ = 0;

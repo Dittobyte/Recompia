@@ -53,8 +53,8 @@ namespace {
 
 namespace wl = nxrt::world_link;
 using proto::kTag;
-// Until the game's own tables can grow, every assigned seat must still have native backing.
-constexpr int kNativeVisitors = players::kSlots - 1;
+// Player-manager indices identify bodies. The dedicated process retains host authority for every seat.
+constexpr int kNativeMembers = players::kSlots;
 constexpr double kStatusLogSeconds = 60.0;   // the status block in the log while players are connected
 constexpr float kJumpUnits = 300.0f;         // one position further than this from the last (a run is ~25 units per 50 ms) is logged
 
@@ -75,8 +75,9 @@ std::string fmt(const char* f, ...) {
 bool Server::start(const Config& cfg, uint64_t main_base, std::string* err) {
     cfg_ = cfg;
     main_base_ = main_base;
-    cap_ = std::clamp(cfg.max_players, 1, kNativeVisitors);
-    slots_.resize(static_cast<size_t>(cap_) + 1);
+    cap_ = std::clamp(cfg.max_players, 1, kNativeMembers);
+    slots_.clear();
+    slots_.resize(static_cast<size_t>(std::min(cap_ + 1, kNativeMembers)));
     while (!session_) entropy::fill(&session_, sizeof session_);
     wl::Options o;
     o.log_tag = "wlink";
@@ -88,8 +89,8 @@ bool Server::start(const Config& cfg, uint64_t main_base, std::string* err) {
     if (!link_) return false;
     records::load();
     player_data::load();
-    if (cfg.max_players > kNativeVisitors)
-        NXLOG_W(kTag, "server: world_max_players = %d, capped to %d visitors (slot 0 reserved for native host)", cfg.max_players, cap_);
+    if (cfg.max_players > kNativeMembers)
+        NXLOG_W(kTag, "server: world_max_players = %d, capped to %d native player bodies", cfg.max_players, cap_);
     NXLOG_I(kTag, "server: session %08x on UDP port %u, up to %d players, password %s, protocol %u", session_,
             static_cast<unsigned>(link_->local_port()), cap_, cfg.password.empty() ? "none" : "set", static_cast<unsigned>(proto::kProtocolVersion));
     return true;
@@ -118,13 +119,16 @@ int Server::players() const {
 
 int Server::pick_slot(const std::string& uuid) const {
     int seated = 0;
-    for (int i = 1; i < static_cast<int>(slots_.size()); ++i) {
+    for (int i = 0; i < static_cast<int>(slots_.size()); ++i) {
         if (slots_[i].state == Slot::Held && slots_[i].uuid == uuid) return i;
         seated += slots_[i].state != Slot::Free;
     }
     if (seated >= cap_) return -1;
     // The configured limit counts visitors, not seat numbers. A fence can force a small server to use a higher native seat.
-    for (int i = 1; i <= kNativeVisitors; ++i) {
+    // Offer the server's existing body last, and only when the operator enabled every native seat.
+    const int candidates = cap_ == kNativeMembers ? kNativeMembers : kNativeMembers - 1;
+    for (int n = 1; n <= candidates; ++n) {
+        const int i = n % kNativeMembers;
         if (i < static_cast<int>(slots_.size()) && slots_[i].state != Slot::Free) continue;
         if (strength::fenced(static_cast<unsigned>(i))) {
             NXLOG_I(kTag, "server: slot %d skipped for a join: %s", i,
@@ -219,7 +223,7 @@ void Server::on_request(const wl::Event& e) {
     }
     const int i = pick_slot(h.uuid);
     if (dream::active(main_base_)) {
-        const bool held_alone = !players() && i >= 1 && i < static_cast<int>(slots_.size()) && slots_[i].state == Slot::Held;
+        const bool held_alone = !players() && i >= 0 && i < static_cast<int>(slots_.size()) && slots_[i].state == Slot::Held;
         return refuse(e.conn, e.peer, who, proto::kRefuseFull,
                       held_alone ? fmt("you disconnected on a Dream Island; the island will close in about %.0f s and return to the mainland — join again then",
                                        kHoldSeconds)
@@ -227,7 +231,7 @@ void Server::on_request(const wl::Event& e) {
     }
     if (i < 0) {
         bool fenced = false;
-        for (int k = 1; k <= kNativeVisitors; ++k) fenced = fenced || strength::fenced(static_cast<unsigned>(k));
+        for (int k = cap_ == kNativeMembers ? 0 : 1; k < kNativeMembers; ++k) fenced = fenced || strength::fenced(static_cast<unsigned>(k));
         return refuse(e.conn, e.peer, who, proto::kRefuseFull,
                       fenced ? fmt("no seat is free (%d of %d players): a seat is still out of use after an interrupted carry", players(), cap_)
                              : fmt("the server is full (%d of %d players)", players(), cap_));
@@ -472,7 +476,7 @@ void Server::on_message(const wl::Event& e) {
         }
         const int slot = static_cast<int>(s - slots_.data());
         auto& stream = s->ability;
-        const bool stream_match = slot >= 1 && slot < static_cast<int>(slots_.size()) &&
+        const bool stream_match = slot >= 0 && slot < static_cast<int>(slots_.size()) &&
                                   nt.session == session_ && nt.snapshot_id == stream.snapshot_id && nt.epoch == stream.epoch;
         const bool seq_fresh = nt.seq > stream.tunnel_rx_seq;
         const uint32_t nt_seq = nt.seq;
@@ -487,7 +491,7 @@ void Server::on_message(const wl::Event& e) {
         // A stale or repeated sequence must not settle the message that really has it.
         const bool own_seq = stream_match && seq_fresh;
         own_seq ? ledger::open(le) : ledger::record(le);
-        if (slot < 1 || slot >= static_cast<int>(slots_.size()))
+        if (slot < 0 || slot >= static_cast<int>(slots_.size()))
             why = "slot is not a visitor seat";
         else if (!stream_match)
             why = "wrong session, snapshot or epoch";
@@ -635,7 +639,7 @@ void Server::frame(double now_s, uint64_t ticks) {
     unsigned slot = 0;
     const char* why = nullptr;
     while (strength::take_drop(&slot, &why)) {
-        if (!slot || slot >= slots_.size()) continue;
+        if (slot >= slots_.size()) continue;
         Slot& s = slots_[slot];
         const bool live = s.state == Slot::Connected && strength::fenced(slot);
         NXLOG_W(kTag, "server: %s (slot %u) Strength drop requested (%s): %s", s.name.c_str(), slot, why ? why : "unknown",
@@ -1297,7 +1301,8 @@ void Server::stop(uint16_t code, const std::string& text) {
     NXLOG_I(kTag, "server: stopping (%s): %d players told", text.c_str(), players());
     for (Slot& s : slots_)
         if (s.state == Slot::Connected) leave_stream(s);
-    for (unsigned slot = 0; slot < slots_.size(); ++slot) ledger::end(slot, "server stopping");   // slot 0: messages to everyone
+    for (unsigned slot = 0; slot < slots_.size(); ++slot) ledger::end(slot, "server stopping");
+    ledger::end(ledger::kUnseated, "server stopping");
     link_->stop(code, text);
     for (const wl::Event& e : link_->poll())
         if (e.kind == wl::Event::Disconnected) on_disconnected(e);
@@ -1309,9 +1314,10 @@ void Server::stop(uint16_t code, const std::string& text) {
 std::vector<std::string> Server::list_lines() const {
     std::vector<std::string> v;
     v.push_back(fmt("%d of %d players", players(), cap_));
-    for (int i = 1; i < static_cast<int>(slots_.size()); ++i) {
+    for (int i = 0; i < static_cast<int>(slots_.size()); ++i) {
         const Slot& s = slots_[i];
         const int slot = i;
+        if (!slot && cap_ < kNativeMembers && s.state == Slot::Free) continue;
         if (s.state == Slot::Free) {
             v.push_back(fmt("  slot %d: free", slot));
         } else if (s.state == Slot::Held) {
@@ -1328,7 +1334,7 @@ std::vector<std::string> Server::status_lines() const {
     std::vector<std::string> v;
     uint64_t tx = 0, rx = 0;
     std::vector<std::string> rows;
-    for (int i = 1; i < static_cast<int>(slots_.size()); ++i) {
+    for (int i = 0; i < static_cast<int>(slots_.size()); ++i) {
         const Slot& s = slots_[i];
         wl::Stats st;
         if (s.state != Slot::Connected || !link_ || !link_->stats(s.conn, &st)) continue;

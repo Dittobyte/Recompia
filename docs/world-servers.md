@@ -1,8 +1,8 @@
 # World Servers guide
 
-Run a shared world server so up to 3 players can build, explore and play through the story together on one persistent world, even when the player who set it up is not playing.
+Run a shared world server so up to 4 players can build, explore and play through the story together on one persistent world, even when the player who set it up is not playing.
 
-Co-op is a beta. It runs on Windows and Linux (the Steam Deck too), with game version 3.0.0. Nobody hosts from inside the game: a separate server program holds the one world and its one save, and every player joins as an equal visitor, also on the PC the server runs on.
+**Four-player co-op is experimental on this branch.** A full session with four players has yet to be verified in-game. It runs on Windows and Linux (the Steam Deck too), with game version 3.0.0. Nobody hosts from inside the game: a separate server program holds the one world and its one save, and every player joins as an equal visitor, also on the PC the server runs on.
 
 **On this page**
 
@@ -20,10 +20,10 @@ Co-op is a beta. It runs on Windows and Linux (the Steam Deck too), with game ve
 
 ## What you need
 
-- **The same release on the server and every player's PC.** The server checks the build version when a player joins and refuses mismatched builds with a clear message.
+- **The same experimental build (protocol 85) on the server and every player's PC.** The server checks the build version when a player joins and refuses mismatched builds with a clear message.
 - **Co-op set up.** Switch to **Co-op** on Recompia's page and press **Set up co-op** once. It builds the two co-op programs from your own game files, after the single-player game, and later updates keep them up to date.
 - **Game files of version 3.0.0.** Solo still plays 2.0.1a; co-op does not.
-- **Up to 3 players per world for now.** The game has room for four, and the server takes one place itself. Each player has their own bag, money, look, ability points and position, all kept on the server. All progress is shared: quests, requests, challenges, friendship with creatures, recipes, the stamp card and unlocks have one record for the whole world, and someone who joins later gets it too.
+- **Up to 4 visitors per world.** The dedicated server hosts the world without using a player slot. Each player has their own bag, money, look, ability points and position, all kept on the server. All progress is shared: quests, requests, challenges, friendship with creatures, recipes, the stamp card and unlocks have one record for the whole world, and someone who joins later gets it too.
 - **Language and settings per player.** Each player can pick their own **Game language** in the launcher (**Settings > Files > Game language**, or the **Game language** button on the **Co-op** page); menus and overhead speech bubbles appear in that player's own language, while conversations and choices use the server's language. Recompia's **Settings** tabs are also available in-game during co-op (tabs and options that only apply to single player or the server stay hidden).
 - **Known limits:** Dream Islands stay closed in co-op for now.
 
@@ -39,7 +39,7 @@ On the world's page you can also:
 - choose how friends connect under **Connection mode**:
   - **Relay (Recommended):** no port forwarding. Friends join with the invite, or with the **Server ID** (and the **Password**, if you set one).
   - **Direct connect:** the server listens on a UDP port (default `47620`). Give friends your IP address, the port and the password.
-- set a **Password** and **Max players** (`1` to `3`). Changes apply the next time the server starts.
+- set a **Password** and **Max players** (`1` to `4`). New worlds default to `4`. Existing worlds keep their saved limit, so raise it to `4` to allow a fourth player. Changes apply the next time the server starts.
 - press **Start server** to run the world without playing yourself, and **Stop server** when you are finished, so the world saves cleanly.
 - use the **Server console** while the server runs: commands, players, saving and the live log.
 - make and restore **World backups**. Stop the server before you restore one.
@@ -97,7 +97,7 @@ Each world folder has a `server.toml` file created automatically on first start.
 |---|---|---|
 | `world_name` | `"My World"` | Display name of the world. |
 | `port` | `47620` | UDP port for direct connections. |
-| `max_players` | `3` | Maximum simultaneous players (`1` to `3` for now). A higher value counts as `3`. |
+| `max_players` | `4` | Maximum simultaneous players (`1` to `4`). |
 | `password` | `""` | Optional password required to join (empty = open). |
 | `autosave_minutes` | `3` | How often the server saves the world automatically while someone plays (`0` disables timed autosave). |
 | `backup_every` | `20` | Create a timestamped backup folder every N autosaves (`0` disables automatic backups). |
@@ -115,22 +115,22 @@ Type commands in the **Server console** on the world's page in the launcher or i
 | Command | What it does |
 |---|---|
 | `help` | Lists all available console commands. |
-| `list` | Shows currently connected players and their slots. |
+| `list` | Shows connected players and their slot numbers. Use these numbers for `<slot>` below. |
 | `status` | Shows server uptime, current area, player count and save status. |
 | `kick <name or UUID>` | Disconnects a player by name or UUID prefix. |
 | `save` | Saves the world immediately. |
 | `backup` | Takes a timestamped backup of the world folder right away. |
 | `gather-logs` | Collects the logs of the server and of every connected player into one zip for a bug report: `world-logs-<date>-<time>.zip` in `<world>/world-server/`. Players are asked over the connection and have up to 60 seconds to answer; IP addresses are hidden. |
 | `import [uuid]` | Requests a one-time single-player save import into the server world. |
-| `give <slot> <item> <count>` | Adds `count` (`1`–`255`) of item `item` (`1`–`0x1fff`) to player slot `0`–`3`'s authoritative bag and syncs their bag record. |
+| `give <slot> <item> <count>` | Adds `count` (`1`–`255`) of item `item` (`1`–`0x1fff`) to player slot `<slot>`'s authoritative bag and syncs their bag record. |
 | `putaside <list> <item> <count>` | For test worlds: puts `count` (`1`–`99`) of item `item` into the PC's Get Items page. List `0` holds orders, list `1` things put aside. |
 | `setblock <x> <y> <z> <block>` | Sets the cell at `(x, y, z)` to block ID `block` (`0`–`0x7ff`) and streams the change to all connected clients. |
-| `tp <slot> <x> <y> <z> <heading>` | Teleports player slot `0`–`3` to `(x, y, z)` facing `heading` (radians). |
+| `tp <slot> <x> <y> <z> <heading>` | Teleports player slot `<slot>` to `(x, y, z)` facing `heading` (radians). |
 | `endtalk` | Forces the running talk to its end and lets its player go. What the talk had not recorded yet is lost. |
-| `tpnpc <chara> <slot>` | Teleports resident `chara` in front of player slot `0`–`3`. |
+| `tpnpc <chara> <slot>` | Teleports resident `chara` in front of player slot `<slot>`. |
 | `travel <stage>` | Moves the world to the given area stage number (`1`–`31`). |
 | `weather <id> [lock]` | Sets the weather (`1`–`4`); pass `1` as the second argument to lock it. |
-| `follow <chara> <slot>` | Assigns resident `chara` to follow player slot `0`–`3`. Use `unfollow <chara>` to release, or `followers` to list active followers. |
+| `follow <chara> <slot>` | Assigns resident `chara` to follow player slot `<slot>`. Use `unfollow <chara>` to release, or `followers` to list active followers. |
 | `requests` | Lists currently active town requests. |
 | `say <text>` | Logs an operator message to the server console (logged only; in-game chat broadcast is not yet implemented). |
 | `stop` | Saves the world and shuts the server down cleanly. |
@@ -172,7 +172,7 @@ This developer harness compares solo play (`pkp`) against `recompia-server` + `r
 
 ## Troubleshooting
 
-- **Build mismatch when joining:** make sure the host and all players are on the exact same release and have completed **Set up** in the launcher, and **Set up co-op** or **Update co-op** on the Co-op page if it shows.
+- **Build mismatch when joining:** make sure the host and all players are on the same experimental build (protocol 85) and have completed **Set up** in the launcher, and **Set up co-op** or **Update co-op** on the Co-op page if it shows.
 - **Cannot connect via direct connect:** check that the world's page says **Server ready**, the UDP port matches on both sides, and your firewall/router allows UDP traffic on that port.
 - **Cannot connect via relay:** confirm both host and players use the same **Server ID**, and the same **Custom relay address** under **Advanced network settings** if you set one.
 - **World folder has no save yet:** create a world with **New world** on the launcher's **Co-op** page so the folder is initialized properly.
