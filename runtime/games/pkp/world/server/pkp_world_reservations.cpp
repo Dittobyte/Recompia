@@ -67,9 +67,10 @@ void release(::Ctx* c, uint64_t base, unsigned slot, const char* why) {
     give_back_all(c, base, slot, why);
     leave_tram(c, base, slot, why);
     if (L::kFuwanteReservedOff) {
-        if (const uint64_t world = guest::deref(base + L::kWorld);
-            world && guest::ok(world + L::kFuwanteReservedOff, 1) && guest::rd<uint8_t>(world + L::kFuwanteReservedOff) == slot) {
-            guest::wr<uint8_t>(world + L::kFuwanteReservedOff, 0xff);
+        const uint64_t root = guest::deref(guest::deref(base + L::kCharaManagerRoot));
+        uint8_t member = 0xff;
+        if (root && guest::read(root + L::kFuwanteReservedOff, member) && member == slot) {
+            guest::wr<uint8_t>(root + L::kFuwanteReservedOff, 0xff);
             NXLOG_I(kTag, "reservations: freed Drifloon call reservation for slot %u (%s)", slot, why);
         }
     }

@@ -3731,7 +3731,7 @@ constexpr uint32_t kPhotoSlotRows = V300(kPhotoSlotCount, 0u);
 constexpr uint32_t kPhotoSlotInfoOff = 0x10, kPhotoSlotInfoSize = 0x28;
 constexpr uint64_t kPhotoMgrOff = V300(0x462ad0, 0), kPhotoMgrVisitorTick = V300(0xa815e0, 0);
 constexpr uint64_t kRenderViewPhotoLoaded = V300(0x1441c0, 0);
-// Calling Drifloon (ReserveFuwanteCall): member at +0x34, release flag at +0x35; host holds reserved member at *(kWorld) + kFuwanteReservedOff (0xff free).
+// Calling Drifloon (ReserveFuwanteCall): member at +0x34, release flag at +0x35; host holds reserved member at **(main + kCharaManagerRoot) + kFuwanteReservedOff (0xff free).
 constexpr uint32_t kMsgHashReqFuwante = 0x3e4cc540u, kMsgHashRespFuwante = 0x027ede6au;
 constexpr uint64_t kFuwanteMember = 0x34, kFuwanteReservedOff = V300(0x103108, 0);
 // Guiding following creatures to a home (RequestHomeNaviPartyNPC): member at +0x34.
