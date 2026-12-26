@@ -30,8 +30,9 @@ struct Built {
 struct Host {
     MtLoader* L = nullptr;
     bool off = false;   // [mods] off: this start runs without mods (no loader at all)
-    bool visitor = false;   // StartOptions::visitor
-    std::vector<std::pair<std::string, std::string>> visitor_held;   // StartOptions::held
+    std::vector<std::string> shared;   // active mods with shared settings
+    std::vector<std::string> visitors_only;   // active mods with personal settings, required on every visitor
+    std::vector<std::string> required;   // dedicated server: visitor-only id@version entries
     // [mods] locked / locked_settings: the mods (ids) and settings (`id:key`) the launcher keeps on; a mod list shows them locked.
     std::vector<std::string> locked, locked_settings;
     // Strings the core keeps pointers to (MtOptions, MtBackend): they live as long as the process.
