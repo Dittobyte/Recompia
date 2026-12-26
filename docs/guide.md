@@ -45,6 +45,8 @@ Zonith and Crest have an **Overview** and **Settings**, with their own **Play** 
 - **Clear messages if something is wrong with your dump:** the wrong game version, a missing update, or files damaged while copying. The launcher tells you what to do.
 - **Checks before it starts:** enough disk space, a working graphics driver, enough memory.
 - **Slower, keeps the PC usable** does what it says while the game is built. You can pause and carry on later.
+- **Quick Start (experimental)** is available during desktop setup and in **Launcher settings > General**. Leave it off for the smoothest first session. Turn it on to prepare the opening and commonly used shaders first. **Overview** shows the percentage of the full shader list processed. The game can pause briefly the first time it needs a new effect.
+- Background translation slows down when frames take longer. Closing the game keeps completed work for your next session. With packed storage, new files take extra space until the game closes and the launcher packs them. To finish everything before playing, turn off Quick Start and press **Set up**. Finished shader caches stay valid.
 - **Play when it's done** starts the game after setup or an update, with a countdown you can cancel.
 - **Updates are quick:** only the parts that changed are rebuilt.
 - The launcher tells you when a new version is out, also while it is open, and sends a notification when a long setup or update is finished.

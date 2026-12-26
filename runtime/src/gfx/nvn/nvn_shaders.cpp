@@ -1633,6 +1633,7 @@ std::unique_ptr<ShaderCache::Preloaded> ShaderCache::preload_one(const std::stri
         }
     }
     // The game's own load reflected it without noting it: still reflected once here while the catalogue lacks it, for the next run.
+    if (!have_record && quick_live()) return nullptr;
     if (taken && (!cat_on_ || !pack_.count(hash) || cat_has(hash))) return nullptr;
     if (!taken)
         if (auto p = cat_preload(hash, have_record ? &record : nullptr)) return p;
@@ -1810,7 +1811,8 @@ const ShaderInfo* ShaderCache::load(const std::string& hash, const uint8_t* code
     };
     NXFT("shader.load");
     std::unique_ptr<Preloaded> pre = take_preloaded(hash);   // waits for a worker that is reading this file: one read, not two
-    if (!pre) pre = cat_preload(hash, record_ptr);
+    const bool live = !record_ptr && shader_files::quick_live();
+    if (!pre && !live) pre = cat_preload(hash, record_ptr);
     std::vector<uint32_t> words;
     SpirvFrom from = SpirvFrom::Memory;
     std::string translated_resources;   // outlives make_shader_info below: record_ptr may point here
@@ -1819,7 +1821,10 @@ const ShaderInfo* ShaderCache::load(const std::string& hash, const uint8_t* code
         from = pre->from;
     } else {
         std::string bytes;
-        if (!read_spv(hash, bytes, &from) || bytes.empty() || bytes.size() % 4) {
+        // A live file may be newer than the results table indexed at startup. Get its matching resource record too.
+        if (live && shader_files::quick_load(hash, code, code_size, control, control_bytes(control), dir_, bytes, translated_resources)) {
+            record_ptr = &translated_resources;
+        } else if (live || !read_spv(hash, bytes, &from) || bytes.empty() || bytes.size() % 4) {
             dump_missing_block(hash, code, control, code_size);
             if (!shader_files::translate_now(hash, code, code_size, control, control_bytes(control), dir_, bytes, translated_resources) || bytes.empty() || bytes.size() % 4)
                 return miss("no usable " + dir_ + "/" + hash + ".spv");
