@@ -2157,7 +2157,7 @@ constexpr uint64_t kStoryFollowers = V300(0x54a4e0, 0x4e7a40);
 constexpr uint64_t kNoticeLine = V300(0xb737c0, 0xa8fba0), kNoticeById = V300(0x9a580, 0x92520), kNoticeTextWordGot = V300(0x35fa8b8, 0x3483e98);
 constexpr uint64_t kNoticeTextWord = 8, kNoticeTextArgList = 0x10, kNoticeTextArgCount = 0x18, kNoticeTextArgRoom = 0x20, kNoticeTextArgs = 0x28;
 constexpr uint64_t kNoticeTextArgSize = 0x88, kNoticeTextArgMost = 6, kNoticeTextSize = kNoticeTextArgs + kNoticeTextArgMost * kNoticeTextArgSize;
-constexpr uint32_t kNoticeTextBankMenu = 0, kNoticeTextArgNone = 0xffffffffu, kNoticeTextArgNumber = 0;
+constexpr uint32_t kNoticeTextBankMenu = 0, kNoticeTextArgNone = 0xffffffffu, kNoticeTextArgNumber = 0, kNoticeTextArgInline = 7;
 // kNoticeTextBankMenu: "The host is going to <area>", the same for an area nobody has seen; the system lines: "You can't do that right now",
 // "Failed to save the game.", "They seem too busy to talk right now." (the talk press's own answer), "You can't break this while another
 // player is using it." (the break check's own answer, for this process's own player only).
