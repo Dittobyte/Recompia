@@ -3,6 +3,7 @@
 # here fails the link of recompia-server; one the library no longer has fails the library's own link.
 pkp_challenge_own_record
 pkp_server_bag_owner
+pkp_server_keep_storage_holder
 pkp_server_syncing_selection
 pkp_server_take_credit
 pkp_strength_admitted
