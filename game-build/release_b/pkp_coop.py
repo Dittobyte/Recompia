@@ -95,6 +95,8 @@ def state(b, out):
     done = b.read_json(out.at('done.json'))
     if not isinstance(done, dict) or not isinstance(done.get('tools'), dict) or not isinstance(done.get('sha256'), dict):
         return 'old'
+    if done.get('mod_hooks', '') != b.modplan.read_hash(os.path.join(out.game, b.MOD_PLAN)):
+        return 'old'
     options = done['tools'].get('options')
     if options and b.built_options(out, done, options):
         return 'old'
@@ -107,7 +109,9 @@ def current(b, out, made_of, program):
     rec, exe = b.read_json(out.at(RECORD)), os.path.join(out.dest, program_file(program))
     if not isinstance(rec, dict) or (rec.get('made_of') or {}).get(program) != made_of[program] or not os.path.isfile(exe):
         return False
-    if not os.path.isfile(out.at(HOOKS_BUILT[program])):
+    points = out.at(HOOKS_BUILT[program])
+    hashes = rec.get('hooks_built')
+    if not isinstance(hashes, dict) or not os.path.isfile(points) or hashes.get(program) != b.sha256(points):
         return False
     return (rec.get('programs') or {}).get(program_file(program)) == b.sha256(exe)
 
@@ -209,6 +213,8 @@ def build_pair(b, a, out, runner, env, want, tools, compiler, cache):
         shutil.rmtree(gen, ignore_errors=True)
         return libs
 
+    # A role can fall back to no points. Record the actual output separately from the requested inputs in made_of.
+    hashes = {p: b.sha256(out.at(HOOKS_BUILT[p])) for p in PROGRAMS if p not in todo}
     done = []
     for k, program in enumerate(todo):
         text = 'Compiling for co-op (%d of %d)' % (k + 1, len(todo))
@@ -231,6 +237,7 @@ def build_pair(b, a, out, runner, env, want, tools, compiler, cache):
         tmp = os.path.join(work, 'bin', exe)            # its own folder: on Linux the program has the name of its work folder
         os.makedirs(os.path.dirname(tmp), exist_ok=True)
         (b.link_linux if LINUX else b.link_windows)(runner, [libs[n] for n in names], PROGRAMS[program], tmp, lib, env)
+        hashes[program] = b.sha256(built)
         done.append((tmp, exe, built, out.at(HOOKS_BUILT[program])))
     # all or none: the server refuses a client of another build, and the record of the points belongs to its program
     if os.path.isfile(out.at(RECORD)):
@@ -239,7 +246,7 @@ def build_pair(b, a, out, runner, env, want, tools, compiler, cache):
         b.flush_replace(tmp, os.path.join(out.dest, exe))
         shutil.copyfile(built, record + '.tmp')
         b.flush_replace(record + '.tmp', record)
-    b.write_json(out.at(RECORD), {'modules': plain, 'made_of': made_of, 'programs': {
+    b.write_json(out.at(RECORD), {'modules': plain, 'made_of': made_of, 'hooks_built': hashes, 'programs': {
         program_file(p): b.sha256(os.path.join(out.dest, program_file(p))) for p in PROGRAMS}}, durable=True)
     if not a.keep:
         shutil.rmtree(work, ignore_errors=True)
