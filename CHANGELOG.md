@@ -5,6 +5,7 @@
 ### Co-op
 
 - Choose **Update co-op** in the launcher. No shader rebuild is needed.
+- Selecting an older world outside the launcher’s worlds folder now offers to copy it for the current game, leaving the original untouched.
 - Changes target stalled trading, cooking and conversations, missing residents in crowded areas, and using Water Gun on burning Rainbow Feathers.
 - Players share habitat creation records and machine job updates. Daily finds show what fit in your bag, and travel notices include the requesting player’s name where the language calls for it.
 - Inspecting a Dream Island doll warns you before summoning Drifloon while trips are closed.

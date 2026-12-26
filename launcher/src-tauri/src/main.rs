@@ -361,6 +361,7 @@ fn main() {
             pad::pad_poll,
             world_server_cmds::world_server_status,
             world_server_cmds::world_server_worlds,
+            world_server_cmds::world_server_folder,
             world_server_cmds::world_server_create_from_save,
             world_server_cmds::world_server_v2_saves,
             world_server_cmds::world_server_game,

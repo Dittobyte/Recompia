@@ -352,6 +352,17 @@ pub fn has_world_save(dir: &Path) -> bool {
     false
 }
 
+/// Read the same metadata for a picked folder as for a world in the library.
+pub fn world_folder(path: &Path) -> WorldFolder {
+    WorldFolder {
+        name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        has_save: has_world_save(path),
+        game: world_version::world_game(path).map(Game::name),
+        path: path.display().to_string(),
+        album: None,
+    }
+}
+
 /// Lists world folders under `worlds_root(game_dir)`.
 pub fn list_worlds(game_dir: &Path) -> Vec<WorldFolder> {
     let root = worlds_root(game_dir);
@@ -364,14 +375,7 @@ pub fn list_worlds(game_dir: &Path) -> Vec<WorldFolder> {
         if !path.is_dir() {
             continue;
         }
-        let name = entry.file_name().to_string_lossy().to_string();
-        list.push(WorldFolder {
-            name,
-            has_save: has_world_save(&path),
-            game: world_version::world_game(&path).map(Game::name),
-            path: path.display().to_string(),
-            album: None,
-        });
+        list.push(world_folder(&path));
     }
     list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     list
