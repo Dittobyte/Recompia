@@ -126,6 +126,31 @@ void lay_overlay(MtLoader* L) {
     services::fsapi::set_romfs_overlays(roots);
 }
 
+// A replica skips the function containing this stop. The core dispatches by address, so only an exclusive
+// declaration is safe. Check before init: a mod that later fails to start can have registered handlers already.
+uint64_t visitor_site(MtLoader* L, const VisitorMod& v) {
+    const auto& api = core_api();
+    uint64_t site = 0;
+    for (int i = 0, n = api.loader_point_count(L); i < n; ++i) {
+        uint64_t addr = 0;
+        int kind = 0;
+        const char *id = nullptr, *point = nullptr;
+        if (api.loader_point(L, i, &addr, &kind, &id, &point) != MT_OK) return 0;
+        if (!id || !point || v.id != id || v.point != point) continue;
+        const auto built = host().built.find(addr);
+        if (site || !addr || kind != MT_HOOK_TAKE_OVER || built == host().built.end() || built->second.site != HookKind::Mid) return 0;
+        site = addr;
+    }
+    if (!site) return 0;
+    int count = 0;
+    for (int i = 0, n = api.loader_point_count(L); i < n; ++i) {
+        uint64_t addr = 0;
+        if (api.loader_point(L, i, &addr, nullptr, nullptr, nullptr) != MT_OK) return 0;
+        if (addr == site) ++count;
+    }
+    return count == 1 ? site : 0;
+}
+
 // Apply the same policy to the initial scan and the fallback scan without code. Holds never change saved switches.
 void hold_for_coop(MtLoader* L, const StartOptions& opt) {
     const auto& api = core_api();
@@ -141,14 +166,14 @@ void hold_for_coop(MtLoader* L, const StartOptions& opt) {
         if (!m || m->state != MT_STATE_OK) continue;
         const bool shared = m->scope == MT_SCOPE_ALL && std::find(opt.shared.begin(), opt.shared.end(), m->id) != opt.shared.end();
         const auto visitor = std::find_if(opt.visitors_only.begin(), opt.visitors_only.end(),
-                                          [&](const auto& v) { return v.first == m->id; });
+                                          [&](const auto& v) { return v.id == m->id; });
         const bool visitors_only = visitor != opt.visitors_only.end();
         const bool local = opt.role == Role::Visitor && m->scope == MT_SCOPE_CLIENT;
         const auto& named = opt.held;
         const auto it = std::find_if(named.begin(), named.end(), [&](const auto& h) { return h.first == m->id; });
         if (it != named.end()) held.push_back(*it);
-        else if (visitors_only && (m->scope != MT_SCOPE_ALL || visitor->second != m->version))
-            held.emplace_back(m->id, "dedicated co-op requires the all-player version " + visitor->second);
+        else if (visitors_only && (m->scope != MT_SCOPE_ALL || visitor->version != m->version))
+            held.emplace_back(m->id, "dedicated co-op requires the all-player version " + visitor->version);
         else if (visitors_only && opt.role == Role::Dedicated) {
             // The dedicated server has no player to control. Require only the version the host actually allowed.
             if (m->flags & MT_MOD_NEW_CODE) {
@@ -163,6 +188,18 @@ void hold_for_coop(MtLoader* L, const StartOptions& opt) {
             held.emplace_back(m->id, "this co-op program was built without its hook points");
     }
     for (const auto& [id, why] : held) api.loader_hold(L, id.c_str(), why.c_str());
+    host().visitor_points.clear();
+    if (opt.role != Role::Visitor) return;
+    for (const VisitorMod& v : opt.visitors_only) {
+        const int i = api.loader_find(L, v.id.c_str());
+        const MtModInfo* m = i >= 0 ? api.loader_info(L, i) : nullptr;
+        if (!m || m->state != MT_STATE_OK) continue;
+        const uint64_t site = visitor_site(L, v);
+        if (!site || !(m->flags & MT_MOD_HAS_CODE)) {
+            NXLOG_W(kTag, "mods: %s needs an exclusive %s hook for other players", v.id.c_str(), v.point.c_str());
+            api.loader_hold(L, v.id.c_str(), "the hook for showing other players is missing or shared with another mod");
+        } else host().visitor_points.emplace_back(v.id, site);
+    }
 }
 
 // The player hears which of the mods they switched on stay off here.
@@ -389,6 +426,18 @@ void start(const StartOptions& opt) {
         else h.visitors_only.emplace_back(m->id);
     }
     NXLOG_I(kTag, "mods: %d found, %d on, %d code; hooks built: %zu", found, on, code, built);
+}
+
+void visitor_hook(const char* id, const ::Ctx* c, uint64_t x0) {
+    const auto& h = host();
+    for (const auto& [mod, site] : h.visitor_points) {
+        if (mod != id || !session_required(id)) continue;   // only after successful startup
+        ::Ctx copy = *c;
+        copy.x[0] = x0;
+        Stop stop{&copy, site};
+        core_api().hook_dispatch(h.L, site, &stop);
+        return;
+    }
 }
 
 void frame() {

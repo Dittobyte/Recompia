@@ -30,6 +30,7 @@
 #include <utility>
 #include <vector>
 
+struct Ctx;
 struct MtBackend;
 struct MtLoader;   // modtopia/modtopia_host.h
 struct MtModInfo;
@@ -73,19 +74,25 @@ const CoreApi& core_api();
 
 enum class Role { Solo, Visitor, Dedicated };
 
+struct VisitorMod {
+    std::string id, version;
+    std::string point;   // an exclusive takeover midhook the game also delivers on replicas, with X0 only
+};
+
 struct StartOptions {
     const char* host_version = "";   // the build's version, shown to mods after game::ModHost::host ("Recompia 0.12.0")
     Role role = Role::Solo;
     // Co-op: both programs admit only these scope "all" mods. Visitors can also run client mods and receive no SaveWritten.
     std::vector<std::string> shared;
     // Scope "all" mods required on every visitor, with personal settings. The server advertises them without running them.
-    std::vector<std::pair<std::string, std::string>> visitors_only;   // {id, supported version}
+    std::vector<VisitorMod> visitors_only;
     // Further mods held back for this run, as {id, reason}. The game names them.
     std::vector<std::pair<std::string, std::string>> held;
     const char* hooks_built = nullptr;   // the record of this program's own hook points; null: ModHost::hooks_built
 };
 
 void start(const StartOptions& opt);
+void visitor_hook(const char* id, const ::Ctx* c, uint64_t x0);
 void frame();
 std::vector<std::string> coop_mods();       // sorted id@version for the dedicated co-op join, including visitor requirements
 std::vector<std::string> gameplay_mods();   // empty when no scope = "all" mod is on (or before start)
