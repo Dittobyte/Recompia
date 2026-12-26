@@ -5,6 +5,7 @@
 **Update:** press **Update** in the launcher. No shader rebuild is needed.
 
 ### Graphics
+- Desktop Quick Start (experimental) prepares a smaller set of shaders before Play and translates the rest while playing. New effects can briefly stutter. Full setup remains the default.
 - Skip empty draws and avoid sending repeated descriptor bindings to Vulkan. Draws with zero instances no longer render an unintended instance.
 
 ### Android
