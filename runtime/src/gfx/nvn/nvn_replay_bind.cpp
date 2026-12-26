@@ -914,14 +914,34 @@ bool bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp, bool uniforms_only)
         }
         return all;
     }
+    // Only graphics binds are tracked. A layout change can disturb sets outside the bound range.
+    const bool graphics = bp == VK_PIPELINE_BIND_POINT_GRAPHICS;
+    if (graphics && g_cmd.descriptor_layout != pl.layout) {
+        g_cmd.descriptor_layout = pl.layout;
+        g_cmd.bound_sets.fill(VK_NULL_HANDLE);
+    }
     // one call per run of consecutive sets
     VkDescriptorSet run[4];
     uint32_t first = 0, n = 0;
     auto flush = [&] {
         if (!n) return;
+        // Resolve every set first for resource tracking. Trim unchanged ends without splitting a run.
+        uint32_t start = 0;
+        if (graphics) {
+            auto* bound = g_cmd.bound_sets.data() + first;
+            while (start < n && bound[start] == run[start]) ++start;
+            if (start == n) {
+                ft::split_count(ft::kCntSetBindSkipped);
+                ft::split_count(ft::kCntSkipped);
+                n = 0;
+                return;
+            }
+            while (bound[n - 1] == run[n - 1]) --n;
+            std::copy(run + start, run + n, bound + start);
+        }
         RpScope rp_(kRpSetBind);
-        vkCmdBindDescriptorSets(F->cb, bp, pl.layout, first, n, run, 0, nullptr);
-        if (n > 1) ft::split_count(ft::kCntMerged, n - 1);
+        vkCmdBindDescriptorSets(F->cb, bp, pl.layout, first + start, n - start, run + start, 0, nullptr);
+        if (n - start > 1) ft::split_count(ft::kCntMerged, n - start - 1);
         n = 0;
     };
     for (uint32_t set = 0; set < 4; ++set) {

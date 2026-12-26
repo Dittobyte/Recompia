@@ -213,6 +213,16 @@ static void run_list(const CmdList& list, int depth) {
     const bool rt = ft::on() && g_rp.t0;
     for (RecordReader r(list); r.next();) {
         if (g_piece.armed && (!P.open || r.op() == Op::SetRenderTargets)) piece_point(r.op());
+        // Non-instanced records carry one instance. An empty direct draw needs no pool reads or pass setup.
+        // Keep stream-out bookkeeping and per-draw debug hooks on their normal path.
+        if (r.op() == Op::DrawArrays || r.op() == Op::DrawElements) {
+            const auto empty = [](const auto& p) { return !p.count || !p.instance_count; };
+            const bool skip = r.op() == Op::DrawArrays ? empty(r.payload<P_DrawArrays>()) : empty(r.payload<P_DrawElements>());
+            if (skip && !g_xfb.active && !g_trace && !g_trace_hooks && !key_check_on()) {
+                ft::split_count(ft::kCntEmptyDraw);
+                continue;
+            }
+        }
         RpOpScope rpo(rt, r.op());
         mark_dirty(r);
         if (P.deferred && !op_keeps_begin_deferred(r.op())) pass_flush();   // [nvn] clear_fold: anything that may record in the pass

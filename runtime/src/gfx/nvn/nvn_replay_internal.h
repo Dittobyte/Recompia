@@ -341,6 +341,8 @@ struct CmdState {   // owner: nvn_replay_draw.cpp (begin_draw); the other ops se
     DynShadow dsh;                   // bind_coalesce: the dynamic state, vertex and index buffers last sent in this command buffer
     VbShadow vbsh[16];
     IbShadow ibsh;
+    VkPipelineLayout descriptor_layout = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, 4> bound_sets{};   // graphics only, no dynamic offsets
     void begin_submit();
 };
 extern CmdState g_cmd;
@@ -348,6 +350,7 @@ inline void shadow_invalidate() {
     g_cmd.dsh = DynShadow();
     for (VbShadow& v : g_cmd.vbsh) v = VbShadow();
     g_cmd.ibsh = IbShadow();
+    g_cmd.descriptor_layout = VK_NULL_HANDLE;
 }
 // A command may write [addr, addr + size) of pool memory: device-local copies of those pages are stale, and bindings that point at them are
 // made again (vertex buffers and descriptor sets).
