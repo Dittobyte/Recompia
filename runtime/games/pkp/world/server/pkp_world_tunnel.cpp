@@ -61,7 +61,8 @@ struct Inbound {
     proto::NativeTunnel msg;
     bool pre_refused = false;
     std::string pre_refuse_why;
-    uint64_t not_ready_since_ns = 0;   // 0: never asked before
+    uint64_t not_ready_since_ns = 0;   // only after an actual receiver attempt
+    uint64_t binding_since_ns = 0;     // waiting for the seat does not consume the first terrain hit
 };
 
 struct SeatState {
@@ -218,15 +219,17 @@ void send_negative_res_use(::Ctx* c, unsigned slot, const proto::NativeTunnel& r
                 slot, why ? why : "refused", build_why.c_str());
         return;
     }
-    const uint64_t world = s.base ? guest::deref(s.base + L::kWorld) : 0;
-    uint16_t host_q_before = 0;
+    const uint64_t world = bound && s.base ? guest::deref(s.base + L::kWorld) : 0;
     if (world && guest::ok(world + L::kWorldRequests, 10)) {
-        host_q_before = guest::rd<uint16_t>(world + L::kWorldRequests + uint64_t{slot} * 2);
-        guest::wr<uint16_t>(world + L::kWorldRequests + uint64_t{slot} * 2, req_seq);
+        const uint64_t counter = world + L::kWorldRequests + uint64_t{slot} * 2;
+        const uint16_t before = guest::rd<uint16_t>(counter);
+        guest::wr<uint16_t>(counter, req_seq);
+        NXLOG_I(kTag, "server tunnel: negative ResponseResourceUse slot=%u host_q=%u->%u (%s)",
+                slot, unsigned(before), unsigned(req_seq), why ? why : "refused");
+    } else {
+        NXLOG_I(kTag, "server tunnel: negative ResponseResourceUse slot=%u req_seq=%u queue unchanged (%s)",
+                slot, unsigned(req_seq), why ? why : "refused");
     }
-    NXLOG_I(kTag, "server tunnel: sending negative ResponseResourceUse (ok=0) slot=%u req_seq=%u host_q=%u->%u (%s)",
-            slot, static_cast<unsigned>(req_seq), static_cast<unsigned>(host_q_before),
-            static_cast<unsigned>(req_seq), why ? why : "refused");
     Outgoing o;
     o.target_slot = static_cast<uint8_t>(slot);
     o.epoch = req.epoch;
@@ -238,7 +241,7 @@ void send_negative_res_use(::Ctx* c, unsigned slot, const proto::NativeTunnel& r
     o.reply_slot = static_cast<uint8_t>(slot);
     o.accepted = 0;
     queue_outgoing(std::move(o), "negative reply");
-    reservations::box_refused(c, s.base, slot, box_cell);
+    if (bound) reservations::box_refused(c, s.base, slot, box_cell);
 }
 
 // The game's own refusal of a request that got no reply, so the player's game unlocks at once instead of at its deadline.
@@ -533,8 +536,8 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
         if (binding) {
             // Wait for the native body and bag without ever replying with the old occupant's slots.
             const uint64_t now = qpc::now_ns();
-            if (!item.not_ready_since_ns) item.not_ready_since_ns = now;
-            if (now - item.not_ready_since_ns < kNotReadyDeadlineNs) {
+            if (!item.binding_since_ns) item.binding_since_ns = now;
+            if (now - item.binding_since_ns < kNotReadyDeadlineNs) {
                 // All packets in this stream wait on the same binding, each with its own deadline.
                 later.push_back(std::move(item));
             } else {
