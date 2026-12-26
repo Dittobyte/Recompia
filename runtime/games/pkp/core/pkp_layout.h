@@ -3565,6 +3565,12 @@ constexpr uint32_t kResUseHadBeforeKinds[] = {0x02, 0x03, 0x06, 0x14, 0x16, 0x17
 // The PC's shop, 2.0.1a. Its screen is entry kShopUi of the UI list. While a buy is asked of a host the screen waits (u8 + kShopUiWaiting);
 // kShopAnswer(&u8 answer) ends the wait, bit 0 = bought. The game itself only waits like this on Cloud Island.
 constexpr uint32_t kShopUi = 0x10f, kShopEntryMax = 0x7ff;
+// The ordinary world's daily lineup. Quest 24 grants the flag when it closes. See SHOP-DAILY-1577-300.md.
+constexpr uint32_t kShopDailyQuest = 24, kShopDailyFlag = 127;
+constexpr uint64_t kShopDailySlots = V300(0x6cc9cc, 0x6b77bc), kShopDailyDay = V300(0x6cca80, 0x6b7870);
+constexpr uint32_t kShopDailyCount = 15, kShopDailyStride = 12;
+constexpr uint64_t kShopPurchases = V300(0x6c3918, 0x6ae708);
+constexpr uint32_t kShopPurchaseStride = 8, kShopListedBit = 4;
 constexpr uint64_t kShopUiEntry = 0xa8;                            // u16 the entry the screen is open for
 constexpr uint64_t kShopUiWaiting = 0xc8, kShopAnswer = V300(0xb6f41c, 0xa8bbf0);
 // The PC's "Get Items" page: what was ordered (list 0) and what was put aside (list 1), two slices of the common store. Its five buttons
