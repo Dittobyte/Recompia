@@ -95,7 +95,6 @@ struct State {
     std::mutex publish_mu;
     std::mutex mu;
     std::array<SeatState, players::kSlots> seats{};
-    bool clear_zero_mirror = false;   // network unseat, consumed on the game thread before the next seat sync
     std::deque<Inbound> in;
     std::vector<Outgoing> out;
 
@@ -205,13 +204,13 @@ void queue_outgoing(Outgoing&& o, const char* note) {
                         net_codec::type_name(hash), bytes, static_cast<unsigned>(mode), note);
 }
 
-void send_negative_res_use(::Ctx* c, unsigned slot, const proto::NativeTunnel& req, const char* why) {
+void send_negative_res_use(::Ctx* c, unsigned slot, const proto::NativeTunnel& req, const char* why, bool bound) {
     State& s = st();
     uint16_t req_seq = 0;
     std::vector<uint8_t> resp_payload;
     std::string build_why;
     bag::Contents cur_bag;
-    const bool have_bag = actions::bag_of(slot, &cur_bag);
+    const bool have_bag = bound && actions::bag_of(slot, &cur_bag);
     uint32_t box_cell = 0;
     if (!net_codec::make_negative_res_use(c, s.base, req.type_hash, static_cast<uint8_t>(slot), req.payload, &req_seq, &resp_payload, &build_why,
                                           have_bag ? &cur_bag.slots : nullptr, &box_cell)) {
@@ -244,8 +243,8 @@ void send_negative_res_use(::Ctx* c, unsigned slot, const proto::NativeTunnel& r
 
 // The game's own refusal of a request that got no reply, so the player's game unlocks at once instead of at its deadline.
 // False: the request says nobody waits for a reply.
-bool send_refusal(::Ctx* c, unsigned slot, const proto::NativeTunnel& pkt, const std::string& why) {
-    if (net_codec::is_item_request(pkt.type_hash)) return send_negative_res_use(c, slot, pkt, why.c_str()), true;
+bool send_refusal(::Ctx* c, unsigned slot, const proto::NativeTunnel& pkt, const std::string& why, bool bound = true) {
+    if (net_codec::is_item_request(pkt.type_hash)) return send_negative_res_use(c, slot, pkt, why.c_str(), bound), true;
     msg_refusal::Reply reply;
     std::string build_why;
     const auto r = msg_refusal::build(c, st().base, pkt.type_hash, pkt.payload, &reply, &build_why);
@@ -425,22 +424,24 @@ void sync_seated_members(::Ctx* c) {
     const uint64_t world = guest::deref(s.base + L::kWorld);
     const bool abilities_changed = tunnel_session::abilities_changed();
     std::array<SeatState, players::kSlots> snap{};
-    bool clear_zero_mirror;
     {
         std::lock_guard<std::mutex> lk(s.mu);
         for (unsigned slot = 0; slot < players::kSlots; ++slot) {
             snap[slot] = s.seats[slot];
             s.seats[slot].needs_reset = false;
         }
-        clear_zero_mirror = s.clear_zero_mirror;
-        s.clear_zero_mirror = false;
     }
-    if (clear_zero_mirror) bag::invalidate_mirror(s.base, 0);
 
     const uint64_t sp = guest::scratch(c, 0x200);
     for (unsigned slot = 0; slot < players::kSlots; ++slot) {
         if (!snap[slot].seated) continue;
         if (snap[slot].needs_reset) {
+            if (slot == 0 && (!bodies::applied_body(slot, snap[slot].uuid) || actions::seat_of(snap[slot].uuid) != 0)) {
+                // A stage load or seat replacement can precede the native body and bag.
+                std::lock_guard<std::mutex> lk(s.mu);
+                if (s.seats[slot].epoch == snap[slot].epoch) s.seats[slot].needs_reset = true;
+                continue;
+            }
             admission::reset_casts(slot, snap[slot].epoch);
             if (world && guest::ok(world + L::kWorldRequests, 10))
                 guest::call(c, s.base + L::kReqQueueResetHost, world + L::kWorldRequests, slot, 0, 0, 0, sp);
@@ -516,16 +517,32 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
             later.push_back(std::move(item));
             continue;
         }
-        bool seat_ok = false;
+        bool seat_ok = false, binding = false;
         std::string uuid;
         {
             std::lock_guard<std::mutex> lk(s.mu);
             if (slot < players::kSlots && s.seats[slot].seated && s.seats[slot].epoch == pkt.epoch) {
+                // A new connection may have arrived after this frame's member sync.
+                binding = slot == 0 && s.seats[slot].needs_reset;
                 seat_ok = true;
                 uuid = s.seats[slot].uuid;
                 // Fenced before the seat lock drops, so an unseat during dispatch cannot free the seat for reuse.
-                if (!item.pre_refused && pkt.type_hash == L::kStrengthRequest) strength::begin_request(slot, pkt.epoch);
+                if (!binding && !item.pre_refused && pkt.type_hash == L::kStrengthRequest) strength::begin_request(slot, pkt.epoch);
             }
+        }
+        if (binding) {
+            // Wait for the native body and bag without ever replying with the old occupant's slots.
+            const uint64_t now = qpc::now_ns();
+            if (!item.not_ready_since_ns) item.not_ready_since_ns = now;
+            if (now - item.not_ready_since_ns < kNotReadyDeadlineNs) {
+                // All packets in this stream wait on the same binding, each with its own deadline.
+                later.push_back(std::move(item));
+            } else {
+                ++s.rx_rejected;
+                if (!item.pre_refused) settle(slot, pkt, ledger::Outcome::RefusedByGate, "seat binding timed out");
+                send_refusal(c, slot, pkt, "seat binding timed out", false);
+            }
+            continue;
         }
         if (item.pre_refused) {
             // An item refusal advances the native counter. Never advance a replacement seat's queue.
@@ -548,11 +565,13 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
         }
 
         // Sync host bag mirror & ability flags once per slot per batch so rapid back-to-back pickups accumulate cleanly.
-        if (!slot_loaded[slot]) {
-            if (actions::bag_of(slot, &slot_bags[slot])) {
-                slot_loaded[slot] = true;
-                bag::write_mirror(s.base, slot, slot_bags[slot].slots);
-            }
+        if (!slot_loaded[slot] && actions::bag_of(slot, &slot_bags[slot]))
+            slot_loaded[slot] = bag::write_mirror(s.base, slot, slot_bags[slot].slots);
+        if (slot == 0 && !slot_loaded[slot]) {
+            ++s.rx_rejected;
+            settle(slot, pkt, ledger::Outcome::RefusedByGate, "visitor bag unavailable");
+            send_refusal(c, slot, pkt, "visitor bag unavailable");
+            continue;
         }
         acting::VisitorIdentity identity(s.base, slot, uuid);
         if (!identity.valid()) {
@@ -854,8 +873,6 @@ void stop() {
     tunnel_session::clear_seated();
     s.travelling.store(false, std::memory_order_release);
     std::lock_guard<std::mutex> lk(s.mu);
-    if (s.base && (s.clear_zero_mirror || s.seats[0].seated)) bag::invalidate_mirror(s.base, 0);
-    s.clear_zero_mirror = false;
     for (SeatState& seat : s.seats) seat = SeatState{};
     for (unsigned i = 0; i < players::kSlots; ++i) admission::reset_casts(i, 0);
     drop_inbound(s, 0xff, "server stopped");
@@ -881,7 +898,6 @@ void unseat(unsigned slot, bool departed) {
     State& s = st();
     tunnel_session::set_seated(slot, false);
     std::lock_guard<std::mutex> lk(s.mu);
-    if (slot == 0 && s.seats[slot].seated) s.clear_zero_mirror = true;
     s.seats[slot] = SeatState{};
     strength::on_unseat(slot, departed);
     reservations::leaving(slot);

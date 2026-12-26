@@ -221,12 +221,6 @@ bool deactivate(::Ctx* c, bool stage_up, const char* why) {
     return true;
 }
 
-// Only for the native bag mirror's own-member comparison. A seated player in body zero
-// uses a visitor mirror, while the dedicated server retains its own bag and identity.
-extern "C" uint32_t pkp_server_bag_owner(uint32_t native) {
-    return native == 0 && (st().seated_mask.load(std::memory_order_acquire) & 1u) ? 0xffu : native;
-}
-
 void set_seated(unsigned slot, bool seated) {
     if (slot >= L::kMemberCount) return;
     const uint8_t bit = static_cast<uint8_t>(1u << slot);

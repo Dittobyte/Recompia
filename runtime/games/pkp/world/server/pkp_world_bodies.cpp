@@ -18,6 +18,7 @@
 #include "world/proto/pkp_world_proto.h"
 #include "world/server/pkp_world_followers.h"
 #include "world/server/pkp_world_strength.h"
+#include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_players.h"
 
 namespace nxrt::games::pkp::world::server::bodies {
@@ -61,6 +62,9 @@ struct Seat {
 std::array<Seat, players::kSlots> g_seats;
 std::mutex g_mu;
 std::atomic<bool> g_slot0_seated{false};
+// Only the game thread changes this binding. A disconnect can close the stream
+// inside a native receiver, or leave the visitor's body in use for a draining talk.
+std::atomic<bool> g_slot0_mirror{false};
 uint64_t g_base = 0;
 bool g_up = false;                   // game thread: the stage was up last frame
 double g_up_s = 0;
@@ -70,6 +74,10 @@ bool g_slot0_tracked = false;
 float g_slot0_last_pos[3] = {}, g_slot0_last_head = 0;
 uint64_t g_slot0_drift_logs = 0;
 std::string g_slot0_owner;           // game thread: last known owner of slot 0 (for before/after stage load logs)
+
+void release_mirror(uint64_t base) {
+    if (g_slot0_mirror.exchange(false, std::memory_order_acq_rel)) bag::invalidate_mirror(base, 0);
+}
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -151,7 +159,13 @@ void start(uint64_t base) {
     for (Seat& s : g_seats) s = Seat{};
 }
 
+// Only the native bag selectors see an absent host while the visitor uses body zero.
+extern "C" uint32_t pkp_server_bag_owner(uint32_t native) {
+    return native == 0 && g_slot0_mirror.load(std::memory_order_acquire) ? 0xffu : native;
+}
+
 void stop() {
+    release_mirror(g_base);
     g_base = 0;
     g_slot0_seated.store(false, std::memory_order_release);
 }
@@ -403,6 +417,10 @@ void seat_slot0(::Ctx* c, Seat& seat, const Seating& st, uint32_t gen) {
             }
         }
     }
+    if (!g_slot0_mirror.load(std::memory_order_acquire)) {
+        bag::invalidate_mirror(g_base, 0);
+        g_slot0_mirror.store(true, std::memory_order_release);
+    }
     seat.applied_gen = gen;
     g_slot0_owner = st.who;
     if (st.has_pos) {
@@ -428,6 +446,7 @@ void game_frame(::Ctx* c, bool up) {
     if (up) apply_looks(c);
     const double t = now_s();
     if (up != g_up) {
+        release_mirror(g_base);
         g_up = up;
         if (up) {
             g_up_s = t;
@@ -484,14 +503,18 @@ void game_frame(::Ctx* c, bool up) {
             if (ch)   // not expected (the removal is synchronous): the seat then has no authenticated body, as before this replacement
                 NXLOG_W(kTag, "bodies: PM slot %u still holds actor 0x%llx after the previous occupant's body was removed", s, static_cast<unsigned long long>(ch));
         }
-        if (want && (seat.uuid_stage != g_loads || seat.uuid_gen != gen)) {
+        // A replacement can arrive between frames without an intervening empty seat.
+        // A rejoin during a draining talk keeps the same UUID and its live mirror.
+        if (!s && want && seat.applied_gen != gen && seat.body_uuid != st.uuid) release_mirror(g_base);
+        if (want && (seat.uuid_stage != g_loads || seat.uuid_gen != gen || (s == 0 && !seat.uuid_ready))) {
             seat.uuid_stage = g_loads;
             seat.uuid_gen = gen;
             seat.uuid_ready = write_uuid(s, st.uuid);
         }
         if (s == 0) {
-            if (want && seat.applied_gen != gen) seat_slot0(c, seat, st, gen);
+            if (want && seat.uuid_ready && seat.applied_gen != gen) seat_slot0(c, seat, st, gen);
             else if (!want) {
+                release_mirror(g_base);
                 seat.body = {};
                 seat.body_uuid.clear();
                 g_slot0_tracked = false;
