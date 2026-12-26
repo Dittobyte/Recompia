@@ -1332,6 +1332,7 @@ constexpr uint64_t kPlayerInitMode = V300(0x2624ull, 0x2474ull);
 constexpr uint64_t kActorModelFlag = V300(0x198full, 0x186full), kActorXformFlag = V300(0x22ecull, 0x21acull), kActorRenderHandle = V300(0x2514ull, 0x23d4ull);
 constexpr uint64_t kActorDrawAlpha = V300(0x2520ull, 0x23e0ull), kActorDrawFlag = V300(0x25dbull, 0x2431ull);
 constexpr uint64_t kPlayerLook = V300(0x39c8ull, 0x37a8ull);         // player character + : the appearance component A
+constexpr size_t kLookGenerateBytes = V300(size_t{0x1f0}, size_t{0});   // A through the last colour state used by the random generator
 constexpr uint64_t kLookLoad = M(0x304c6c);          // (A, generate): 1 makes a random look
 constexpr uint64_t kLookApply = M(0x304fa0);       // (A): builds the model from the look
 constexpr uint64_t kPlayerVfLocal = V300(0x208ull, 0x200ull);       // player vtable + : () -> bit 0, the player is this process's own (input bound)
