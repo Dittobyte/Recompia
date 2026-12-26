@@ -2,7 +2,9 @@
 
 Run a shared world server so up to 4 players can build, explore and play through the story together on one persistent world, even when the player who set it up is not playing.
 
-**Four-player co-op is experimental on this branch.** A full session with four players has yet to be verified in-game. It runs on Windows and Linux (the Steam Deck too), with game version 3.0.0. Nobody hosts from inside the game: a separate server program holds the one world and its one save, and every player joins as an equal visitor, also on the PC the server runs on.
+**Four-player co-op is experimental on this branch.** In a test on one PC, four game clients connected at once. One displayed the game and three ran without graphics. The fourth player customized their character, picked up items and rejoined the world. Play across four separate PCs remains unverified.
+
+Co-op runs on Windows and Linux (the Steam Deck too), with game version 3.0.0. Nobody hosts from inside the game: a separate server program holds the one world and its one save, and every player joins as an equal visitor, also on the PC the server runs on.
 
 **On this page**
 
@@ -20,7 +22,7 @@ Run a shared world server so up to 4 players can build, explore and play through
 
 ## What you need
 
-- **The same experimental build (protocol 85) on the server and every player's PC.** The server checks the build version when a player joins and refuses mismatched builds with a clear message.
+- **Use the same experimental build (protocol 85) for the launcher, server and every game client.** The server checks the build version when a player joins and refuses mismatched builds with a clear message.
 - **Co-op set up.** Switch to **Co-op** on Recompia's page and press **Set up co-op** once. It builds the two co-op programs from your own game files, after the single-player game, and later updates keep them up to date.
 - **Game files of version 3.0.0.** Solo still plays 2.0.1a; co-op does not.
 - **Up to 4 visitors per world.** The dedicated server hosts the world without using a player slot. Each player has their own bag, money, look, ability points and position, all kept on the server. All progress is shared: quests, requests, challenges, friendship with creatures, recipes, the stamp card and unlocks have one record for the whole world, and someone who joins later gets it too.
