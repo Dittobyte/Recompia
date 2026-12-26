@@ -3745,6 +3745,7 @@ constexpr uint64_t kCampaignCreature = 4, kCampaignEndHour = 28, kCampaignEndMin
 constexpr uint64_t kCampaignStartDay = 35, kCampaignStartHour = 36, kCampaignStartMinute = 37, kCampaignStartMonth = 38;
 constexpr uint32_t kCampaignChara = 4;
 constexpr uint64_t kCampaignHistorySize = 6, kCampaignHistoryArea = 4;   // in kSaveCampaignHistory; byte 0 bit 0: the visitor was met
+constexpr uint64_t kCampaignSkipCenterSearch = V300(0x2bb280, 0);
 constexpr uint64_t kCampaignAreaOpen = V300(0x2fd3c0, 0), kCampaignCreatureHere = V300(0x400028, 0), kCampaignHidden = V300(0x51880, 0);
 // kCampaignSpot(0, &vec4, &f32) -> bit 0: the visitor has a spot in this area, written to the vec4 with its heading. It stays hidden without one.
 constexpr uint64_t kCampaignSpot = V300(0x3d7d58, 0);
