@@ -3533,6 +3533,9 @@ constexpr uint8_t kGameEventBubble = 0xf1;  // ours, the game has no such event 
 constexpr uint64_t kStandPart = V300(0x2f40, 0x2ce8), kStandChara = 0xc, kStandOpen = 0x1c, kStandCell = 0x1e, kStandTell = 0x28;
 constexpr uint64_t kTrades = V300(0x7722a8, 0x754188), kTradeSize = 0x48, kTradeCount = 8, kTradeWares = 0xa, kTradeWareSize = 4;
 constexpr uint64_t kTradeMark = V300(0x41, 0), kTradeWareSent = V300(4, 3);   // 0: this version has no such mark; bytes of a ware in the record
+// The native specialty check takes a pointer to the actor id and the specialty number.
+constexpr uint64_t kActorHasSpecialty = V300(0x2acc20, 0);
+constexpr uint32_t kTradeSpecialty = 12;
 constexpr uint64_t kStandRead = V300(0x2d44a0, 0x2aa4a0), kWaresRead = V300(0x2d8ec0, 0x2ae940), kStandStep = V300(0x2c2df8, 0x2998e4);
 constexpr uint8_t kStandChange = V300(0x1b, 0x1a), kWaresChange = 0x23;
 constexpr uint64_t kStandClass = V300(0x33d7830, 0x326aba8), kStandLeaveSlot = 0x138;
