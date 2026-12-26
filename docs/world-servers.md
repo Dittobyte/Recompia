@@ -76,9 +76,7 @@ For shared mods, the host and every player need the same mods enabled with match
 | Run Speed (`run_speed`) | Walking and running speeds (`walk`, `run`) |
 | Gathering Boost (`gathering_boost`) | Multiplier (`factor`) |
 
-The effect of Gathering Boost on fruit knocked down by a guest using Headbutt is still unverified.
-
-For **Play as Pokémon** (`play_as_pokemon`), the host and every player must enable and trust version **1.9.11**. It runs only on player clients. Each player chooses their own Pokémon.
+For **Play as Pokémon** (`play_as_pokemon`), the host and every player must enable and trust version **1.9.11**. It runs only on player clients. Each player chooses their own Pokémon. Whether guests can shake fruit from trees with Headbutt is still unverified.
 
 To change mods, close the game and stop the server first. After changing your profile, follow any **Set up again** or **Update co-op** prompt on each computer before restarting the server and joining. Mods such as camera mods may need new hook points. If a mod still stays off, check `setup.log` for hook details and `client.log` for each mod's status.
 
