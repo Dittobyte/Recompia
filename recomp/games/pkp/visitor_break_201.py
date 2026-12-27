@@ -37,7 +37,7 @@ lift = Lift(__file__, sys.argv[1], [
     (0x209084, 0x209084, 0x1f2784),
     (0x209380, 0x209380, 0x1f2a80),
     (0x20a1b4, 0x20a1b4, 0x1f38b4),
-    (0x229b20, 0x229ff4, 0x211de0),
+    (0x229b20, 0x229ff8, 0x211de0),
     (0x22a40c, 0x22a65c, 0x2126c8),
     (0x276c88, 0x276c98, 0x257e44),
     (0x27ede4, 0x27ede4, 0x25af7c),
@@ -51,7 +51,7 @@ lift = Lift(__file__, sys.argv[1], [
     (0x604ac0, 0x604cb8, 0x59d4c0),
     (0x605014, 0x605014, 0x59da10),
     (0x605378, 0x605914, 0x59dd78),
-    (0x605ad8, 0x605ad8, 0x59e4d4),
+    (0x605a84, 0x605ad8, 0x59e480),
     (0x606700, 0x606e88, 0x59f100),
     (0x608700, 0x6087e8, 0x5a1100),
     (0x74d614, 0x74d9c4, 0x6cb454),
@@ -96,7 +96,7 @@ extern "C" bool pkp_leaf_blocked(const Ctx*);
 extern "C" void pkp_leaf_cell(const Ctx*);
 extern "C" void pkp_leaf_end();
 extern "C" bool pkp_leaf_writer(const Ctx*);
-extern "C" void pkp_leaf_result(const Ctx*, uint64_t, const char*);
+extern "C" bool pkp_leaf_result(const Ctx*, uint64_t, const char*);
 extern "C" bool pkp_begin_water(const Ctx*);
 extern "C" bool pkp_pending_edit(uint64_t, uint64_t, uint32_t, bool);
 extern "C" bool pkp_take_edit(const Ctx*, uint32_t*, uint64_t*);
@@ -391,8 +391,11 @@ lift.change(0x190680, "f_710014a5a0(c);",
        "c->x[29] = x29; c->x[31] = x31; f_710014a5a0(c); if (water || till) goto L_7100190800;")
 
 # Leafage visitor route: the first cell and, when the game goes on to them (a
-# charged stronger Leafage), the four around it. Stop behind the last cell, even
-# on a failure result, before the completion notices and use.
+# charged stronger Leafage), the four around it. Behind the last cell the command
+# goes on as the game's own visitor does: when the first cell's request went out,
+# the effect, the "object placed" notice and the ability's use follow, once for
+# the whole command. The rest of that part never reaches the world: the notice is
+# cut and sent to the server, and what the challenge check finds is not counted.
 hook = "if (nx_hook_entry(c, 0x7100604ac0ULL)) return;"
 lift.change(0x604ac0, hook, hook + """
   const int leaf = pkp_leaf_begin(c);
@@ -401,10 +404,10 @@ lift.change(0x604ac0, hook, hook + """
     int active;
     ~LeafEnd() { if (active) pkp_leaf_end(); }
   } leaf_end{leaf};""")
-lift.change(0x604ac0, "L_7100605014:", "L_7100605014: if (leaf) goto L_7100604bd0;\n ")
 lift.enter(0x605378, "\n  pkp_leaf_cell(c);")
 lift.change(0x605378, "f_710014193c(c);", "c->x[29] = x29; c->x[31] = x31; f_710014193c(c);", line="x30 = 0x7100605914ULL;")
-lift.after(0x605378, "x30 = 0x7100605914ULL;", "\n  if (pkp_leaf_active(c)) goto L_7100605ad8;")
+# A planted cell then changes the ground around it. Those are edits of blocks, which this command has no route for, so only they are left out.
+lift.after(0x605378, "x29 + (uint64_t)-44LL; x25 = (uint64_t)(rd16(a));", "\n  if (pkp_leaf_active(c)) goto L_7100605a84;")
 
 # The helper probes even empty cells. Let the game decide whether there
 # is anything to break, refusing at both mutation arms before either runs.
@@ -435,9 +438,11 @@ for label, reason in (("L_7100229d80:", "local refused"), ("L_710022a65c:", "hos
     lift.change(0x229b20, label, label + ' if (leaf) { pkp_leaf_result(c, 0, "' + reason +
            '"); goto L_7100229ff4; }\n ')
 send = "x30 = 0x710022a40cULL;"
+# Behind its own send the game answers "added" (L_7100229ff8 with 1), and the caller takes the ability's use for that.
 lift.change(0x229b20, send, """if (leaf) {
-    pkp_leaf_result(c, x0, "visitor sender");
-    goto L_7100229ff4;
+    if (!pkp_leaf_result(c, x0, "visitor sender")) goto L_7100229ff4;
+    x22 = 1;
+    goto L_7100229ff8;
   }
   """ + send)
 

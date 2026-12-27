@@ -554,7 +554,8 @@ extern "C" bool pkp_client_move_learned(uint64_t player, uint32_t move) {
 }
 
 // Scope one Leafage command: its first cell and, for a charged stronger Leafage, the four around it. The game picks the cells and builds the
-// part record and visitor message of each. Stop before the helper can also apply local terrain.
+// part record and visitor message of each. A cell whose message went out counts as planted, as after the game's own send, and the first one
+// decides about the ability's use. The helper's change of the ground around a planted cell is left out.
 struct LeafProbe {
     const ::Ctx* ctx = nullptr;
     uint64_t actor = 0, helper_fp = 0;
@@ -605,18 +606,22 @@ extern "C" bool pkp_leaf_writer(const ::Ctx* c) {
     return valid;
 }
 
-extern "C" void pkp_leaf_result(const ::Ctx* c, uint64_t msg, const char* result) {
-    if (leaf.ctx != c) return;
+// Whether the cell's request is on its way to the server. Without a message there is nothing to send: the game refused the cell itself.
+extern "C" bool pkp_leaf_result(const ::Ctx* c, uint64_t msg, const char* result) {
+    if (leaf.ctx != c) return false;
     trace::activity(trace::client, "Leafage cast=%u %s", leaf.cast, result);
     if (leaf.blocked || g_owner_depth || !msg || msg != leaf.helper_fp - 528 - 32 - L::kPartWriterFrame - L::kAddPartsMessage ||
         !guest::ok(msg, L::kAddPartsDescriptor + L::kAddPartsDescriptorBytes) ||
-        input::leaf_cast(leaf.actor) != leaf.cast) return;
+        input::leaf_cast(leaf.actor) != leaf.cast) return false;
     const auto rec = msg + L::kAddPartsRecord, desc = msg + L::kAddPartsDescriptor;
     trace::activity(trace::client, "Leafage AddParts cast=%u part=%u cell=(%d,%d,%d) flags=%x local=%x",
         leaf.cast, unsigned(guest::rd<uint16_t>(rec)), guest::rd<int16_t>(rec + 2), guest::rd<int16_t>(rec + 4),
         guest::rd<int16_t>(rec + 6), unsigned(guest::rd<uint16_t>(desc + L::kPartDescFlags)),
         unsigned(guest::rd<uint16_t>(desc + L::kPartDescLocal)));
-    input::route_terrain(c, msg, leaf.cast, L::kLeafageAbility);
+    const bool sent = input::route_terrain(c, msg, leaf.cast, L::kLeafageAbility);
+    if (leaf.cells <= 1)
+        NXLOG_I(kTag, "leafage: cast %u, first cell %s", leaf.cast, sent ? "sent, the use counts" : "NOT sent, no use is counted");
+    return sent;
 }
 
 extern "C" bool pkp_begin_water(const ::Ctx* c) {
