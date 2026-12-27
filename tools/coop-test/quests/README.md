@@ -21,6 +21,7 @@ python -m unittest discover -s tools\coop-test\quests -t tools\coop-test   # wit
 | `QUEST_SECONDS`, `QUEST_STEP_SECONDS` | Most per quest (300); without movement after an act (25; 8 when nothing could be done) |
 | `QUEST_TABLES` | Own JSON: `meals` {move: item}, `spots` {object kind: [x,y,z,yaw]}, `mirror` [{name,offset,count}] |
 | `QUEST_CASES`, `QUEST_CASE` | Own JSON of named checks (`cases.py`) instead of the quests; one by name |
+| `QUEST_REQUESTS` | JSON of your own: request number -> `{"kind", "charas", "item", "count"}`. Without it no request is driven |
 | `QUEST_ROWS` | CSV of the quest rows: their conditions and area (`report.py coverage`, `QUEST_AREA`) |
 
 Verdicts: `finished`, `stuck` (a player did what was asked and the game did not take it), `no driver`, `staging failed`,

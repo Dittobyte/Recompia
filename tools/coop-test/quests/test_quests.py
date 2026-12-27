@@ -10,7 +10,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from quests import cases, census, journal, port, report, runner, scenario, stand_in as s, trace   # noqa: E402
+from quests import cases, census, drivers, journal, port, report, runner, scenario, stand_in as s, trace   # noqa: E402
 from quests.tables import Tables   # noqa: E402
 
 AND, OR = s.AND, s.OR
@@ -36,6 +36,30 @@ class Base(unittest.TestCase):
 
 def one(tree, **more):
     return dict({"records": {10: tree}}, **more)
+
+
+class Requests(unittest.TestCase):
+    def leaf(self, gate, *args):
+        return trace.Want(None, list(args), gate=gate)
+
+    def test_which_requests_have_a_way(self):
+        t = Tables(requests={1: {"kind": 1, "charas": [44], "item": 5, "count": 3}, 2: {"kind": 8, "charas": [44], "item": 0, "count": 1}})
+        got = [drivers.missing(self.leaf(g, r), t) is None for g, r in ((19, 1), (1, 1), (19, 2), (1, 2), (1, 9))]
+        self.assertEqual(got, [True, True, True, False, False])
+
+    def test_reporting_has_the_items_first_and_talks_twice(self):
+        done = []
+
+        class Port:
+            has = staticmethod(lambda c: c == 45)
+            count = staticmethod(lambda item: 1)
+            give = staticmethod(lambda item, n: done.append(("give", item, n)))
+            talk = staticmethod(lambda c: done.append(("talk", c)))
+            settle = staticmethod(lambda: True)
+
+        t = Tables(requests={1: {"kind": 1, "charas": [44, 45], "item": 5, "count": 3}})
+        drivers.find(self.leaf(1, 1)).act(Port, self.leaf(1, 1), t)
+        self.assertEqual(done, [("give", 5, 2), ("talk", 45), ("talk", 45)])
 
 
 class Data(unittest.TestCase):

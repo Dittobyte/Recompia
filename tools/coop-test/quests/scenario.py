@@ -47,7 +47,7 @@ def play_all(port, ids, tables, book, limits, budget, clock=time.time):
 def run(run):
     env = os.environ
     data = census.load(env["QUEST_CENSUS"], env.get("QUEST_ROWS"))
-    tables = Tables.load(data, env.get("QUEST_TABLES"))
+    tables = Tables.load(data, env.get("QUEST_TABLES"), env.get("QUEST_REQUESTS"))
     limits = runner.Limits(quest=float(env.get("QUEST_SECONDS", 300)), step=float(env.get("QUEST_STEP_SECONDS", 25)))
     port = CoopPort(run)
     common.settle(run.players[0])   # the talks of a join start late

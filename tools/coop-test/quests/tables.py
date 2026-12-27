@@ -14,10 +14,14 @@ class Tables:
     mirror: list = field(default_factory=list)                # [{"name", "offset", "count"}] save bytes a player must be told
     talk_scenes: dict = field(default_factory=dict)           # scene -> creatures that hand it out (from the quest data)
     queued_scenes: set = field(default_factory=set)           # scenes a record starts by itself
+    requests: dict = field(default_factory=dict)              # request -> {"kind", "charas", "item", "count"}
 
     @classmethod
-    def load(cls, census, path=None):
+    def load(cls, census, path=None, requests=None):
         t = cls()
+        if requests:
+            with open(requests, encoding="utf-8") as f:
+                t.requests = {int(k): v for k, v in json.load(f).items()}
         if path:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)

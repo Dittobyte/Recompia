@@ -102,6 +102,7 @@ def main():
     c.add_argument("--census", default=os.environ.get("QUEST_CENSUS"), required=not os.environ.get("QUEST_CENSUS"))
     c.add_argument("--rows", default=os.environ.get("QUEST_ROWS"))
     c.add_argument("--tables", default=os.environ.get("QUEST_TABLES"))
+    c.add_argument("--requests", default=os.environ.get("QUEST_REQUESTS"))
     c = sub.add_parser("compare")
     c.add_argument("before")
     c.add_argument("after")
@@ -113,7 +114,7 @@ def main():
             return json.load(f)
     if a.command == "coverage":
         data = census.load(a.census, a.rows)
-        print(coverage_text(data, Tables.load(data, a.tables)))
+        print(coverage_text(data, Tables.load(data, a.tables, a.requests)))
     elif a.command == "compare":
         print("\n".join(journal.compare(read(a.before), read(a.after))) or "no changes")
     else:

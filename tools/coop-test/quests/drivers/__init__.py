@@ -8,9 +8,9 @@
 same steps can run against another game than the co-op one."""
 from __future__ import annotations
 
-from . import bag, box, follow, meal, near, scene, talked, use
+from . import bag, box, follow, meal, near, request, scene, talked, use
 
-DRIVERS = (scene, near, box, bag, talked, meal, follow, use)
+DRIVERS = (scene, near, box, bag, talked, meal, follow, use, request)
 
 
 def find(leaf):
