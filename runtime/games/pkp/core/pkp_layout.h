@@ -2000,13 +2000,17 @@ inline constexpr NotShared kNotSharedYet[] = {
     {0x75f770, 0x75f794, "today's special goods on the player's own Cloud Island"},
     {0x75f7f8, 0x75f800, "when the player's own Cloud Island was made"},
 };
-// What the game's own events bring to every player on 3.0.0 (events 0x26 and 0x27). Never a shared range as well: their readers leave out what
+// What the game's own events bring to every player on 3.0.0 (events 0x26, 0x27 and the small states). Never a shared range as well: their readers leave out what
 // already stands in the save, so bytes that came first would keep the thing itself from appearing. domains::tables_fit checks it.
 inline constexpr NotShared kFromEvents[] = {
     {0x6ed460, 0x6ed4b8, "the photo contest"},
     {0x16f4f10, 0x16f4f5c, "the photo contest, where a visitor's game reads it"},
     {0x1400f24, 0x1400f28, "the place of the photo contest"},
     {0x13ff2f0, 0x1400af8, "things in shelves"},
+    {0x13ff0ec, 0x13ff2ec, "polished objects"},
+    {0x1400b14, 0x1400b18, "party time"},
+    {0x16f4ce4, 0x16f4ce5, "offering of the day, where a visitor's game reads it"},
+    {0x16f4ce6, 0x16f4cf0, "honey, where a visitor's game reads it"},
 };
 constexpr uint64_t kFriendGain = M(0x3dfb74);    // (comp, s16 amount, w2 flag): every friendship gain; comp +0xc = u32 chara
 constexpr uint64_t kFriendGainChara = 0xc;
@@ -3896,6 +3900,18 @@ constexpr uint64_t kCampaignSpot = V300(0x3d7d58, 0);
 constexpr uint8_t kGameEventCenterLook = 0x02;
 constexpr uint32_t kCenterLookRows = V300(1, 0);
 constexpr uint64_t kCampaignLook = 0, kCenterDecorate = V300(0xa0e960, 0);
+// Small states of the world the host tells its visitors by one event each (world/shared/pkp_world_state_events.cpp says whose they are). Writer
+// and reader take (owner, row, stream pair, parts). The offering's writer is inside the game's event switch: one byte of the save.
+constexpr uint8_t kGameEventBrightness = 0x0f, kGameEventOffering = 0x17, kGameEventHoneyItems = 0x18, kGameEventPartyTime = 0x19,
+                  kGameEventCampaigns = 0x21, kGameEventHumidity = 0x22, kGameEventPolished = 0x25;
+constexpr uint32_t kStateRows = V300(1, 0), kPolishedRows = V300(64, 0);
+constexpr uint64_t kCampaignsWrite = V300(0x550840, 0), kCampaignsRead = V300(0x550c74, 0);
+constexpr uint64_t kOfferingRead = V300(0x5e6488, 0), kSaveOffering = V300(0x75f7c3, 0);
+constexpr uint64_t kHoneyItems = V300(0x343eaa, 0), kHoneyItemsWrite = V300(0xa745f0, 0), kHoneyItemsRead = V300(0xa74690, 0);
+constexpr uint64_t kPartyTime = V300(0x30f5ca, 0), kPartyTimeWrite = V300(0xa46e84, 0), kPartyTimeRead = V300(0xa46ee4, 0);
+constexpr uint64_t kBrightness = V300(0x30f560, 0), kBrightnessWrite = V300(0xa4664c, 0), kBrightnessRead = V300(0xa46674, 0);
+constexpr uint64_t kHumidity = V300(0xac128, 0), kHumidityWrite = V300(0xa43d5c, 0), kHumidityRead = V300(0xa43dac, 0);
+constexpr uint64_t kPolished = V300(0x467930, 0), kPolishedWrite = V300(0xa84604, 0), kPolishedRead = V300(0xa846b8, 0);
 constexpr uint64_t kCampaignCenter = V300(0xa0ec20, 0), kCampaignCenterDone = 160, kCampaignCenterReady = 200;
 
 // Non-follow interactive cameras (3.0.0): room camera (mode 4) and look-around/zoom cameras (modes 5 and 6) right-stick X/Y midhook sites.

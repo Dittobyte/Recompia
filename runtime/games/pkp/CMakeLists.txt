@@ -294,6 +294,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/shared/pkp_world_party.cpp"
         "${_pkp}/world/shared/pkp_world_placing.cpp"
         "${_pkp}/world/shared/pkp_world_shelves.cpp"
+        "${_pkp}/world/shared/pkp_world_state_events.cpp"
         "${_pkp}/world/shared/pkp_world_players.cpp"
         "${_pkp}/world/shared/pkp_world_residents.cpp"
         "${_pkp}/world/shared/pkp_world_anim.cpp"

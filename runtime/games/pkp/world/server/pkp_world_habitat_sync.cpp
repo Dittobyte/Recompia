@@ -17,6 +17,7 @@
 #include "world/shared/pkp_world_habitats.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_shelves.h"
+#include "world/shared/pkp_world_state_events.h"
 
 namespace nxrt::games::pkp::world::server::habitat_sync {
 namespace {
@@ -30,7 +31,8 @@ constexpr uint32_t kFirstFind = L::kHabitatRows + L::kArrivalRows, kFirstBuried 
                    kFirstCover = kFirstBuried + L::kRelicCount, kFirstShelf = kFirstCover + L::kCoverRows,
                    kFirstContest = kFirstShelf + L::kShelfRows, kFirstTram = kFirstContest + L::kContestParts,
                    kFirstPhotoSlot = kFirstTram + L::kTramRows, kFirstCenterLook = kFirstPhotoSlot + L::kPhotoSlotRows,
-                   kAll = kFirstCenterLook + L::kCenterLookRows;
+                   kFirstState = kFirstCenterLook + L::kCenterLookRows,
+                   kAll = kFirstState + state_events::kRows;
 // After those the rooms of buildings: changes only, a player who joins makes them from the save.
 constexpr uint32_t kRows = kAll + L::kBuildingSaveCount;
 constexpr uint32_t kSnapshotRowsPerFrame = 64;
@@ -69,11 +71,13 @@ std::pair<uint8_t, uint16_t> row_of(uint32_t i) {
          : i < kFirstTram       ? std::pair{L::kGameEventContest, static_cast<uint16_t>(i - kFirstContest)}
          : i < kFirstPhotoSlot  ? std::pair{L::kGameEventTram, static_cast<uint16_t>(i - kFirstTram)}
          : i < kFirstCenterLook ? std::pair{L::kGameEventPhotoSlot, static_cast<uint16_t>(i - kFirstPhotoSlot)}
-         : i < kAll             ? std::pair{L::kGameEventCenterLook, static_cast<uint16_t>(i - kFirstCenterLook)}
+         : i < kFirstState      ? std::pair{L::kGameEventCenterLook, static_cast<uint16_t>(i - kFirstCenterLook)}
+         : i < kAll             ? state_events::at(i - kFirstState)
                                 : std::pair{L::kGameEventRoom, static_cast<uint16_t>(i - kAll)};
 }
 
 uint32_t index_of(uint8_t event, uint32_t row) {
+    if (state_events::rows(event)) return kFirstState + state_events::index(event, row);
     return row + (event == L::kGameEventHabitat ? 0 : event == L::kGameEventArrival ? L::kHabitatRows : event == L::kGameEventFind ? kFirstFind
                   : event == L::kGameEventBuried ? kFirstBuried : event == L::kGameEventCover ? kFirstCover
                   : event == L::kGameEventShelf ? kFirstShelf : event == L::kGameEventContest ? kFirstContest
@@ -120,6 +124,13 @@ void add_changes(::Ctx* c, const std::set<uint32_t>& raised, std::vector<items_s
         }
         if (m.event == L::kGameEventCover) {
             NXLOG_I(kTag, "covers: row %u: object %u (0 = gone), to %u players", unsigned(m.row), unsigned(covers::object_in(m.data)), to);
+            continue;
+        }
+        if (state_events::rows(m.event)) {   // brightness and humidity change all day
+            static std::array<unsigned, 256> lines{};   // game thread
+            if (const unsigned n = ++lines[m.event]; n <= 20 || n % 50 == 0)
+                NXLOG_I(kTag, "state: change %u of %s row %u: %s, to %u players", n, hb::name(m.event), unsigned(m.row),
+                        state_events::text(m.data).c_str(), to);
             continue;
         }
         if (++g_changes <= 60 || g_changes % 20 == 0 || m.event == L::kGameEventTram)

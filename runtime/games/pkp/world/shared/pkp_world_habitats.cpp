@@ -10,6 +10,7 @@
 #include "world/shared/pkp_world_covers.h"
 #include "world/shared/pkp_world_game_event.h"
 #include "world/shared/pkp_world_shelves.h"
+#include "world/shared/pkp_world_state_events.h"
 
 namespace nxrt::games::pkp::world::habitats {
 namespace {
@@ -49,7 +50,7 @@ uint32_t rows(uint8_t event) {
          : event == L::kGameEventCover     ? L::kCoverRows   : event == L::kGameEventRoom      ? L::kBuildingSaveCount
          : event == L::kGameEventShelf     ? L::kShelfRows   : event == L::kGameEventContest   ? L::kContestParts
          : event == L::kGameEventTram      ? L::kTramRows    : event == L::kGameEventPhotoSlot ? L::kPhotoSlotRows
-         : event == L::kGameEventCenterLook ? L::kCenterLookRows : 0;
+         : event == L::kGameEventCenterLook ? L::kCenterLookRows : state_events::rows(event);
 }
 
 const char* name(uint8_t event) {
@@ -58,7 +59,7 @@ const char* name(uint8_t event) {
          : event == L::kGameEventCover     ? "rug or poster" : event == L::kGameEventRoom      ? "room of building"
          : event == L::kGameEventShelf     ? "thing in a shelf" : event == L::kGameEventContest ? "photo contest, part"
          : event == L::kGameEventTram      ? "handcar"       : event == L::kGameEventPhotoSlot ? "photo slot"
-         : event == L::kGameEventCenterLook ? "look of the Pokemon Center" : "?";
+         : event == L::kGameEventCenterLook ? "look of the Pokemon Center" : state_events::name(event);
 }
 
 bool ready(uint64_t base) { return base && arrivals(base) && manager(base) && placed(base); }
@@ -88,6 +89,7 @@ uint32_t center_look(uint64_t base) {
 
 bool write_event(::Ctx* c, uint64_t base, uint8_t event, uint16_t row, uint8_t parts, std::vector<uint8_t>* out) {
     if (row >= rows(event) || !ready(base)) return false;
+    if (state_events::rows(event)) return state_events::write_event(c, base, event, row, out);
     if (event == L::kGameEventCenterLook) {
         if (!guest::deref(base + L::kCampaignManager)) return false;
         out->assign(1, static_cast<uint8_t>(center_look(base)));
@@ -115,6 +117,7 @@ bool write_event(::Ctx* c, uint64_t base, uint8_t event, uint16_t row, uint8_t p
 
 bool read_event(::Ctx* c, uint64_t base, uint8_t event, uint16_t row, uint8_t parts, const std::vector<uint8_t>& bytes) {
     if (row >= rows(event) || !ready(base)) return false;
+    if (state_events::rows(event)) return state_events::read_event(c, base, event, row, bytes);
     if (event == L::kGameEventCenterLook) {
         const uint64_t campaigns = guest::deref(base + L::kCampaignManager), field = guest::deref(base + L::kFieldMgr);
         if (bytes.size() != 1 || !campaigns || !field) return false;
