@@ -3841,6 +3841,10 @@ inline constexpr ListMark kListMarks[] = {
 // same bytes, first the placed habitat (the island root + kPlacedHabitats), then the habitat manager's own row. The placed reader comes first.
 constexpr uint8_t kGameEventArrival = 0x0d, kGameEventHabitat = 0x10;
 constexpr uint64_t kArrivalManager = V300(0x36e3bd8, 0x3561698), kHabitatManager = V300(0x36fb928, 0x3577d98), kPlacedHabitats = V300(0x343eb0, 0x328c30);
+// The same manager's u8: the area holds the larger number of creatures (50, else 25). Chosen as an area starts. A creature counts for it while
+// bit kCreatureCountsBit of the u32 at kActorOffEdgeFlags is set. kStoryFlagsEnd bit 0: the save's own reason for the larger number.
+constexpr uint64_t kArrivalLargeTown = V300(0x2d52, 0);
+constexpr unsigned kCreatureCountsBit = 7;
 constexpr uint64_t kArrivalWrite = V300(0x1e29e0, 0x1cc5d0), kArrivalRead = V300(0x1e29e4, 0x1cc5d4);
 constexpr uint64_t kPlacedHabitatWrite = V300(0xa7e8d8, 0x9b3538), kPlacedHabitatRead = V300(0xa7eb14, 0x9b3774);
 constexpr uint64_t kHabitatWrite = V300(0xa23fd4, 0x959c14), kHabitatRead = V300(0xa240c0, 0x959d00);
