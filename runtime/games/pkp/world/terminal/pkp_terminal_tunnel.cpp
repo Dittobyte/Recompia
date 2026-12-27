@@ -584,9 +584,9 @@ bool dispatch_one(::Ctx* c, const proto::NativeTunnel& pkt) {
             gate.emplace(s.base);
         }
         // Bridge (#1539). The receiver rewrites the named creature's comfort record in the visitor's copy from the answer, which carries at
-        // most ten places of each kind. The record comes from the field stream, which never sends unchanged bytes again, so
-        // a shorter or older copy would stay. The receiver also does work this player needs, so it is not skipped: the stream's bytes are
-        // kept here and put back after it.
+        // most ten entries of each kind, for all four desires together. The record comes from the field stream, which never sends unchanged
+        // bytes again, so a shorter or older copy would stay. The receiver also does work this player needs, so it is not skipped: the
+        // stream's bytes are kept here and put back after it.
         if (pkt.type_hash == L::kOwnershipResponse) {
             const uint32_t chara = answered_chara(c, s.base, msg, &second);
             if (chara < L::kCharaCount) {
