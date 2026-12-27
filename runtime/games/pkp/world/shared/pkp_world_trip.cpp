@@ -52,12 +52,12 @@ uint32_t visited_word(uint64_t base) {
     return r ? guest::rd<uint32_t>(r + L::kVisitedBits) : 0;
 }
 
-// The figure of a card or of the look editor must be gone before the old area is: while the next one loads, its ground is not there yet.
+// The figure of a card or of the look editor must have gone with the old area: while the next one loads, its ground is not there yet.
 void log_left_figures() {
     const uint64_t pm = guest::deref(g_base + L::kPlayerManager);
     for (unsigned i = 0; pm && i < L::kManagerKind3Count; ++i)
         if (const uint64_t a = guest::rd<uint64_t>(pm + L::kManagerKind3 + uint64_t{i} * 8))
-            NXLOG_I(kTag, "%s trip: a screen's figure is still here as the old area is unloaded (place %u, actor 0x%x)", g_who, i, guest::rd<uint16_t>(a + L::kPlayerActorId));
+            NXLOG_W(kTag, "%s trip: a screen's figure is still here as the next area starts to load (place %u, actor 0x%x)", g_who, i, guest::rd<uint16_t>(a + L::kPlayerActorId));
 }
 
 int on_leave_step(::Ctx* c, uint64_t, void*) {
@@ -72,7 +72,6 @@ int on_leave_step(::Ctx* c, uint64_t, void*) {
     if (g_unload_waits) NXLOG_I(kTag, "%s trip: the unload goes on", g_who);
     g_unload_waits = false;
     if (s == g_leave_state && seq == g_leave_seq) return 0;
-    if (s == L::kLeaveUnload) log_left_figures();
     const double t = now_s();
     NXLOG_I(kTag, "%s trip: leave sequence 0x%llx state %u -> %u (%.2f s in the last; stage %d, record phase 0x%x, load kind %u)", g_who,
             static_cast<unsigned long long>(seq), g_leave_state, s, g_leave_since ? t - g_leave_since : 0.0, stage(g_base), phase(g_base),
@@ -130,7 +129,10 @@ int on_loader_step(::Ctx* c, uint64_t, void*) {
         }
         return 0;
     }
-    if (ld != g_loader || g_loader_state == 0xffffffffu || s < g_loader_state) ++g_area_loads;
+    if (ld != g_loader || g_loader_state == 0xffffffffu || s < g_loader_state) {
+        ++g_area_loads;
+        log_left_figures();
+    }
     NXLOG_I(kTag, "%s trip: stage loader 0x%llx state %u -> %u (%.2f s in the last; stage %d, load kind %u, visited bits 0x%08x)", g_who,
             static_cast<unsigned long long>(ld), g_loader_state, s, g_loader_since ? t - g_loader_since : 0.0, stage(g_base),
             game_state(g_base) ? guest::rd<uint32_t>(game_state(g_base) + L::kStateLoadKind) : 0, visited_word(g_base));
