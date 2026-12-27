@@ -2824,6 +2824,12 @@ constexpr uint32_t kMapData = V300(0x4b1d48u, 0u), kMapDataEnd = V300(0x6b1e10u,
 constexpr uint32_t kMapCells = 0x10000, kMapCellSize = 4;
 constexpr uint16_t kMapUncovered = 0x8000;
 constexpr uint64_t kMapTable = V300(0x672324, 0);   // (map data, area, layer 1 or 2) -> its table; the cells start 8 bytes in
+// The map object, *(*(main + kUiOwner) + kUiMap): u8 its area, u8 the layer shown, then for each of four players where it last uncovered ground
+// (u16 cell x, u16 cell z, u8 layer). kMapStep(map, player 0..3), every frame: the layer, the ground round the player when that place changed,
+// tiles that wait. Taking any of the four is our lift edit (coop_map_players_300.py); the game passes 0.
+constexpr uint64_t kUiMap = V300(0x1208, 0), kMapStep = V300(0x1161400, 0);
+constexpr uint64_t kMapArea = 0xc, kMapRounds = 0xe, kMapRoundSize = 6, kMapRoundLayer = 4;
+constexpr uint8_t kMapLastKept = 5;   // the areas 1..5 have tables of their own
 // Bytes in kSharedRegions that are each player's own and never the world's.
 struct OwnBytes {
     uint32_t from, to;

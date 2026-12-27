@@ -292,6 +292,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/shared/pkp_world_habitats.cpp"
         "${_pkp}/world/shared/pkp_world_items.cpp"
         "${_pkp}/world/shared/pkp_world_item_out.cpp"
+        "${_pkp}/world/shared/pkp_world_map_walk.cpp"
         "${_pkp}/world/shared/pkp_world_party.cpp"
         "${_pkp}/world/shared/pkp_world_placing.cpp"
         "${_pkp}/world/shared/pkp_world_shelves.cpp"

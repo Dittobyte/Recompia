@@ -84,6 +84,7 @@
 #include "world/shared/pkp_world_befriended.h"
 #include "world/shared/pkp_world_creature_store.h"
 #include "world/shared/pkp_world_ledger.h"
+#include "world/shared/pkp_world_map_walk.h"
 #include "world/shared/pkp_world_msg_policy.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_title.h"
@@ -351,6 +352,7 @@ void game_frame(::Ctx* c) {
     if (ported(Part::Travel)) world::server::travel::game_frame(c, up);
     if (ported(Part::Quests)) world::server::request_watch::game_frame(up, now_s());
     world::server::mode_stack::game_frame(s.base);
+    world::map_walk::game_frame(c, s.base, up);   // before the save
     world::server::snapshot::game_frame(c, tick);
 }
 

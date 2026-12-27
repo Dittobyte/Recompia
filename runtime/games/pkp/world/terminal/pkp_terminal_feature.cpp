@@ -30,6 +30,7 @@
 #include "world/shared/pkp_world_creature_store.h"
 #include "world/shared/pkp_world_dream.h"
 #include "world/shared/pkp_world_ledger.h"
+#include "world/shared/pkp_world_map_walk.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_title.h"
 #include "world/shared/pkp_world_trip.h"
@@ -306,6 +307,7 @@ void game_frame(::Ctx* c) {
     if (ported(Part::Quests)) world::terminal::request_bubbles::game_frame(c, up);   // after this frame's records
     if (ported(Part::Items)) world::terminal::menu::game_frame(c, up);
     if (ported(Part::Talks) || ported(Part::Shop)) world::terminal::pc::game_frame(c, up);
+    world::map_walk::game_frame(c, s.base, up);   // the map is the world's: the others' ground shows here at once
     world::terminal::town_name::game_frame();
     wc::state_check::game_frame(up, world::terminal::tunnel::active());   // reads only, after all of the above was applied
     // Input (including native 0x8d Bag open), and block outline / ability presentation
