@@ -23,7 +23,7 @@ EDIT_DIR = os.path.join("games", "pkp")
 
 def is_edit(path: str) -> bool:
     folder, name = os.path.split(os.path.normpath(path))
-    return folder == EDIT_DIR and name.endswith(".py") and name.startswith(("server_", "client_", "visitor_", "lift_edit"))
+    return folder == EDIT_DIR and name.endswith(".py") and name.startswith(("server_", "client_", "visitor_", "coop_", "lift_edit"))
 
 
 def same(a: str, b: str) -> bool:
