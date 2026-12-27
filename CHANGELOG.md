@@ -6,11 +6,11 @@
 - Experimental Dream Island trips with Drifloon (#1270). Everyone travels and returns together. New and returning players can join again once the group is home. Cloud Islands remain unavailable.
 - Workbench result scenes leave nearby Pokémon under server control to avoid a brief error after successful crafting (#1587).
 - Escort requests such as Galcremie's Accessory Shop check the position of the player leading the Pokémon (#1588).
-- The local player's camera drone now runs the game's height controls (#1589).
-- Corrected how Pokémon fade into view on game 3.0.0. Whether this explains the missing Delibird still needs confirmation (#1590).
+- The camera drone can rise and descend again (#1589).
+- Delibird now appears and can be talked to when the event is active and the Pokémon Center is complete (#1590).
 - Return Home now overrides the position saved at join. Clearing stale arrival events also addresses a possible cause of the black screen after changing areas (#1591).
 - Ordinary sparkling ripple finds now trigger the game's reward presentation for the player who collected the item (#1592).
-- The server now shares what residents carry. The walk to the community box still needs a playtest (#1593).
+- The server now sends carried items for residents. The client retries their animations when their models load (#1593).
 
 ## 0.28.2 (build F: Faun Hotfix a2)
 
