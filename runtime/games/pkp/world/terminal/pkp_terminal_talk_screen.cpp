@@ -38,6 +38,7 @@ static_assert(proto::kRunnerImage == L::kRunnerSize, "a command carries one whol
 constexpr size_t kPatchGap = 8;               // changed bytes closer than this go as one piece
 constexpr uint32_t kIdle = 0xffffffffu;       // the state words of a runner that runs nothing
 constexpr uint32_t kFadeOut = 0x1b, kDexCard = 0x25;
+constexpr double kOwnFirstSeconds = 0.25;     // an own event that waits starts within a frame or two, or it cannot start yet
 constexpr uint32_t kSceneActorFrom = 1024;    // actor codes from here on name a part in the scene, those below it a creature
 
 // What a command puts on the screen and how the game takes it away again.
@@ -114,6 +115,7 @@ struct Run {
     std::optional<std::array<int16_t, proto::kPlaceArgs>> place;   // proto::kPointsAt: what the server's creature points at
     std::optional<uint32_t> held;   // proto::kAsksSwaps: how many of the item all players hold
     std::string typed;              // proto::kNamesTown
+    bool kept_waiting = false;      // an event of this game's own waits for the runner
 };
 
 uint64_t g_base = 0;
@@ -154,6 +156,8 @@ uint32_t g_own_wait = 0, g_own_card = 0;   // the card's number while this game 
 double g_own_seen_s = 0, g_own_sign_s = 0;
 uint32_t g_behind = 0;                    // the command that waits behind another event of this game's own
 double g_behind_sign_s = 0;
+uint64_t g_own_first = 0;                 // the event of this game's own that waits while the runner is free (its queue node)
+double g_own_first_s = 0;                 // since then
 bool g_after_player = false;             // the command before was one the player answers: its screen may still be closing
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -437,6 +441,17 @@ bool own_card(::Ctx* c, uint64_t r, bool plays) {
     return true;
 }
 
+// An event of this game's own waits and the runner is free: it goes first, as in the game, where the queue starts it before anything else
+// can use the runner. One that cannot start yet is waited for once, not at every command.
+bool own_first() {
+    const uint64_t q = guest::deref(g_base + L::kEventQueue);
+    const uint64_t node = q && guest::rd<uint32_t>(q + L::kQueuePending) ? guest::rd<uint64_t>(q + L::kQueuePendingList) : 0;
+    const double now = now_s();
+    if (node != g_own_first) g_own_first_s = now;
+    g_own_first = node;
+    return node && now - g_own_first_s < kOwnFirstSeconds;
+}
+
 // The game here still plays another event than the command's, a new Pokédex entry before a scene for one: the command comes after it, as in the
 // game, where one event follows the other. The server hears that it is not forgotten.
 bool behind_own(uint64_t r, const proto::Present& p, double waited) {
@@ -463,10 +478,12 @@ bool begin(::Ctx* c) {
     const double waited = now_s() - g_front_since;
     const bool plays = now < L::kRunnerIdleFrom || next < L::kRunnerIdleFrom;
     if (!bad && own_card(c, r, plays)) return false;
+    if (plays) g_own_first = 0;   // another may wait behind it
     if (!bad && plays) {   // the game plays an event of its own here
         if (waited < kSettleSeconds || behind_own(r, p, waited)) return false;
         bad = "this game plays an event of its own";
     }
+    if (!bad && own_first()) return false;
     if (!bad && s.bag && !bag_settled()) {
         if (waited < kSettleSeconds) return false;
         bad = "the bag here still differs from the server's, so a picked place could mean another item";
@@ -567,6 +584,18 @@ void step(::Ctx* c) {
         if (p.command == proto::kOpensStorage) hand_over_storage(c, r, &a);
         close_screen(c);
         put_back();
+        answer(a);
+        return;
+    }
+    // Must not happen: something started an event past queue_step(). Starting one clears the tracks and names its own event.
+    if (guest::rd<uint64_t>(r + p.track + L::kTrackRunner) != r || guest::rd<uint16_t>(r + L::kRunnerEvent) != event_of(p)) {
+        NXLOG_E(kTag, "talk screen: command 0x%x (%u) LOST THE RUNNER after %llu frames: event %u runs in it (states %u/%u): the command ends, the "
+                      "event keeps it", p.command, p.seq, static_cast<unsigned long long>(g_run->frames), guest::rd<uint16_t>(r + L::kRunnerEvent),
+                guest::rd<uint32_t>(r + L::kRunnerNow), guest::rd<uint32_t>(r + L::kRunnerNext));
+        const proto::Answer a = answer_to(c, p);
+        close_screen(c);
+        keyboard::close();
+        g_run.reset();   // not put_back(): that would write over the event
         answer(a);
         return;
     }
@@ -983,6 +1012,30 @@ void clear() {
     g_in.clear();
     g_answers.clear();
     g_clear = true;
+}
+
+bool holds_runner() { return g_run.has_value(); }
+
+void queue_step(::Ctx* c, uint64_t queue) {
+    const uint64_t r = g_run ? runner() : 0;
+    if (!r) {
+        guest::call(c, g_base + L::kQueueStep, queue);
+        return;
+    }
+    if (const uint32_t n = guest::rd<uint32_t>(queue + L::kQueuePending); n && !g_run->kept_waiting) {
+        g_run->kept_waiting = true;
+        const uint64_t node = guest::rd<uint64_t>(queue + L::kQueuePendingList), rec = node ? guest::rd<uint64_t>(node + L::kQueueNodeRec) : 0;
+        NXLOG_I(kTag, "talk screen: %u of this game's own events wait for command 0x%x (%u) to end, the first is event %u kind %u", n,
+                g_run->p.command, g_run->p.seq, rec ? guest::rd<uint16_t>(rec + L::kQueueRecId) : 0,
+                rec ? guest::rd<uint32_t>(rec + L::kQueueRecKind) : 0);
+    }
+    // The queue's own test for a busy runner reads these two words. Everything else the step does goes on as always.
+    const uint32_t now = guest::rd<uint32_t>(r + L::kRunnerNow), next = guest::rd<uint32_t>(r + L::kRunnerNext);
+    guest::wr<uint32_t>(r + L::kRunnerNow, L::kRunnerScript);
+    guest::wr<uint32_t>(r + L::kRunnerNext, L::kRunnerScript);
+    guest::call(c, g_base + L::kQueueStep, queue);
+    guest::wr<uint32_t>(r + L::kRunnerNow, now);
+    guest::wr<uint32_t>(r + L::kRunnerNext, next);
 }
 
 void game_frame(::Ctx* c, bool stage_up) {
