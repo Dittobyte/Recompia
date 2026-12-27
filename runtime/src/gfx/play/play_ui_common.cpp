@@ -90,7 +90,8 @@ void poll_capture(UiHost& host, Page& p) {
             const Settings cur = host.settings();
             const bool report = p.key_capture == &p.edit.report.key;
             const std::string what = report ? "the report key" : "the quit key";
-            const InputId& other = report ? p.edit.quit.key : p.edit.report.key;
+            // without a launcher that can send, the report key is nothing and holds no key back
+            const InputId other = report ? p.edit.quit.key : host.can_report() ? p.edit.report.key : InputId{};
             const bool menu = reserved && !report;
             if (menu || (id.kind == InKind::Key && (id == cur.fps.key || id == other))) {
                 set_notice(p, name + (menu ? " opens this menu" : id == cur.fps.key ? " is the frame rate counter hotkey" : report ? " is the quit key" : " is the report key") +
@@ -110,7 +111,8 @@ void poll_capture(UiHost& host, Page& p) {
             }
         } else if (p.rebind >= 0 && p.rebind < static_cast<int>(p.edit.bindings.size())) {
             const Settings cur = host.settings();
-            if (reserved || (id.kind == InKind::Key && (id == cur.fps.key || id == p.edit.quit.key || id == p.edit.report.key))) {
+            const bool report_key = host.can_report() && id == p.edit.report.key;
+            if (reserved || (id.kind == InKind::Key && (id == cur.fps.key || id == p.edit.quit.key || report_key))) {
                 set_notice(p, name + (reserved ? " opens this menu" : id == cur.fps.key ? " is the frame rate counter hotkey" : id == p.edit.quit.key ? " is the quit key" : " is the report key") +
                                   " and cannot be bound. Press another input, Escape cancels.", true);
                 host.begin_capture();

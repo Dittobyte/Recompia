@@ -203,9 +203,13 @@ bool report_key_event(const input::Event& e) {
     if (!report_ready() || st.overlay->visible() || st.overlay->quit_prompt_open()) return false;
     const bool pressed = e.type == input::EventType::KeyDown && !(e.flags & input::kFlagRepeat);
     if (st.overlay->keyboard_open()) {
-        if (!g_box.load() || key.code != st.overlay->toggle_scancode()) return false;   // typed into the question that is open
+        // Only our own question has the box to tick. Ours may still wait behind one of the game's (a name), which this key must not cancel.
+        services::swkbdui::Request open;
+        const uint64_t id = services::swkbdui::pending(&open);
+        if (!g_box.load() || open.check.empty() || key.code != st.overlay->toggle_scancode()) return false;   // typed into the question that is open
         if (pressed) {
-            services::swkbdui::answer(services::swkbdui::pending(nullptr), false, "");
+            NXLOG_I(kTag, "report: closed with the key, the settings open");
+            services::swkbdui::answer(id, false, "");
             st.overlay->set_visible(true);
         }
         return true;
