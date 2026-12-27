@@ -315,10 +315,11 @@ uint64_t peek_wire_seq() {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_in.empty()) return 0;
     // The game puts a rug at the event's row only while it is a visitor. Before that it would choose a row itself, so these wait for the role.
+    // The look of the Center waits too: until the role is there this game chooses its own.
     // The same goes for a thing in a shelf. The contest would go into the host's record instead of the visitor's.
     const uint8_t event = g_in.front().second.event;
     if ((event == L::kGameEventCover || event == L::kGameEventShelf || event == L::kGameEventContest || event == L::kGameEventTram ||
-         event == L::kGameEventPhotoSlot) &&
+         event == L::kGameEventPhotoSlot || event == L::kGameEventCenterLook) &&
         !tunnel_session::active())
         return 0;
     return g_in.front().first;
@@ -344,13 +345,14 @@ void step_one(::Ctx* c) {
     const unsigned cover_before = cover ? covers::object(g_base, m.row) : 0;
     const bool arrival = m.event == L::kGameEventArrival;
     const hb::Arrival arrival_before = arrival ? hb::arrival(g_base, m.row) : hb::Arrival{};
+    const uint32_t look_before = hb::center_look(g_base);
     bool ok = false;
     {
         wall::OwnerScope owner;   // the server's rows, and what the game derives from them
         // The game applies events with its receive mark up. For the end of a ride it looks at the mark: without it, it takes the end for its
         // own player's wish and asks the server, and nobody gets off here.
         std::optional<cells::ReceiveGate> received;
-        if (m.event == L::kGameEventTram) received.emplace(g_base);
+        if (m.event == L::kGameEventTram || m.event == L::kGameEventCenterLook) received.emplace(g_base);
         ok = hb::read_event(c, g_base, m.event, m.row, m.parts, m.data);
     }
     if (!ok) {
@@ -358,6 +360,8 @@ void step_one(::Ctx* c) {
         return;
     }
     if (arrival) log_arrival(m.row, m.parts, arrival_before);
+    if (const uint32_t look = hb::center_look(g_base); look != look_before)
+        NXLOG_I(kTag, "events: the Pokemon Center's look: event %u -> %u (0 = plain)", look_before, look);
     if (const hb::Buried now = buried ? hb::buried_item(g_base, m.row) : hb::Buried{}; now != before)
         NXLOG_I(kTag, "habitats: buried item row %u: %s%s at cell %u %u %u -> %s%s at cell %u %u %u", unsigned(m.row), before.there ? "there" : "none",
                 before.glows ? ", glows" : "", unsigned(before.cell[0]), unsigned(before.cell[1]), unsigned(before.cell[2]), now.there ? "there" : "none",

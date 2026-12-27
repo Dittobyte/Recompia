@@ -3889,6 +3889,11 @@ constexpr uint64_t kCampaignSkipCenterSearch = V300(0x2bb280, 0);
 constexpr uint64_t kCampaignAreaOpen = V300(0x2fd3c0, 0), kCampaignCreatureHere = V300(0x400028, 0), kCampaignHidden = V300(0x51880, 0);
 // kCampaignSpot(0, &vec4, &f32) -> bit 0: the visitor has a spot in this area, written to the vec4 with its heading. It stays hidden without one.
 constexpr uint64_t kCampaignSpot = V300(0x3d7d58, 0);
+// The event the Pokemon Center is decorated for: u8 at the manager + kCampaignLook, 0 none. The host chooses it and raises kGameEventCenterLook (row
+// 0, one byte). The game's writer and reader of it are inside its event switches; kCenterDecorate(kFieldMgr + kWorldItemList) shows it.
+constexpr uint8_t kGameEventCenterLook = 0x02;
+constexpr uint32_t kCenterLookRows = V300(1, 0);
+constexpr uint64_t kCampaignLook = 0, kCenterDecorate = V300(0xa0e960, 0);
 constexpr uint64_t kCampaignCenter = V300(0xa0ec20, 0), kCampaignCenterDone = 160, kCampaignCenterReady = 200;
 
 // Non-follow interactive cameras (3.0.0): room camera (mode 4) and look-around/zoom cameras (modes 5 and 6) right-stick X/Y midhook sites.

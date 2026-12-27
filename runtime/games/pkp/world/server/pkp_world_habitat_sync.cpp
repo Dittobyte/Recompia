@@ -29,7 +29,8 @@ using proto::kTag;
 constexpr uint32_t kFirstFind = L::kHabitatRows + L::kArrivalRows, kFirstBuried = kFirstFind + L::kFindRows,
                    kFirstCover = kFirstBuried + L::kRelicCount, kFirstShelf = kFirstCover + L::kCoverRows,
                    kFirstContest = kFirstShelf + L::kShelfRows, kFirstTram = kFirstContest + L::kContestParts,
-                   kFirstPhotoSlot = kFirstTram + L::kTramRows, kAll = kFirstPhotoSlot + L::kPhotoSlotRows;
+                   kFirstPhotoSlot = kFirstTram + L::kTramRows, kFirstCenterLook = kFirstPhotoSlot + L::kPhotoSlotRows,
+                   kAll = kFirstCenterLook + L::kCenterLookRows;
 // After those the rooms of buildings: changes only, a player who joins makes them from the save.
 constexpr uint32_t kRows = kAll + L::kBuildingSaveCount;
 constexpr uint32_t kSnapshotRowsPerFrame = 64;
@@ -67,7 +68,8 @@ std::pair<uint8_t, uint16_t> row_of(uint32_t i) {
          : i < kFirstContest    ? std::pair{L::kGameEventShelf, static_cast<uint16_t>(i - kFirstShelf)}
          : i < kFirstTram       ? std::pair{L::kGameEventContest, static_cast<uint16_t>(i - kFirstContest)}
          : i < kFirstPhotoSlot  ? std::pair{L::kGameEventTram, static_cast<uint16_t>(i - kFirstTram)}
-         : i < kAll             ? std::pair{L::kGameEventPhotoSlot, static_cast<uint16_t>(i - kFirstPhotoSlot)}
+         : i < kFirstCenterLook ? std::pair{L::kGameEventPhotoSlot, static_cast<uint16_t>(i - kFirstPhotoSlot)}
+         : i < kAll             ? std::pair{L::kGameEventCenterLook, static_cast<uint16_t>(i - kFirstCenterLook)}
                                 : std::pair{L::kGameEventRoom, static_cast<uint16_t>(i - kAll)};
 }
 
@@ -76,7 +78,8 @@ uint32_t index_of(uint8_t event, uint32_t row) {
                   : event == L::kGameEventBuried ? kFirstBuried : event == L::kGameEventCover ? kFirstCover
                   : event == L::kGameEventShelf ? kFirstShelf : event == L::kGameEventContest ? kFirstContest
                   : event == L::kGameEventTram ? kFirstTram
-                  : event == L::kGameEventPhotoSlot ? kFirstPhotoSlot : kAll);
+                  : event == L::kGameEventPhotoSlot ? kFirstPhotoSlot
+                  : event == L::kGameEventCenterLook ? kFirstCenterLook : kAll);
 }
 
 // x1 = event, x2 = row, x3 = part number. Only noted: the game may change the row after this.
