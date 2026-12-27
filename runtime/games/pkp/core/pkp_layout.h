@@ -914,6 +914,13 @@ constexpr uint64_t kMusicMgr = V300(0x36e3e58, 0), kMusicStop = V300(0x10b550, 0
 constexpr uint64_t kEffectEnd = V300(0xaee10, 0), kBodyFades = V300(0x25c4, 0);
 constexpr uint64_t kSceneLightMgr = V300(0x36e3ec0, 0);   // main +: what a script's light command writes to without looking whether it is there
 constexpr uint32_t kTrackEffectCount = 8, kTrackNoEffect = 0xffff, kEffectHandleMax = 0x7ff, kFadeBit = 4, kFadeSoftBit = 0x11;
+// The choice list that marks a place (script command 0xa4, 0x497418): per answer a kind (kRunnerPlaceKinds, 4 x i32: 1 and 2 a building, 3 an
+// object) and its number. While the list is open, the handler puts the lit answer's kind and number at kRunnerPlace (i8, + 4 the i32),
+// remembers the answer at kRunnerPlaceLit, moves the event camera there and has a marker effect (0x307) stand on it. The camera reads
+// kRunnerPlace from the runner of its slot in every frame (0x4bd724), also after the command. kTrackBox: the track's u8 slot of the box
+// round the place, 0..3, kTrackNoBox when none. kTrackTimer: how long the command has waited.
+constexpr uint64_t kRunnerPlaceKinds = V300(0x158c, 0), kRunnerPlace = V300(0x159c, 0), kRunnerPlaceLit = V300(0x15ac, 0);
+constexpr uint32_t kRunnerPlaceBytes = 8, kTrackBox = 0x99, kTrackNoBox = 0xff, kTrackTimer = 0x90;
 constexpr uint32_t kTrackWorldEffectAt = 0x20, kTrackWorldEffectStride = 6, kTrackWorldEffectCount = 3;
 constexpr uint32_t kTrackWorldSoundAt = 0x32, kTrackWorldSoundNo = 0x401;
 constexpr uint32_t kRunnerSoundCount = 3, kRunnerNoSound = 0x04010000, kSoundHandleMax = 0x3ff;

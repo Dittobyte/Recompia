@@ -423,6 +423,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_follow.cpp"
         "${_pkp}/world/terminal/pkp_terminal_keyboard.cpp"
         "${_pkp}/world/terminal/pkp_terminal_talk_screen.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_choice_marker.cpp"
         "${_pkp}/world/terminal/pkp_terminal_frame.cpp"
         "${_pkp}/world/terminal/pkp_terminal_frame_steps.cpp"
         "${_pkp}/world/terminal/pkp_terminal_activity.cpp"

@@ -588,6 +588,9 @@ inline constexpr size_t kTextRefBytes = kMessageArgs + kMessageArgCount * kMessa
 inline constexpr size_t kChoiceEntry = 0x358, kChoiceKind = 8, kChoiceId = 0x10, kChoiceMax = 6;
 inline constexpr size_t kRunnerRegsImage = 2 + (0x2000 - 0x1438);   // u16 kRunnerEvent + runner[kRunnerRegsFrom..kRunnerSlot]
 inline constexpr size_t kChoiceTailAt = 0x1430, kChoiceTail = 0x14, kChoiceListBytes = 0x1450;
+// A choice list that marks the place of the lit answer. The list is the window's (Message, Choices); the command also goes to the player's
+// game (kCommandNoWait), which marks the places with the game's own code while its list is open.
+inline constexpr uint32_t kMarksChoice = 0xa4, kCameraTo = 0x0a;
 // Commands for the player's eyes and ears: the server runs them for the script's timing, the player's game runs them too (kCommandAtOnce).
 inline constexpr uint32_t kStartsMusic = 0x1f, kStopsMusic = 0x20, kPlaysSound = 0x2c, kStopsSound = 0x2e, kMixesSound = 0x36, kFadesOne = 0x7f;
 inline constexpr uint32_t kSetsFace = 0x0f, kLooksAt = 0x14, kLookFlag = 0x16, kShowsEmote = 0x17, kClearsEmote = 0x18, kClearsFace = 0x3e;

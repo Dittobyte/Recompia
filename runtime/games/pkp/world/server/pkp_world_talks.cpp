@@ -633,7 +633,7 @@ int on_script(::Ctx* c, uint64_t, void*) {
         return 1;
     }
     const uint32_t step = guest::rd<uint32_t>(track + L::kTrackStep);
-    if (run == Run::Server) talk_screen::also_show(track, cmd);
+    if (run == Run::Server || run == Run::Window) talk_screen::also_show(track, cmd);
     g_in_script = true;
     const uint64_t ret = run == Run::Screen ? talk_screen::run(c, track, cmd) : guest::call_n<2>(c, g_base + L::kScriptDispatch, {track, cmd});
     g_in_script = false;

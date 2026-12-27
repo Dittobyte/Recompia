@@ -22,6 +22,7 @@
 #include "world/shared/pkp_world_container.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
+#include "world/terminal/pkp_terminal_choice_marker.h"
 #include "world/terminal/pkp_terminal_item_requests.h"
 #include "world/terminal/pkp_terminal_keyboard.h"
 #include "world/terminal/pkp_terminal_pc.h"
@@ -86,7 +87,7 @@ constexpr Screen kScreens[] = {
     {0x06, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x07, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x08, false, false, 0, L::kEventCamRestore, "the event camera"},
-    {0x0a, false, false, 0, L::kEventCamRestore, "the event camera"},
+    {proto::kCameraTo, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x59, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x5a, false, false, 0, L::kEventCamRestore, "the event camera"},
     {0x5b, false, false, 0, L::kEventCamRestore, "the event camera"},
@@ -211,6 +212,7 @@ void load(uint64_t r, const proto::Present& p) {
     guest::wr<uint64_t>(r + L::kRunnerActorArray, r + L::kRunnerActorStore);   // no actors, and never a read from address 0
     guest::wr<uint32_t>(r + L::kRunnerActorCount, 0);
     guest::wr<uint64_t>(r + L::kRunnerObject, 0);
+    choice_marker::keep(r);
 }
 
 // The command and a script of just this command on the stack at `sp`, made again for every call. The command's address.
@@ -468,6 +470,12 @@ bool behind_own(uint64_t r, const proto::Present& p, double waited) {
     return true;
 }
 
+// What `s` leaves on the screen is taken away at the talk's end.
+void leaves(const Screen& s) {
+    const auto same = [&s](const Screen* x) { return x->after == s.after && x->let_go == s.let_go; };
+    if ((s.after || s.let_go) && std::none_of(g_left.begin(), g_left.end(), same)) g_left.push_back(&s);
+}
+
 // The first command of the queue into the runner. False while it has to wait.
 bool begin(::Ctx* c) {
     const proto::Present& p = g_queue.front();
@@ -510,8 +518,7 @@ bool begin(::Ctx* c) {
     run.kept = runner_bytes(r);
     load(r, run.p);
     run.began = runner_bytes(r);
-    const auto same = [&s](const Screen* x) { return x->after == s.after && x->let_go == s.let_go; };
-    if ((s.after || s.let_go) && std::none_of(g_left.begin(), g_left.end(), same)) g_left.push_back(&s);
+    leaves(s);
     if (run.p.command == kFadeOut) g_left_black = true;
     NXLOG_I(kTag, "talk screen: command 0x%x (%u) of talk %u: %s, %u arguments, creature 0x%x%s", run.p.command, run.p.seq, run.p.talk, s.what, run.p.argc,
             guest::rd<uint16_t>(r + L::kRunnerSubject), s.bag ? (waited > 0.1 ? ", after the bag settled" : ", the bag is the server's") : "");
@@ -689,7 +696,11 @@ uint64_t call_once(::Ctx* c, uint64_t r, const proto::Present& p, std::optional<
             if (const uint16_t s = guest::rd<uint16_t>(track + L::kTrackWorldSoundAt + i * 2); s <= L::kSoundHandleMax) g_world_sounds.push_back(s);
         }
     }
-    if (on) std::memcpy(on->image.data() + p.track, reinterpret_cast<const void*>(track), proto::kTrackBytes);
+    if (on) {
+        std::memcpy(on->image.data() + p.track, reinterpret_cast<const void*>(track), proto::kTrackBytes);
+        if (p.command == proto::kMarksChoice)
+            std::memcpy(on->image.data() + L::kRunnerPlace, reinterpret_cast<const void*>(r + L::kRunnerPlace), L::kRunnerPlaceLit + 4 - L::kRunnerPlace);
+    }
     if (creature && *creature >= 1 && *creature <= L::kCueActorCodeMax)
         NXLOG_I(kTag, "talk screen: command 0x%x names creature %d: %s", p.command, *creature, target_found(c, track, *creature, sp, actor) ? "it is here" : "it is NOT here");
     if (L::kRunnerSounds) std::memcpy(g_sounds.data(), reinterpret_cast<const void*>(r + L::kRunnerSounds), sizeof g_sounds);
@@ -942,6 +953,22 @@ void step_poses(::Ctx* c) {
     std::erase_if(g_poses, [](const Pose& pose) { return !pose.p.talk; });
 }
 
+bool plays_own(uint64_t r) {
+    return r && (guest::rd<uint32_t>(r + L::kRunnerNow) < L::kRunnerIdleFrom || guest::rd<uint32_t>(r + L::kRunnerNext) < L::kRunnerIdleFrom);
+}
+
+uint64_t mark_once(::Ctx* c, uint64_t r, proto::Present& p) { return call_once(c, r, p, {}, &p); }
+
+void end_marker(::Ctx* c, bool stage_up, const char* why) {
+    const uint64_t r = runner();
+    for (const uint32_t e : choice_marker::end(c, r, plays_own(r), stage_up, &mark_once, why)) g_effects.push_back(e);
+}
+
+void forget_marker(::Ctx* c, bool stage_up, const char* why) {
+    end_marker(c, stage_up, why);
+    choice_marker::forget(runner(), plays_own(runner()));
+}
+
 // The talk is over: nothing of it stays on the screen.
 void over(::Ctx* c, bool stage_up, const char* why) {
     g_after_player = g_no_poses = false;
@@ -953,6 +980,7 @@ void over(::Ctx* c, bool stage_up, const char* why) {
         close_screen(c);
         put_back();
     }
+    forget_marker(c, stage_up, why);
     unsee_talk(c, stage_up, why);
     g_queue.clear();
     for (const Screen* s : g_left) {
@@ -974,10 +1002,12 @@ void install(HookSet& hooks, uint64_t base) {
     g_base = base;
     if (L::kSwapsCounted) hooks.add_mid(base + L::kSwapsCounted, &on_swaps_counted);
     keyboard::install(hooks, base);
+    choice_marker::install(hooks, base);
 }
 
 void stop() {
     if (g_run) put_back();
+    choice_marker::stop();
     g_base = 0;
     g_queue.clear();
     g_left.clear();
@@ -1047,7 +1077,7 @@ void game_frame(::Ctx* c, bool stage_up) {
         in.swap(g_in);
         gone = std::exchange(g_clear, false);
     }
-    const auto any = [] { return g_run || !g_queue.empty() || !g_poses.empty() || g_no_poses || !g_left.empty() || g_left_black || !g_seen.empty(); };
+    const auto any = [] { return g_run || choice_marker::active() || !g_queue.empty() || !g_poses.empty() || g_no_poses || !g_left.empty() || g_left_black || !g_seen.empty(); };
     if (gone && any()) over(c, stage_up, "the connection is gone");
     for (proto::Present& p : in) {
         if (p.type == proto::PresentType::End) {
@@ -1059,6 +1089,13 @@ void game_frame(::Ctx* c, bool stage_up) {
             continue;
         }
         if (!g_seen.empty() && event_of(p) != g_seen_event) unsee_event(c, stage_up, "the talk's next event runs");
+        if (choice_marker::other_event(event_of(p))) forget_marker(c, stage_up, "the talk's next event runs");
+        if (choice_marker::ends_before(p)) end_marker(c, stage_up, "its script goes on");
+        if (p.command == proto::kMarksChoice) {
+            leaves(screen_of(proto::kCameraTo));
+            choice_marker::begin(std::move(p));
+            continue;
+        }
         if (p.flags & proto::kCommandAtOnce) {
             if (stage_up) see(c, p);
             else NXLOG_W(kTag, "talk screen: command 0x%x of talk %u is not seen or heard here: no area is up", p.command, p.talk);
@@ -1077,6 +1114,8 @@ void game_frame(::Ctx* c, bool stage_up) {
         return;
     }
     if (!g_poses.empty()) step_poses(c);
+    if (!g_run)
+        for (const uint32_t e : choice_marker::frame(c, runner(), plays_own(runner()), &mark_once)) g_effects.push_back(e);
     if (!g_run && !g_queue.empty()) {
         if (!begin(c)) return;
         g_front_since = now_s();
