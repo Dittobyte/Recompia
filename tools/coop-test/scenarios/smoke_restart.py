@@ -1,5 +1,5 @@
 """Smoke: one player joins, moves and leaves; the server stops with its save, starts again and the player finds what it had."""
-from common import bag_count, check, settle, slot_of, wait
+from common import bag_count, check, settle, slot_of, trip_and_leave, wait
 from coop_run import smoke
 
 ITEM, COUNT = 1, 3

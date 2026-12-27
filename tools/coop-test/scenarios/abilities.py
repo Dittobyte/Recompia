@@ -57,7 +57,7 @@ def run(run):
         time.sleep(CRACK_S + 1)   # the game keeps a crack by cell: one from an earlier hit there must be gone
         before = around(run, open_spot)
         assert before[(0, 0, 1)] == BREAKABLE, f"the cell ahead holds {before[(0, 0, 1)]}"
-        hits = []
+        hits, since = [], len(run.server.read_log())
         for pause in (*pauses, 0):
             hits.append(strike(run, p, target))
             if hits[-1]["block"] != BREAKABLE:
@@ -66,13 +66,18 @@ def run(run):
         gaps = [round(b["at"] - a["at"], 1) for a, b in zip(hits, hits[1:])]
         after = around(run, open_spot)
         changed = {str(k): [before[k], after[k]] for k in before if before[k] != after[k]}
-        read = {"hits": len(hits), "seconds between": gaps, "changed": changed, "credits each": [h["credits"] for h in hits]}
+        read = {"hits": len(hits), "seconds between": gaps, "changed": changed}
         for gap, pause in zip(gaps, pauses):
             assert pause or gap < CRACK_S - 1, f"the test was too slow to say anything: {read}"
         assert changed, f"no block broke: {read}"
         assert len(hits) == breaks_at, f"it broke at another hit than {breaks_at}: {read}"
         assert len(changed) == 1, f"more than one block broke: {read}"
-        assert all(h["credits"] == 1 for h in hits), f"not one credit for each hit: {read}"
+        # Counted over all hits: the server's log file trails, so a credit may show only after the next hit.
+        credited = lambda: run.server.read_log()[since:].count("AbilityCredit")
+        wait("a credit for each hit", 10, lambda: credited() >= len(hits))
+        time.sleep(2)
+        read["credits"] = credited()
+        assert read["credits"] == len(hits), f"not one credit for each hit: {read}"
         return read
 
     def rock():

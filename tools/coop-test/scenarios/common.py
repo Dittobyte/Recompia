@@ -126,3 +126,37 @@ def swing(run, p, spot, frames=6, wait_s=4):
     log = run.server.read_log()[since:]
     return {"changed": {str(k): [before[k], after[k]] for k in before if before[k] != after[k]},
             "pp": [pp, run.server.call("player", slot=slot)["pp"]], "credits": log.count("AbilityCredit")}
+
+
+# ---- trips ----
+
+def trip(run, p, area, press=False, seconds=90):
+    """The server takes everybody to an area; returns how long it took until this player stood in it."""
+    run.server.console(f"travel {area}")
+    t = time.time()
+    while time.time() - t < seconds:
+        assert p.running(), "the client died"
+        time.sleep(.5)
+        try:
+            a, b = run.server.call("status"), p.status()
+        except Exception:
+            continue   # nobody answers for a moment while the area changes
+        if a["area"] == b["area"] == area and a["stage_up"] and b["stage_up"] and b["placed"]:
+            arrived = round(time.time() - t, 1)
+            time.sleep(4)
+            assert p.running(), "the client died after the arrival"
+            return arrived
+        if press:
+            p.press("A")
+    raise AssertionError(f"the player did not arrive in area {area}")
+
+
+def trip_and_leave(run, i=0, away=2, home=1):
+    """There and back, then the player leaves: the server has to live through it."""
+    p = run.players[i]
+    trip(run, p, away, press=True, seconds=150)
+    trip(run, p, home, press=True, seconds=150)
+    p.leave()
+    time.sleep(15)
+    assert run.server.alive() and "GUEST TRAP" not in run.server.read_log(), "the server crashed after the player left"
+    return "the server lives"

@@ -2,27 +2,7 @@
 10 s after the join; the pause lets that talk begin before the trip does. Then the way home, with its welcome scene."""
 import time
 
-from common import check
-
-
-def trip(run, p, area, press=False, seconds=90):
-    run.server.console(f"travel {area}")
-    t = time.time()
-    while time.time() - t < seconds:
-        assert p.running(), "the client died"
-        time.sleep(.5)
-        try:
-            a, b = run.server.call("status"), p.status()
-        except Exception:
-            continue   # nobody answers for a moment while the area changes
-        if a["area"] == b["area"] == area and a["stage_up"] and b["stage_up"] and b["placed"]:
-            arrived = round(time.time() - t, 1)
-            time.sleep(4)
-            assert p.running(), "the client died after the arrival"
-            return arrived
-        if press:
-            p.press("A")
-    raise AssertionError(f"the player did not arrive in area {area}")
+from common import check, trip
 
 
 def run(run):
@@ -39,4 +19,10 @@ def run(run):
     check(run, "trip while a card is up", with_card)
     check(run, "way home", lambda: {"arrived": trip(run, p, 1, press=True, seconds=150),
                                     "wall lines": [x[x.find("VIOLATION") - 11:][:200] for x in p.read_log().splitlines() if "-wall VIOLATION" in x]})
+    def leaving():
+        p.leave()
+        time.sleep(15)
+        assert run.server.alive() and "GUEST TRAP" not in run.server.read_log(), "the server crashed after the player left"
+        return "the server lives"
+    check(run, "leaving after the trips", leaving)
     return {}
