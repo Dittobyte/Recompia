@@ -129,6 +129,8 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
         // The player answers "Always Display Handy Bag": the game writes back the whole word, but only this function changes nothing else in it.
         if (L::kHandyBagSet && r_off == L::kHandyBagWord && nxrt::guest_function_of(host_rip) == s.base + L::kHandyBagSet)
             return ww::FaultAction::Release;
+        // The player's camera goes into the strafe style or out of it: the same word, and this function too changes one bit of it only.
+        if (L::kStrafeSet && r_off == L::kStrafeWord && nxrt::guest_function_of(host_rip) == s.base + L::kStrafeSet) return ww::FaultAction::Release;
         // This player's game notes that its special area music is over. The note belongs to this game; the story flags in the word stay as they are.
         if (L::kMusicStep && r_off == L::kMusicOverWord && nxrt::guest_function_of(host_rip) == s.base + L::kMusicStep) return ww::FaultAction::Release;
         // Resting at the Pokemon Center machine sets a bit of the stage flags word; tell_center_machine() sees it.

@@ -433,6 +433,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_input.cpp"
         "${_pkp}/world/terminal/pkp_terminal_liquid.cpp"
         "${_pkp}/world/terminal/pkp_terminal_handy_bag.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_camera.cpp"
         "${_pkp}/world/terminal/pkp_terminal_marks.cpp"
         "${_pkp}/world/terminal/pkp_terminal_own_file.cpp"
         "${_pkp}/world/terminal/pkp_terminal_menu.cpp"

@@ -2760,6 +2760,9 @@ constexpr uint64_t kRenderMgrFromWorld = V300(0x30f5d0ull, 0x2f4350ull);      //
 constexpr uint64_t kCamMgrFollow0 = 0x10;                // CameraManager + 0x10: player 0 embedded follow camera
 constexpr uint64_t kCamOffPitch = 0xa0, kCamOffYaw = 0xa4, kCamOffDist = 0xb0, kCamOffDistTgt = 0xb4, kCamOffDistBase = 0xb8;
 constexpr uint64_t kCamOffManual = 0xff, kCamOffPreset = 0x120;
+// Which distance preset is in use, the one before it and the one the strafe camera goes back to; what holds a change of distance back.
+constexpr uint64_t kCamOffPresetNow = 0x11a, kCamOffPresetLast = 0x11b, kCamOffPresetSaved = 0x11c, kCamOffHold = 0x14a, kCamOffHoldMove = 0x14f;
+constexpr uint64_t kCamMgrActive = V300(0xd08, 0xcc8);   // s8: the number of the camera in use, 0 for the follow camera
 constexpr uint64_t kCamOffTwinPitch = 0x124, kCamOffTwinYaw = 0x128, kCamOffIdle = 0x13c, kCamOffSnap = 0x148;
 // Title 9-language player name table (R + 0x741799 raw m_PlayerName; R + 0x74187c unpacked table checked by kTitleNameMissing 0xf71250):
 constexpr uint64_t kPlayerNameRaw = V300(0x75f881ull, 0x741799ull);           // R +: 9 * 0x19 B raw UTF-8 name per language
@@ -2796,6 +2799,11 @@ struct OwnBits {
 // (player, on) reads the word, changes this bit and writes all four bytes back.
 constexpr uint32_t kHandyBagWord = V300(0x6ed4b8u, 0u), kHandyBagBit = V300(0x200u, 0u);
 constexpr uint64_t kHandyBagSet = V300(0x62db2cull, 0ull);
+// The strafe camera (close behind the shoulder, slower steps) is another bit of that word, and only its setter (player, on, keep) writes
+// it. The switch (camera, on, keep the zoom) calls the setter and takes the camera and the body into the style or out of it.
+constexpr uint32_t kStrafeWord = V300(0x6ed4b8u, 0u);
+constexpr uint8_t kStrafeBit = V300(2u, 0u);
+constexpr uint64_t kStrafeSet = V300(0x62ef60ull, 0ull), kStrafeSwitch = V300(0x8c30cull, 0ull);
 // The area music's own note that the special music which plays while a certain creature is there is over: bit 0x200 of the word whose first
 // byte holds the story flags. Its step function writes all four bytes back and changes nothing else. Only the music reads the bit.
 constexpr uint32_t kMusicOverWord = V300(0x994e68u, 0u);
@@ -2804,6 +2812,7 @@ constexpr uint32_t kCenterMachineWord = V300(0x1400af8u, 0x13d3630u), kCenterMac
 constexpr uint64_t kCenterMachineCmd = V300(0x48896cull, 0x43c758ull);
 inline constexpr OwnBits kClientOwnBits[] = {
     {kHandyBagWord + 1, kHandyBagBit >> 8},
+    {kStrafeWord, kStrafeBit},
 };
 constexpr uint8_t client_own_bits(uint64_t at) {   // the bits of the byte at save root + `at` that are the player's own
     for (const OwnBytes& o : kClientOwn)
