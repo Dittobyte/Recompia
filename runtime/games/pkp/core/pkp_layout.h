@@ -2891,10 +2891,7 @@ constexpr uint64_t kDamageFlags = V300(4, 4), kDamageCell = V300(12, 12);
 constexpr uint64_t kToolShapeSite = M(0x75cd50);
 constexpr uint64_t kVolumeEnabled = V300(0x12, 0x12);
 constexpr uint64_t kImpactDropReturn = V300(0x47795c, 0x42c3dc);
-// The break owner's own part removal (the call of kPartRemove inside 0x17f818's part arm): the removal returns to this address.
-constexpr uint64_t kBreakCorePartRemoveReturn = V300(0x193d3c, 0x17f9d8);
-constexpr uint64_t kCutImpactReturn = V300(0x4772ac, 0x42bd2c), kCutLeafReturn = V300(0x4783cc, 0x42cc0c);
-constexpr uint64_t kCutScratchReturn = V300(0xa9aaf4, 0x9c1694), kRemovePartsOnlineReturn = V300(0x149fc8, 0x137868);
+constexpr uint64_t kRemovePartsOnlineReturn = V300(0x149fc8, 0x137868);
 constexpr uint64_t kRemovePartsMessage = 88, kRemovePartsSize = 0x50;
 constexpr uint64_t kRemovePartsCell = 0x34, kRemovePartsPart = 0x38;
 constexpr uint64_t kRemovePartsDrop = 0x3a, kRemovePartsMode = 0x3c;
@@ -2946,7 +2943,6 @@ constexpr uint64_t kEditOnlineSite = V300(0x276c98, 0x257e54), kEditVisitorSite 
 constexpr uint64_t kLiquidUptakeReturn = V300(0x443b10, 0x3fc2cc), kLiquidReleaseReturn = V300(0x1ff094, 0x1e87ac);
 // The largest block id a cell holds (the cell's low 11 bits). pass-liquid1 showed an uptake writer call asking for 2047 at a part cell.
 constexpr uint16_t kBlockIdMax = 0x7ff;
-constexpr uint16_t kObjectBlockFirst = 1158;   // from here to kBlockIdMax a cell holds an object, such as a fence, a path or tall grass
 // The byte at kChangeBlockMessage + kChangeBlockFlag14 holds the descriptor's bit 14 (written by the writer's visitor arm; reader unmapped).
 constexpr uint64_t kChangeBlockFlag14 = 0x30;
 // The byte kSendGate returns, at **(main + kOwnMemberIndexRef) + kSendGateFlag (bit 0 set: the writer applies locally, does not send).

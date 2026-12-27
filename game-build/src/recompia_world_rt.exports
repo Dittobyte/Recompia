@@ -44,6 +44,7 @@ pkp_leaf_writer
 pkp_liquid_begin
 pkp_liquid_end
 pkp_part_contact
+pkp_part_hit
 pkp_part_replace
 pkp_part_send
 pkp_pending_edit

@@ -112,6 +112,7 @@ extern "C" void pkp_capture_activation(const Ctx*, uint64_t);
 extern "C" bool pkp_visitor_volume(const Ctx*);
 extern "C" bool pkp_begin_impact(Ctx*);
 extern "C" bool pkp_part_contact(const Ctx*);
+extern "C" void pkp_part_hit(const Ctx*);
 extern "C" void pkp_part_send(const Ctx*, uint64_t, uint64_t);
 extern "C" void pkp_part_replace(const Ctx*, uint64_t);
 extern "C" void pkp_end_impact(Ctx*);
@@ -161,11 +162,9 @@ drops = "if ((uint32_t)x8 != 0) goto L_710047795c;"
 lift.change(0x476708, drops, "if (visitor) goto L_710047795c;\n  " + drops)
 label = "L_7100477b28:"
 lift.change(0x476708, label, label + " if (visitor) goto L_7100477c74;\n ")
-# Keep both ordinary native cell queries (returns 42b754/42b774).
-# Only Cut also needs the two native part eligibility queries.
-for lr in ("476be0", "476c00"):
-    call = f"x30 = 0x7100{lr}ULL;"
-    lift.change(0x476708, call, "if (visitor && !pkp_part_contact(c)) goto L_7100477d20;\n  " + call)
+# Whether the hit cell holds a block or an object is the game's own question. Only its way of objects passes this first test of the object.
+call = "x30 = 0x7100476be0ULL;"
+lift.change(0x476708, call, "if (visitor) pkp_part_hit(c);\n  " + call)
 lift.change(0x476708, "f_710020a1b4(c);", "if (!visitor) f_710020a1b4(c);")
 
 # Keep native register spills around skipped calls. The lifter omits stores
@@ -192,10 +191,8 @@ call = "x30 = 0x7100194148ULL;"
 lift.change(0x193b78, call, "c->x[29] = x29; c->x[31] = x31; " + call)
 lift.after(0x193b78, call, "\n  if (visitor) goto L_71001940f8;")
 
-# Keep the native ordinary part path only within an admitted Cut contact.
-# Exit before alternative world changes and keep the ordinary block path separate.
-lift.change(0x476708, "f_7100478060(c);",
-       "if (!visitor || pkp_part_contact(c)) { c->x[29] = x29; c->x[31] = x31; f_7100478060(c); }")
+# The end of the way of objects. The edits below leave it before it changes the world here.
+lift.change(0x476708, "f_7100478060(c);", "c->x[29] = x29; c->x[31] = x31; f_7100478060(c);")
 # A part that turns into another one, or gives something and stays: the game's writer has a visitor arm that asks the host and changes
 # nothing here. Enter it as an online visitor would. The host's writer records the growth of the new part, so the visitor does not.
 online = "if ((uint32_t)x9 == 0) goto L_71001b4524;"

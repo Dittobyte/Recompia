@@ -35,7 +35,6 @@
 #include "world/client/pkp_world_apply.h"
 #include "world/proto/pkp_world_proto.h"
 #include "world/shared/pkp_world_anim.h"
-#include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_placing.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
@@ -750,16 +749,6 @@ extern "C" void pkp_end_edit(const ::Ctx* c) {
     edit = {};
 }
 
-// The game's break asks the same: a cell that holds an object goes the way of objects, whatever hits it.
-static bool hits_object(uint64_t record) {
-    uint16_t cell = 0;
-    uint8_t flags = 0;
-    const uint64_t at = record + L::kDamageCell;
-    return guest::ok(at, 12) &&
-           cells::read(cells::world(st().base), guest::rd<int32_t>(at), guest::rd<int32_t>(at + 4), guest::rd<int32_t>(at + 8), &cell, &flags) &&
-           (cell & L::kBlockIdMax) >= L::kObjectBlockFirst;
-}
-
 extern "C" bool pkp_begin_impact(::Ctx* c) {
     // Every refusal is named (rate limited in input), so a hold whose later impacts never begin can be told from one that never reached one.
     if (const char* why = !st().break_roles                ? "roles not verified"
@@ -775,8 +764,13 @@ extern "C" bool pkp_begin_impact(::Ctx* c) {
     impact = {c, c->x[1], players::in_slot(st().base, 0), cast};
     const bool cut = moves::cuts(guest::rd<uint8_t>(impact.record + 0x28));
     impact.move = cut ? L::kCutAbility : L::kBrickBreakAbility;
-    impact.part = cut || hits_object(impact.record);
     return true;
+}
+
+// The game's break has looked at the cell and goes the way of objects. Until then, and for every other hit, it is a block. A Cut that goes
+// the way of blocks has no request there (current_impact).
+extern "C" void pkp_part_hit(const ::Ctx* c) {
+    if (impact.ctx == c) impact.part = true;
 }
 
 extern "C" void pkp_break_stop(const ::Ctx* c, const char* reason, unsigned line) {
@@ -828,17 +822,11 @@ static bool current_part(const ::Ctx* c) {
     return (impact.move == L::kCutAbility ? input::registered_cut(owner) : input::registered_break(owner)) == impact.cast;
 }
 
-static bool part_frame(const ::Ctx* c, uint64_t fp) {
-    if (!impact.scratch || !current_part(c)) return false;
-    for (auto lr : {L::kBreakCorePartRemoveReturn, L::kCutScratchReturn, L::kCutLeafReturn, L::kCutImpactReturn}) {
-        if (!guest::ok(fp, 16) || guest::deref(fp + 8) != st().base + lr) return false;
-        fp = guest::deref(fp);
-    }
-    return true;
-}
+// The game's removal runs here only when its own break calls it (visitor_break_201.py), so who called the break is not asked again.
+static bool part_removal(const ::Ctx* c) { return impact.scratch && current_part(c); }
 
 extern "C" void pkp_part_send(const ::Ctx* c, uint64_t msg, uint64_t fp) {
-    if (!impact.online || fp != impact.writer_fp || !part_frame(c, fp) ||
+    if (!impact.online || fp != impact.writer_fp || !part_removal(c) ||
         msg != fp - L::kRemovePartsMessage || !guest::ok(msg, L::kRemovePartsSize)) {
         pkp_break_stop(c, "part-sender-frame", 0);
         return;
@@ -891,8 +879,7 @@ extern "C" bool pkp_break_scratch(const ::Ctx* c) {
         return false;
     }
     if (impact.part) {
-        if (!current_part(c) || c->x[30] != st().base + L::kCutScratchReturn)
-            return refuse_break(c, "part-scratch");
+        if (!current_part(c)) return refuse_break(c, "part-scratch");
         impact.scratch = true;
         return true;
     }
@@ -989,12 +976,12 @@ int break_online(::Ctx* c, uint64_t, void*) {
     }
     if (pkp_part_contact(c) && guest::deref(helper + 8) == st().base + L::kRemovePartsOnlineReturn) {
         impact.writer_fp = guest::deref(helper);
-        if (part_frame(c, impact.writer_fp)) {
+        if (part_removal(c)) {
             impact.online = true;
             writer_log::forced(writer_log::Forced::PartRemove, writer_log::asks_host());
             c->x[0] = 1;
         } else {
-            pkp_break_stop(c, "part-online-frame", 0);
+            pkp_break_stop(c, "part-online", 0);
         }
         return 0;
     }
