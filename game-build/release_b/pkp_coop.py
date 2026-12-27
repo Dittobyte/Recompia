@@ -38,7 +38,7 @@ EDITS = {
                         'server_town_name_300.py',
                         'server_event_visitor_300.py', 'server_bag_owner_300.py', 'server_talk_storage_300.py', 'server_why_300.py',
                         'server_story_warp_300.py', 'server_story_camera_300.py',
-                        'server_dig_find_300.py'],
+                        'server_dig_find_300.py', 'server_moments_300.py'],
     'recompia-world': [
         'visitor_break_201.py', 'visitor_mode_store_diag_201.py', 'client_pc_ui_stores_201.py',
         'client_bag_remove_stores_201.py', 'client_tunnel_stores_201.py', 'client_ability_use_201.py', 'client_talk_offer_201.py',

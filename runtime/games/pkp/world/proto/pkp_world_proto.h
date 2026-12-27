@@ -568,6 +568,7 @@ inline constexpr size_t kChoiceTailAt = 0x1430, kChoiceTail = 0x14, kChoiceListB
 inline constexpr uint32_t kStartsMusic = 0x1f, kStopsMusic = 0x20, kPlaysSound = 0x2c, kStopsSound = 0x2e, kMixesSound = 0x36, kFadesOne = 0x7f;
 inline constexpr uint32_t kSetsFace = 0x0f, kLooksAt = 0x14, kLookFlag = 0x16, kShowsEmote = 0x17, kClearsEmote = 0x18, kClearsFace = 0x3e;
 inline constexpr uint32_t kPartEffect = 0x23, kShowsEffect = 0x54, kWorldEffect = 0xa2, kActorEffect = 0xc0;
+inline constexpr uint32_t kHoldsItem = 0x12, kDropsHeld = 0x13;   // a thing in somebody's hand, and the hand empty again
 inline constexpr uint32_t kSceneLightPreset = 0x84, kSceneLightPresetOff = 0x85, kSceneLight = 0xa1;
 // Fades everybody whom the script does not use. Only the server's game knows who that is: behind its two own arguments the command carries the
 // numbers of the creatures that are hidden now.
@@ -765,12 +766,13 @@ struct Photo {
 std::vector<uint8_t> encode(const Photo& p);
 bool decode(const uint8_t* body, size_t n, Photo* p, std::string* why);
 // ---- presentation moments (H16, pkp_world_proto_moment.cpp) ----
-// Kind::Moment (31, server -> acting client, reliable): u8 type, u32 seq, 5 x u32 args.
+// Kind::Moment (31, server -> acting client, or every client where it says so; reliable): u8 type, u32 seq, 5 x u32 args.
 enum class MomentType : uint8_t {
     DexRegistered = 1,   // a = chara, b = the server's actor id, c = its slot arg -> client plays 0x3b9060(0, &its own actor id of chara a)
     RecipeLearned = 2,   // a = recipe_id, b..e = notice flags -> client plays 0x2f5480(0, a, b, c, d, e, 0)
     // 3 was the habitat scene. A visitor's own game shows it from the habitat's event.
     ItemScene = 4,       // a = event -> client queues the scene of the item it bought (layout::kItemScene) on its own lane
+    Heart = 5,           // to everybody: creature a (actor id) shows the heart of a friendship that grew
 };
 const char* moment_type_name(MomentType t);
 struct Moment {

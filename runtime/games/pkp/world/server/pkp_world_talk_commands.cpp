@@ -34,7 +34,8 @@ constexpr uint32_t kPoses[] = {0x0d, 0x5e, 0x63};
 // on with the player standing there: that game runs it, and the new place comes back with the player's position.
 constexpr uint32_t kPlaces[] = {0x1d, 0xe4};   // one function of the game's for both
 // Only to be seen and heard, but the script waits by the server's own run of it. The waits for music and sounds (0x2d, 0xd0) stay here.
-constexpr uint32_t kAlsoSeen[] = {proto::kSetsFace, proto::kLooksAt, proto::kLookFlag, proto::kShowsEmote, proto::kClearsEmote,
+constexpr uint32_t kAlsoSeen[] = {proto::kHoldsItem, proto::kDropsHeld,
+                                  proto::kSetsFace, proto::kLooksAt, proto::kLookFlag, proto::kShowsEmote, proto::kClearsEmote,
                                   proto::kStartsMusic, proto::kStopsMusic, proto::kPartEffect, proto::kPlaysSound, proto::kStopsSound,
                                   proto::kMixesSound, proto::kClearsFace, proto::kShowsEffect, proto::kFadesOne, proto::kSceneLightPreset,
                                   proto::kSceneLightPresetOff, proto::kSceneLight, proto::kWorldEffect, proto::kFadesOthers, proto::kActorEffect};

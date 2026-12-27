@@ -729,6 +729,12 @@ void Server::frame(double now_s, uint64_t ticks) {
     save_alarm_frame();
     stream();
     for (const moments::Outgoing& o : moments::take_out()) {   // H16: send server-queued moments to the acting client
+        if (o.slot == moments::kEveryone) {
+            const std::vector<uint8_t> body = proto::encode(o.moment);
+            for (Slot& s : slots_)
+                if (s.state == Slot::Connected && s.streaming) send_reliable(s, proto::Kind::Moment, body);
+            continue;
+        }
         if (o.slot >= slots_.size() || slots_[o.slot].state != Slot::Connected || slots_[o.slot].awaiting) continue;
         const std::vector<uint8_t> body = proto::encode(o.moment);
         const bool ok = link_->send(slots_[o.slot].conn, wl::Channel::Reliable,

@@ -2103,6 +2103,10 @@ constexpr uint64_t kBubbleSetFn = V300(0x24eb2c, 0);
 constexpr uint64_t kBubbleSetFlags = 0x00, kBubbleSetLine = 0x02, kBubbleSetIcon = 0x04, kBubbleSetNature = 0x05;
 constexpr uint64_t kBubbleSetArgType = 0x06, kBubbleSetArgVal = 0x08, kBubbleSetTarget = 0x0c;
 constexpr uint8_t kBubbleSetWireFlags = 0x0bu, kBubbleSetDismissed = 0x10u;
+// kBubbleMark(view, u8 player of this game, bit, u8 set or clear): a mark the bubble's own update shows once and clears. kBubbleHeart is the
+// heart of a friendship that grew. In the game's online play the host sends it, and the visitor's game calls this same function with it.
+constexpr uint64_t kBubbleMark = V300(0x42ceec, 0), kBubbleActor = 8;   // view + kBubbleActor: u16 the creature
+constexpr uint32_t kBubbleHeart = 0;
 // A UI the game opens for a script's player (by the runner's slot byte, kRunnerSlot) reads and answers that slot's runner
 // (ER + slot * kRunnerSize): command 0x42's bag picker (0x43ce14 step 1) takes per slot an enable filter (GOT 0x34857e8 = 0x456cb4 for
 // slot 0, 0x34857e0 = 0x456d00 for slot 1 -> 0x46eb30(slot, item): reads the runner's subject actor id at + kRunnerSubject (bit 0xb set

@@ -142,7 +142,7 @@ std::optional<proto::Present> g_lit;     // its event has the scene's light on: 
 std::optional<proto::Present> g_lit_preset;   // its event set a scene light preset (0x84): 0x85 clears it
 std::vector<uint32_t> g_effects;         // the visual effects its event shows here, as the game notes them
 std::vector<uint16_t> g_world_sounds;    // the sound handles command 0xa2 started here
-std::vector<proto::Present> g_actor_resets;   // face, emote and look-flag clears to run if an event ends before its own clear
+std::vector<proto::Present> g_actor_resets;   // face, emote, look-flag and held-item clears to run if an event ends before its own clear
 struct Pose {
     proto::Present p;
     double since = 0, sign_s = 0, came_s = 0;   // since: when it could begin
@@ -786,6 +786,8 @@ void see(::Ctx* c, const proto::Present& p) {
     if (p.command == proto::kShowsEmote && p.args.size() >= 8) keep_actor_reset(p, proto::kClearsEmote, first, true);
     if (p.command == proto::kClearsEmote && p.args.size() >= 8) keep_actor_reset(p, proto::kClearsEmote, first, false);
     if (p.command == proto::kLookFlag && p.args.size() >= 8) keep_actor_reset(p, proto::kLookFlag, first, static_cast<int32_t>(number_at(p, 1)) > 0, true);
+    if (p.command == proto::kHoldsItem && p.args.size() >= 8) keep_actor_reset(p, proto::kDropsHeld, first, true);
+    if (p.command == proto::kDropsHeld && p.args.size() >= 8) keep_actor_reset(p, proto::kDropsHeld, first, false);
     if (p.command == proto::kSceneLight) {
         g_lit.reset();
         if (first && p.args.size() >= 8) {

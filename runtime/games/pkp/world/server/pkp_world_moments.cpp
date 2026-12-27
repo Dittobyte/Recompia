@@ -8,6 +8,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/server/pkp_world_acting.h"
+#include "world/server/pkp_world_tunnel.h"
 #include "world/shared/pkp_world_residents.h"
 
 namespace nxrt::games::pkp::world::server::moments {
@@ -24,6 +25,7 @@ struct State {
     uint64_t sent_dex = 0;
     uint64_t sent_recipe = 0;
     uint64_t sent_item = 0;
+    uint64_t sent_all = 0;
     uint64_t dropped_no_actor = 0;
 };
 
@@ -57,6 +59,25 @@ void emit(proto::MomentType type, uint32_t a, uint32_t b, uint32_t c_arg, uint32
     }
     NXLOG_I(kTag, "moments: queued %s seq %u for acting slot %d (a=%u b=%u c=%u d=%u e=%u; from 0x%llx)",
             proto::moment_type_name(type), seq, slot, a, b, c_arg, d, e, from);
+}
+
+// To every player: something a creature shows. Nobody gets it later.
+void emit_all(proto::MomentType type, uint32_t a, const char* what) {
+    State& s = st();
+    if (!tunnel::active()) return;   // nobody is here to see it
+    std::lock_guard<std::mutex> lk(s.mu);
+    s.out.push_back(Outgoing{kEveryone, proto::Moment{type, ++s.next_seq, a}});
+    if (++s.sent_all <= 200 || s.sent_all % 100 == 0)
+        NXLOG_I(kTag, "moments: queued %s seq %u for everybody: creature 0x%x %s (#%llu)", proto::moment_type_name(type), s.next_seq, a, what,
+                static_cast<unsigned long long>(s.sent_all));
+}
+
+// Entry hook on kBubbleMark: x0 = the creature's bubble view, w1 = the player of this game, w2 = the bit, w3 = set.
+int on_bubble_mark(::Ctx* c, uint64_t, void*) {
+    const uint64_t view = c->x[0];
+    if ((c->x[1] & 0xff) || static_cast<uint32_t>(c->x[2]) != L::kBubbleHeart || !(c->x[3] & 1) || !guest::ok(view, 0x20)) return 0;
+    emit_all(proto::MomentType::Heart, guest::rd<uint16_t>(view + L::kBubbleActor), "shows a heart");
+    return 0;
 }
 
 // Entry hook on kDexScene (0x3b9060): w0 = slot, x1 = &u16 actor_id. A player's game may still be making the creature, so the
@@ -121,11 +142,12 @@ void install(HookSet& hooks, uint64_t base) {
         s.base = base;
         s.out.clear();
         s.next_seq = 0;
-        s.sent_dex = s.sent_recipe = s.sent_item = s.dropped_no_actor = 0;
+        s.sent_dex = s.sent_recipe = s.sent_item = s.sent_all = s.dropped_no_actor = 0;
     }
     hooks.add_entry(base + L::kDexScene, &on_dex_scene);
     hooks.add_entry(base + L::kRecipeLearn, &on_recipe_learn);
     if (L::kItemScene) hooks.add_entry(base + L::kItemScene, &on_item_scene);
+    if (L::kBubbleMark) hooks.add_entry(base + L::kBubbleMark, &on_bubble_mark);
     NXLOG_I(kTag, "moments: server hooks installed on dex scene 0x%llx, recipe learn 0x%llx (kind %u)",
             static_cast<unsigned long long>(L::kDexScene), static_cast<unsigned long long>(L::kRecipeLearn),
             static_cast<unsigned>(proto::Kind::Moment));
