@@ -10,6 +10,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
+#include "world/client/pkp_world_own_player.h"
 #include "world/terminal/pkp_terminal_activity.h"
 #include "world/terminal/pkp_terminal_follow.h"
 #include "world/terminal/pkp_terminal_frame_steps.h"
@@ -36,6 +37,7 @@ constexpr uint64_t kResidentParts[] = {L::kResidentUpdate, L::kResidentUpdateMid
 std::atomic<uint64_t> g_resident_cut[3]{};   // a creature's update left out, by part (3.0.0 has three)
 std::atomic<uint64_t> g_ai_skipped{0};   // turns of the creatures' AI skipped since the last load
 uint32_t g_frame_loads = 0;   // trip::area_loads() of the area being counted
+uint16_t g_home_event = 0;
 bool g_fade_lifted = false;
 bool g_fade_wait_logged = false;
 bool g_drops_logged = false;
@@ -264,6 +266,7 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
     const float dt = c->v[0].f[0];
     if (const uint32_t loads = world::trip::area_loads(); loads != g_frame_loads) {   // each area starts its own count
         g_frame_loads = loads;
+        g_home_event = 0;
         g_zero_frames.store(0, std::memory_order_relaxed);
     }
     const uint64_t n = g_zero_frames.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -452,6 +455,22 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
             const bool playing = pending != 0 || rnow < L::kRunnerIdleFrom || rnext < L::kRunnerIdleFrom;
             if constexpr (L::kQueueStep != 0) guest::call(c, g_base + L::kQueueStep, evq);
             if (playing) guest::call(c, g_base + L::kRunnerTick, r0);
+            // Inspect the runner after the queue step. A cancelled choice or a refused offer never reaches this event.
+            const auto now = guest::rd<uint32_t>(r0 + L::kRunnerNow), next = guest::rd<uint32_t>(r0 + L::kRunnerNext);
+            const auto event = guest::rd<uint16_t>(r0 + L::kRunnerEvent);
+            const bool running = now < L::kRunnerIdleFrom || next < L::kRunnerIdleFrom;
+            const uint16_t home = running && (event == L::kReturnHomeFallback || event == L::kReturnHomeBuilding) ? event : 0;
+            if (g_home_event != home) {
+                if (home) world::client::own_player::on_return_home();
+                const bool out = (guest::call(c, g_base + L::kFadeIsOut, 0) & 1) != 0;
+                const bool busy = (guest::call(c, g_base + L::kFadeBusy, 0) & 1) != 0;
+                float pos[4] = {};
+                if (const uint64_t own = world::players::in_slot(g_base, 0)) world::players::position(own, pos);
+                NXLOG_I(kTag, "Return Home: event %u -> %u, runner %u/%u, pending %u, black %d fading %d, position %.1f %.1f %.1f",
+                        g_home_event, home, now, next, guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count),
+                        out, busy, pos[0], pos[1], pos[2]);
+                g_home_event = home;
+            }
         }
     }
 

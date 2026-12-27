@@ -2874,7 +2874,8 @@ constexpr uint64_t kEventQueueEnqueue = M(0x4ac100);
 // states from the scripts on are one higher there (verified static).
 constexpr uint32_t kRunnerScript = V300(4, 3), kRunnerRecord = V300(5, 4), kRunnerCleanUp = V300(7, 6), kRunnerTrackMax = 32;
 // The events that move the players between areas or back home: the ones the game's own player-position question leaves out as well.
-constexpr uint16_t kTripEvents[] = {0xe90, 0xe99, 0xeb1, 0xeb2, 0x1070};
+constexpr uint16_t kReturnHomeFallback = 0xeb2, kReturnHomeBuilding = 0x1070;
+constexpr uint16_t kTripEvents[] = {0xe90, 0xe99, 0xeb1, kReturnHomeFallback, kReturnHomeBuilding};
 constexpr uint64_t kEventHold = 0x688;
 // The runner's tracks (u32), and a script command's fields (kScriptCommandSize bytes): u32 id, u64 -> arguments of 8 bytes (u32 tag, u32 value),
 // u32 their number.
