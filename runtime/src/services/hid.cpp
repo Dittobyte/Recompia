@@ -14,13 +14,11 @@
 #include <map>
 #include <mutex>
 #include <optional>
-#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include "hid_shm.h"
-#include "nxrt/eh.h"
 #include "nxrt/platform_facts.h"
 #include "nxrt/gauge.h"
 #include "nxrt/config.h"
@@ -386,8 +384,8 @@ void forward_vibration(uint32_t h, const VibValue& v) {
     vibration_dispatch(static_cast<uint32_t>(slot), static_cast<int>(hand), out);
 }
 
-// The start of a rumble: a handle that was silent and gets a strength. Logged with the command and the guest code that asked, to tell
-// which rumbles a title asks for. At most kVibStartLines lines a second.
+// The start of a rumble: a handle that was silent and gets a strength. Logged with the command, to tell which rumbles a title asks for.
+// At most kVibStartLines lines a second.
 constexpr uint32_t kVibStartLines = 5;
 struct VibStart {
     uint32_t count = 0, handle = 0;   // count: the handles that started in this call; handle and value: the first of them
@@ -422,12 +420,10 @@ void log_vib_start(const ipc::Request& req, const VibStart& start) {
         ++lines;
         before = std::exchange(left_out, 0);
     }
-    std::string caller = req.ctx ? nxrt::eh::guest_backtrace(req.ctx, 8) : std::string("unknown");
-    std::replace(caller.begin(), caller.end(), '\n', ';');
     NXLOG_I("hid", "rumble starts (command %u): %u handle(s), first %08x pad slot %d side %u, low %.2f at %.0f Hz, high %.2f at %.0f Hz, %u starts "
-            "not logged before this, asked by:%s",
+            "not logged before this",
             req.cmd, start.count, start.handle, slot_of_handle(start.handle), decode_handle(start.handle).position, start.value.amp_low,
-            start.value.freq_low, start.value.amp_high, start.value.freq_high, before, caller.c_str());
+            start.value.freq_low, start.value.amp_high, start.value.freq_high, before);
 }
 
 // SendVibrationValues (206) and SendVibrationValues2 (214): two buffers, an array of handles (u32) and an array of VibrationValue (16
