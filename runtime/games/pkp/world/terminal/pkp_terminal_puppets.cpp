@@ -346,7 +346,7 @@ struct ActorEntry {
     }
 };
 
-void log_drone(uint64_t base, const ActorEntry& e) {
+void log_drone(::Ctx* c, uint64_t base, const ActorEntry& e) {
     struct Seen { uint64_t actor = 0; unsigned buttons = 0; bool local = false; };
     static std::array<Seen, L::kManagerKind5Count> seen{};
     const uint16_t id = guest::rd<uint16_t>(e.actor + L::kPlayerActorId);
@@ -360,9 +360,9 @@ void log_drone(uint64_t base, const ActorEntry& e) {
     last = {e.actor, buttons, e.local_drone};
     float at[4] = {};
     if (players::position(e.actor, at))
-        NXLOG_I(kTag, "photo drone: actor 0x%04x, owner slot %u, native steps %u, L %u R %u, height %.2f",
+        NXLOG_I(kTag, "photo drone: actor 0x%04x, owner slot %u, native steps %u, movement %u, L %u R %u, height %.2f",
                 id, guest::rd<uint32_t>(e.actor + L::kDroneOwnerSlot),
-                unsigned(e.local_drone), buttons & 1, buttons >> 1, at[1]);
+                unsigned(e.local_drone), anim::movement_index(c, base, e.actor), buttons & 1, buttons >> 1, at[1]);
 }
 
 // The look editor takes its choices from what the figure wears: a figure without clothes would make it save an empty look.
@@ -399,17 +399,13 @@ void collect_actors(uint64_t pm, std::vector<ActorEntry>& out) {
         if (a && guest::ok(a, 8)) out.push_back({a, false, false});
     }
     if constexpr (kGameBuild >= 300) {
-        const auto own = guest::deref(pm + L::kManagerPlayer);
-        uint16_t linked = 0;
-        if (own) guest::read(own + L::kPlayerDroneId, linked);
+        const auto drone = local_drone(pm);
         for (unsigned i = 0; i < L::kManagerKind5Count; ++i) {
             const auto slot = pm + L::kManagerKind5 + uint64_t{i} * 8;
             const auto a = guest::deref(slot);
             if (!a || !guest::ok(a + L::kDroneOwnerSlot, 4)) continue;
             // The local camera follows this body. Its own input and motion steps handle Adjust Height.
-            const bool local = (linked >> 12) == 5 && guest::rd<uint16_t>(a + L::kPlayerActorId) == linked &&
-                               guest::rd<uint32_t>(a + L::kDroneOwnerSlot) == 0;
-            out.push_back({a, false, false, false, slot, local});
+            out.push_back({a, false, false, false, slot, a == drone});
         }
     }
 }
@@ -541,6 +537,21 @@ void ask_for_movements(::Ctx* c, uint64_t base, uint64_t pm, const std::vector<A
 
 }  // namespace
 
+uint64_t local_drone(uint64_t pm) {
+    if constexpr (kGameBuild < 300) return 0;
+    if (!pm) return 0;
+    const auto own = guest::deref(pm + L::kManagerPlayer);
+    uint16_t linked = 0;
+    if (!own || !guest::read(own + L::kPlayerDroneId, linked) || (linked >> 12) != 5) return 0;
+    for (unsigned i = 0; i < L::kManagerKind5Count; ++i) {
+        const auto a = guest::deref(pm + L::kManagerKind5 + uint64_t{i} * 8);
+        if (a && guest::ok(a + L::kDroneOwnerSlot, 4) && guest::rd<uint16_t>(a + L::kPlayerActorId) == linked &&
+            guest::rd<uint32_t>(a + L::kDroneOwnerSlot) == 0 && guest::rd<uint8_t>(a + L::kActorRemovedStateOff) != L::kActorRemoving)
+            return a;
+    }
+    return 0;
+}
+
 void tick(::Ctx* c, uint64_t base, uint64_t gm, float dt) {
     const uint64_t pm = guest::deref(base + L::kPlayerManager);
     if (!pm) return;
@@ -589,7 +600,7 @@ void tick(::Ctx* c, uint64_t base, uint64_t gm, float dt) {
     // Phase 4 (replaces 0x288c80): visual skeleton/transform commit (omitting 0x276950/0x258b78/vt+0x68 on puppets) + 0x288e80 visibility/LOD budget owner.
     for (const ActorEntry& e : actors) {
         if (!e.present()) continue;
-        if (e.drone_slot) log_drone(base, e);
+        if (e.drone_slot) log_drone(c, base, e);
         if (e.is_own || e.is_figure || e.local_drone) call_vt(c, e.actor, L::kActorVtPostStep, dt, true);
         else puppet_post_step(c, base, e.actor, dt, e.is_player);
     }
