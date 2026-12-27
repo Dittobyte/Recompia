@@ -3399,10 +3399,19 @@ constexpr uint8_t kTalkEndFlower = 0;   // at kTalkEndKind
 // A trade at a creature's stand: the bag after it (counts where a box request has them), the payment, the creature and the ware.
 constexpr uint32_t kResUseStandTrade = 0x1eu;
 constexpr uint64_t kResUseTradeActorBodyOff = 0x28c, kResUseTradeWareBodyOff = 0x28e;
+// "Traded at this creature's stand": kCreatureTradedNotice(story scheduler, &u16 the creature). The trade screen posts it, not for a visitor.
+constexpr uint64_t kCreatureTradedNotice = V300(0x148b24, 0);
 constexpr uint64_t kContainerRemoveFn = V300(0x3dcf64, 0x3a5e1c);   // (.., slot tuple, wanted stack): takes matching items out of box slots
 constexpr uint64_t kBagRemoveMainFn = V300(0x317698, 0x2e8994), kBagRemoveHandyFn = V300(0x317844, 0x2e8b40);
 constexpr uint32_t kResUseCraft = 0x13u;                 // a visitor's workbench order: u16 recipe, u16 count in the request body
 constexpr uint64_t kResUseCraftRecipeBodyOff = 0x2c2, kResUseCraftCountBodyOff = 0x2c8;
+// A visitor cooks: u8 the cooking recipe, u16 the times in the body, one bit of the request's flags (kResUseWorldItemFlagsBodyOff) that
+// doubles them. The dishes are the recipe record's u8 yield (table kCookTable of kTables, record +kCookYield) times that.
+constexpr uint32_t kResUseCook = 0x15u, kResUseCookDouble = 1u << 24;
+constexpr uint64_t kResUseCookRecipeBodyOff = 0x288, kResUseCookTimesBodyOff = 0x2c8;
+constexpr uint64_t kCookTable = V300(0x380, 0), kCookYield = 10;
+// The cooking screen's own step for the challenges: kChallengeCooked(challenge_mgr, dishes). Raised by the player who cooked.
+constexpr uint64_t kChallengeCooked = V300(0x6be240, 0);
 // A visitor opens an item ball lying in the world: up to two stacks. The host puts what belongs in a bag into the visitor's and takes the ball
 // away. A ball can also hold a recipe, a set of recipes, a habitat hint or a memory piece (in a ball of type kBallOfPieces): those never enter
 // a bag, and the visitor's own game records them.
