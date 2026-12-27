@@ -34,7 +34,8 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 84;   // 84: Hello includes shared mod versions and settings.
+inline constexpr uint16_t kProtocolVersion = 87;   // 87: talk messages and choices can be written in each player's own language.
+                                                   // 84: Hello includes shared mod versions and settings.
                                                    // 83: more scene commands and player poses are shown, handcar rides end, creature trace hints
                                                    // (Welcome::v2_group, Kind::CarryOver, Kind::CarryResult). 80 says with each creature's state which thought it shows in its bubble. 79 plays the introduction of the free-build town: the press that starts it (StoryNoticeKind::Scene) and the name the player types (kNamesTown). 78 takes things out of the PC's Get Items lists (IntentType::TakeOut), tells the server which creatures are in a photo with the player (PhotoType::WithCreature), and with each creature's state whom it does its photo pose with. 77 says with each creature's state which photo subject its pose makes. 76 shows the talking player the camera's move to a creature the script has just made (kMakesCreature), and
                                                    // tells the server which creature was photographed for the first time
@@ -554,7 +555,9 @@ inline constexpr uint8_t kCommandNoWait = 1;       // Present::flags: run the co
 inline constexpr uint8_t kCommandAtOnce = 2;       // Present::flags, with kCommandNoWait: one call as it comes, not after the ones before it
 inline constexpr size_t kMessageBytes = 0x370;     // the message object 0x44f820 builds (0xad640 layout, MESSAGE-CHOICE-RE 3)
 inline constexpr size_t kMessageArgsPtr = 0x10, kMessageArgs = 0x28, kMessageArgSize = 0x88, kMessageArgCount = 6;
+inline constexpr size_t kTextRefBytes = kMessageArgs + kMessageArgCount * kMessageArgSize;   // 0x358: kind, id, args ptr/count/cap, 6 args
 inline constexpr size_t kChoiceEntry = 0x358, kChoiceKind = 8, kChoiceId = 0x10, kChoiceMax = 6;
+inline constexpr size_t kRunnerRegsImage = 2 + (0x2000 - 0x1438);   // u16 kRunnerEvent + runner[kRunnerRegsFrom..kRunnerSlot]
 inline constexpr size_t kChoiceTailAt = 0x1430, kChoiceTail = 0x14, kChoiceListBytes = 0x1450;
 // Commands for the player's eyes and ears: the server runs them for the script's timing, the player's game runs them too (kCommandAtOnce).
 inline constexpr uint32_t kStartsMusic = 0x1f, kStopsMusic = 0x20, kPlaysSound = 0x2c, kStopsSound = 0x2e, kMixesSound = 0x36, kFadesOne = 0x7f;
@@ -606,18 +609,22 @@ struct Present {
     uint16_t chara = 0;
     uint32_t seq = 0;
     uint8_t mode = 0;
-    std::vector<uint8_t> msg;            // Message: kMessageBytes, the args pointer at kMessageArgsPtr stored as an offset into it
-    std::vector<uint32_t> choice_kinds;  // Choices: per entry +kChoiceKind
-    std::vector<uint16_t> choice_ids;    // Choices: per entry +kChoiceId (a text id)
+    uint8_t lang = 0xff;                                    // Message / Choices: server's language index (0..8) for same-language check
+    std::vector<uint8_t> msg;                               // Message: kMessageBytes, args ptr as offset, pointer args zeroed
+    std::vector<std::string> msg_arg_strs;                  // Message: UTF-8 copies of kTextArgTypePtr args (indexed by arg slot)
+    std::vector<uint32_t> choice_kinds;                     // Choices: per entry +kChoiceKind
+    std::vector<uint16_t> choice_ids;                       // Choices: per entry +kChoiceId (a text id)
+    std::vector<std::vector<uint8_t>> choice_refs;          // Choices: per entry kTextRefBytes (args ptr as offset, pointer args zeroed)
+    std::vector<std::vector<std::string>> choice_arg_strs;  // Choices: per entry UTF-8 copies of kTextArgTypePtr args
     uint8_t choice_tail[kChoiceTail] = {};
     uint32_t value = 0;
     std::string why;
-    std::vector<TextPair> texts;         // Message: its text; Choices: one per entry (P5b)
+    std::vector<TextPair> texts;         // Message: its text; Choices: one per entry (fallback + same-language check)
     uint32_t command = 0;                // Command: its id
     uint32_t track = 0;                  // Command: the waiting track's offset in the runner
     uint32_t argc = 0;                   // Command: its argument count
     std::vector<uint8_t> args;           // Command: the argument list, 8 bytes each (u32 tag, u32 value; at most kCommandArgsMax)
-    std::vector<uint8_t> image;          // Command: the runner, kRunnerImage bytes
+    std::vector<uint8_t> image;          // Command: kRunnerImage bytes; Message / Choices: kRunnerRegsImage bytes
 };
 enum class AnswerType : uint8_t { Advance = 1, Choice = 2, Text = 3, CommandDone = 4,
                                   StillUp = 5 };   // no answer yet: what `seq` shows is up on the player's screen, sent every kStillUpSeconds
