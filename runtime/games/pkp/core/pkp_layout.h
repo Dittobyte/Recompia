@@ -2037,6 +2037,8 @@ constexpr uint64_t kPcTimer = 0x3c;
 // player in PM slot 0. Quest condition 0x11 (the item word at sp + 0x18); the unique request's item and its second item (sp + 0x28);
 // the general request's item (sp + 0x18).
 constexpr uint64_t kQuestBagCounted = V300(0x12ce5c, 0x11d118), kUniqueBagCounted = V300(0x68b0a8, 0x614028), kUniqueSecondCounted = V300(0x68b778, 0x614560);
+// Unique escort request, just before its no-player branch. x23 holds the follow block, x20 the player to check.
+constexpr uint64_t kUniqueEscortPlayer = V300(0x6924bc, 0);
 constexpr uint64_t kGeneralBagCounted = V300(0x69bf10, 0x622c50);
 // The same after the bag count of the story's item condition (the item word at sp + 0x18).
 constexpr uint64_t kStoryBagCounted = V300(0x139078, 0x126f58);
