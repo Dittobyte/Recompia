@@ -690,7 +690,7 @@ void over(const char* how) {
 
 void refuse(unsigned slot, const proto::Intent& in, const std::string& why) {
     NXLOG_I(kTag, "talks: ask %u from slot %u for creature %u refused: %s", in.seq, slot, in.chara, why.c_str());
-    send_end(slot, in.chara, 0, why);
+    send_end(slot, in.chara, 0, why, g_talk && g_talk->slot != slot ? proto::kEndPlayerTalks : proto::kEndCreatureBusy);
 }
 
 // Why nothing can start on the lane now.

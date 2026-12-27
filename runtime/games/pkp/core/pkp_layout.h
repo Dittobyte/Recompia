@@ -2270,9 +2270,10 @@ constexpr uint64_t kNoticeTextArgSize = 0x88, kNoticeTextArgMost = 6, kNoticeTex
 constexpr uint32_t kNoticeTextBankMenu = 0, kNoticeTextArgNone = 0xffffffffu, kNoticeTextArgNumber = 0, kNoticeTextArgInline = 7;
 // kNoticeTextBankMenu: "The host is going to <area>", the same for an area nobody has seen; the system lines: "You can't do that right now",
 // "Failed to save the game.", "They seem too busy to talk right now." (the talk press's own answer), "You can't break this while another
-// player is using it." (the break check's own answer, for this process's own player only).
+// player is using it." (the break check's own answer, for this process's own player only). kLineOthersBusy: "You can't do that right now
+// because one or more players are busy.", the game's own answer online to what waits for another player.
 constexpr uint16_t kLineGoingTo = 0x1e8, kLineGoingToUnknown = 0x1e9, kLineNotNow = 0x1a, kLineSaveFailed = 0x2e, kLineTooBusy = 0xf1;
-constexpr uint16_t kLineInUse = 0xa4;
+constexpr uint16_t kLineInUse = 0xa4, kLineOthersBusy = V300(0x128, 0xf1);
 // Progress of a move (log hooks): the leave sequence's step kLeaveStep(x0 seq) and the stage loader's step kLoaderStep(x0 loader), each
 // u32 state at + kStepState; the loader state 4 body kVisitedWriter (writes the visited bit of the stage it loads).
 constexpr uint64_t kLeaveStep = M(0x25c960), kLoaderStep = M(0x25e420), kStepState = 0xc, kVisitedWriter = M(0xbaa80);

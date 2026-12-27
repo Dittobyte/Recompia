@@ -578,6 +578,8 @@ enum class PresentType : uint8_t {
 };
 inline constexpr uint8_t kCommandNoWait = 1;       // Present::flags: run the command and answer nothing
 inline constexpr uint8_t kCommandAtOnce = 2;       // Present::flags, with kCommandNoWait: one call as it comes, not after the ones before it
+// An End with talk 0 refuses a player's ask for a talk. Its value says why, as far as the player is told.
+inline constexpr uint32_t kEndCreatureBusy = 0, kEndPlayerTalks = 1;   // kEndPlayerTalks: another player is talking
 inline constexpr size_t kMessageBytes = 0x370;     // the message object 0x44f820 builds (0xad640 layout, MESSAGE-CHOICE-RE 3)
 inline constexpr size_t kMessageArgsPtr = 0x10, kMessageArgs = 0x28, kMessageArgSize = 0x88, kMessageArgCount = 6;
 inline constexpr size_t kTextRefBytes = kMessageArgs + kMessageArgCount * kMessageArgSize;   // 0x358: kind, id, args ptr/count/cap, 6 args

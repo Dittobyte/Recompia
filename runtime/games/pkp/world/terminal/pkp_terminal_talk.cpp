@@ -621,7 +621,8 @@ bool step(::Ctx* c, uint64_t base, const proto::Present& p) {
     }
     if (p.type == T::End && !p.talk) {
         NXLOG_I(kTag, "talk: the server refused the ask for creature %u: %s", p.chara, p.why.c_str());
-        if (g_ask_s) notice::too_busy("the server refused the ask for a talk");
+        if (g_ask_s && p.value == proto::kEndPlayerTalks) notice::others_busy("another player is talking");
+        else if (g_ask_s) notice::too_busy("the server refused the ask for a talk");
         g_ask_s = 0;
         if (!g_talk) own(false);
         return true;
