@@ -15,6 +15,7 @@
 - Return Home to another area now uses the game's own arrival to bring you to your home there, including a home inside a building (#1517).
 - Other players' air bubble under water is now shown (#1524).
 - The PC shop now shows the daily rotation row to every player in co-op (#1577). Press **Update co-op** once.
+- Added server logs to help find out why no Pokémon sells at the Pokémon Center counter. The cause is still under investigation (#1531).
 
 ## 0.28.2 (build F: Faun Hotfix a2)
 
