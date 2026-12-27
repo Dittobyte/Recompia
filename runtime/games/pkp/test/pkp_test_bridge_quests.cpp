@@ -107,7 +107,7 @@ std::string change(::Ctx* c, uint64_t base, uint64_t root, uint64_t lists, const
 bool dispatch_quests(::Ctx* c, uint64_t base, const Role& role, const std::string& method, const std::string& line, bool* ok_out,
                      std::string* reply_out) {
     const bool changes = method == "quest.met" || method == "quest.start" || method == "quest.state";
-    if (!changes && method != "quest.list" && method != "quest.get" && method != "save.read") return false;
+    if (!changes && method != "quest.list" && method != "quest.get" && method != "save.read" && method != "own") return false;
     *ok_out = false;
     const uint64_t root = save_root(base), lists = pump(base);
     if (!root || !lists) {
@@ -117,7 +117,15 @@ bool dispatch_quests(::Ctx* c, uint64_t base, const Role& role, const std::strin
     int64_t id = 0, state = 3;
     field_int(line, "quest", &id);   // "id" is the request's own
     field_int(line, "state", &state);
-    if (method == "save.read") {
+    if (method == "own") {   // the values of this game's save that are one player's own: the strafe camera and what meals gave
+        const uint64_t meal = root + L::kSaveSkills + L::kSkillMeal;
+        if (!L::kStrafeBit || !guest::ok(meal, L::kSkillMealBytes) || !guest::ok(root + L::kStrafeWord, 1)) {
+            *reply_out = "the save is not readable";
+            return true;
+        }
+        *reply_out = std::string("{\"strafe\":") + b2s((guest::rd<uint8_t>(root + L::kStrafeWord) & L::kStrafeBit) != 0) +
+                     ",\"meal\":\"" + save_bytes(meal, L::kSkillMealBytes) + "\"}";
+    } else if (method == "save.read") {
         int64_t offset = -1, count = 0;
         if (!field_int(line, "offset", &offset) || !field_int(line, "count", &count) || offset < 0 || count < 1 || count > kReadMost ||
             offset + count > static_cast<int64_t>(L::kSaveRootSize) || !guest::ok(root + offset, static_cast<size_t>(count))) {
