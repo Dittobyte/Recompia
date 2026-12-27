@@ -34,7 +34,7 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 88;   // 88: member zero can be a fourth visitor on opted-in servers.
+inline constexpr uint16_t kProtocolVersion = 89;   // 89: a meal can ask the server to learn its move (story notice 101).
                                                    // 87: talk messages and choices can be written in each player's own language.
                                                    // 84: Hello includes shared mod versions and settings.
                                                    // 83: more scene commands and player poses are shown, handcar rides end, creature trace hints
@@ -407,6 +407,7 @@ enum class StoryNoticeKind : uint32_t {
     Scene = 100,       // none of the game's notices: this player's game queued a scene (one of layout::kPlayerScenes) and the item its text
                        // names (0: none), the server plays it;
                        // or layout::kTownFirstStart, the first press of the town's computer
+    Learned = 101,     // none of the game's notices: this player's meal teaches a move the world does not know yet: the move. The server learns it
 };
 inline constexpr uint32_t kHitObject = 2, kHitBlock = 3;
 // Stamp's menu[0]. Only Press gets an answer the screen waits for; its value is the game's own reason when it was refused.

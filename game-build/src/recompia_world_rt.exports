@@ -18,7 +18,9 @@ pkp_client_cast_unavailable
 pkp_client_cursor_store
 pkp_client_dry_use
 pkp_client_find_taken
+pkp_client_move_learned
 pkp_client_newcomer_given
+pkp_client_own_meal
 pkp_client_selected
 pkp_client_talk_avail_log
 pkp_client_talk_line_busy

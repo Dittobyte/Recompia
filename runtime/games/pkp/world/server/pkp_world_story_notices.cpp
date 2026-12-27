@@ -12,6 +12,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
+#include "world/server/pkp_world_abilities.h"
 #include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_pc_lesson.h"
@@ -38,6 +39,7 @@ constexpr uint64_t kAskAgainNs = 250'000'000, kStandsNs = 5'000'000'000, kLongWa
 // that did not come to its end is played once more with the next press; then the town goes on without the naming, and at last without both.
 constexpr double kPressSeconds = 3.0, kWelcomeSeconds = 120.0;
 constexpr unsigned kFirstStarts = 2, kTownPresses = 4;
+constexpr double kLearnSeconds = 30.0;   // a learned move's event waits this long for another talk to end; then the move is learned without it
 
 struct Notice {
     unsigned slot = 0;
@@ -79,6 +81,7 @@ std::string text(const Notice& n) {
                    " with move " + std::to_string(n.a);
         case StoryNoticeKind::PcPage: return std::string("opened ") + (n.a ? "the shop" : "the challenges") + " at the computer";
         case StoryNoticeKind::Scene: return "gets scene " + std::to_string(n.a) + (n.b ? " about item " + std::to_string(n.b) : "");
+        case StoryNoticeKind::Learned: return "learned move " + std::to_string(n.a) + " from a meal";
     }
     return "notice " + std::to_string(static_cast<unsigned>(n.kind));
 }
@@ -93,6 +96,7 @@ const char* how(StoryNoticeKind kind) {
         case StoryNoticeKind::AbilityHit: return "used an ability on what the story waited for";
         case StoryNoticeKind::PcPage: return "opened the computer's page the story waited for";
         case StoryNoticeKind::Scene: return "did what the scene follows from";
+        case StoryNoticeKind::Learned: return "learned a move from a meal";
     }
     return "did what the story waited for";
 }
@@ -116,6 +120,7 @@ uint64_t poster(const Notice& n) {
         case StoryNoticeKind::Scene:
             if (of_town(n) || of_machine(n)) return L::kEventQueueAdd;
             return L::player_scene(n.a) ? L::kSceneQueue : 0;
+        case StoryNoticeKind::Learned: return n.a && n.a <= L::kMoveMaxId ? L::kMoveLearn : 0;
     }
     return 0;
 }
@@ -211,6 +216,24 @@ bool machine_talk(::Ctx* c, const Notice& n) {
     return true;
 }
 
+// The game's own move learn, for the whole world, with its event for the player who ate. An event that starts within a talk becomes a part of
+// it, with that talk's player, so it waits for the talk's end. The story only needs the move: it is learned in any case. False: not yet.
+bool learn_move(::Ctx* c, const Notice& n) {
+    const std::string taken = talks::taken();
+    const double waited = static_cast<double>(qpc::now_ns() - n.since_ns) / 1e9;
+    const bool here = actions::who_in(n.slot) == n.who;
+    if (here && !taken.empty() && waited < kLearnSeconds) return false;
+    const bool event = here && taken.empty();
+    const abilities::Learn result = abilities::learn(c, n.a, event);
+    if (result == abilities::Learn::Learned && event) story_players::involved(n.slot, how(n.kind));   // the event starts later, with this player as its own
+    NXLOG_I(kTag, "story notice: %s %s: %s after %.2f s%s%s", n.who.c_str(), text(n).c_str(),
+            result == abilities::Learn::Known ? "the world knows it already"
+            : result == abilities::Learn::Failed ? "the game's move learn left it UNLEARNED"
+            : event ? "learned for the world, its event is queued" : "learned for the world, without its event",
+            waited, event ? "" : ": ", event ? "" : here ? taken.c_str() : "the player has left");
+    return true;
+}
+
 void post(::Ctx* c, const Notice& n, uint64_t scheduler) {
     const uint64_t fn = g_base + poster(n), sp = guest::scratch(c, 0x200);
     const Cell at = cell(n.c);
@@ -224,6 +247,7 @@ void post(::Ctx* c, const Notice& n, uint64_t scheduler) {
         case StoryNoticeKind::Used: guest::call_n<4>(c, fn, {scheduler, n.a, n.b, n.c}, sp); break;
         case StoryNoticeKind::PcPage: guest::call_n<2>(c, fn, {scheduler, n.a & 1}, sp); break;
         case StoryNoticeKind::Scene: break;   // queue_scene
+        case StoryNoticeKind::Learned: break;   // learn_move
         case StoryNoticeKind::AbilityHit:
             if (!on_creature(n)) {
                 guest::call_n<3>(c, fn, {scheduler, n.a, n.c}, sp);
@@ -272,6 +296,7 @@ enum class Result { Posted, Wait };
 Result deliver(::Ctx* c, Notice& n, uint64_t gm, uint64_t scheduler) {
     if (of_town(n)) return town_event(c, n) ? Result::Posted : Result::Wait;
     if (of_machine(n)) return machine_talk(c, n) ? Result::Posted : Result::Wait;
+    if (n.kind == StoryNoticeKind::Learned) return learn_move(c, n) ? Result::Posted : Result::Wait;
     bool busy = false, no_creature = false, had = false;
     std::string records, why;
     // Its last command switches the machine over, not on: two players who press at once must not have it twice.
@@ -338,7 +363,8 @@ bool ours(uint32_t kind) {
         case StoryNoticeKind::Used:
         case StoryNoticeKind::AbilityHit:
         case StoryNoticeKind::PcPage: return true;
-        case StoryNoticeKind::Scene: break;
+        case StoryNoticeKind::Scene:
+        case StoryNoticeKind::Learned: break;
     }
     return false;
 }
@@ -386,8 +412,8 @@ void add(unsigned slot, const proto::Intent& in) {
         NXLOG_W(kTag, "story notice: %s %s is LOST: the game has no function for it here", actions::who_in(slot).c_str(), text(n).c_str());
         return;
     }
-    // The same hit or scene again while one still waits says nothing new.
-    if ((n.kind == StoryNoticeKind::AbilityHit || (n.kind == StoryNoticeKind::Scene && !of_town(n))) &&
+    // The same hit, move or scene again while one still waits says nothing new.
+    if ((n.kind == StoryNoticeKind::AbilityHit || n.kind == StoryNoticeKind::Learned || (n.kind == StoryNoticeKind::Scene && !of_town(n))) &&
         std::ranges::any_of(g_waiting, [&](const Notice& w) {
             return w.kind == n.kind && w.slot == n.slot && w.a == n.a && w.b == n.b && w.c == n.c;
         }))
@@ -462,7 +488,8 @@ void game_frame(::Ctx* c, bool stage_up) {
                          static_cast<double>(kStandsNs) / 1e9);
             continue;
         }
-        if ((!held || of_town(n)) && deliver(c, n, gm, scheduler) == Result::Posted) continue;
+        // A move is learned while the story is held, too: it is not told to the story, which looks the move up itself.
+        if ((!held || of_town(n) || n.kind == StoryNoticeKind::Learned) && deliver(c, n, gm, scheduler) == Result::Posted) continue;
         if (!n.long_said && now - n.since_ns > kLongWaitNs) {
             n.long_said = true;
             NXLOG_W(kTag, "story notice: %s %s STILL WAITS after %.0f s: %s", n.who.c_str(), text(n).c_str(), static_cast<double>(now - n.since_ns) / 1e9,

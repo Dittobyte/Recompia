@@ -665,13 +665,14 @@ bool camera_ray(float origin[3], float dir[3]) {
 uint32_t queue_intent(const proto::Intent& in) {
     State& s = st();
     proto::Intent copy = in;
-    copy.seq = ++s.seq;
+    {   // the number and the place in the queue together: some of the game's steps that ask for something run on other threads
+        std::lock_guard<std::mutex> lk(s.mu);
+        copy.seq = ++s.seq;
+        s.intents_out.push_back(copy);
+    }
     activity::intent(s.base, copy.seq);
-    std::lock_guard<std::mutex> lk(s.mu);
     trace::command(trace::client, "input", copy);
-    const uint32_t seq = copy.seq;
-    s.intents_out.push_back(std::move(copy));
-    return seq;
+    return copy.seq;
 }
 
 // Reliable delivery can precede the boot mount or travel Done. Only the served snapshot unlocks capture.

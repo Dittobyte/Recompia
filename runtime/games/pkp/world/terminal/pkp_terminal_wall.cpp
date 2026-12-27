@@ -541,6 +541,18 @@ extern "C" void pkp_client_selected(uint64_t address, uint8_t ability) {
     if (own && address == own + L::kPlayerAbility) input::notify_ability(ability);
 }
 
+// The step of a meal that teaches a move (client_move_learn_300.py). This player's own takes the host's arm, any other body's stays a visitor's.
+extern "C" bool pkp_client_own_meal(uint64_t player) {
+    return player && !g_owner_depth && st().base && tunnel::active() && players::in_slot(st().base, 0) == player;
+}
+
+// The host's arm would write the world's learned moves here. True: the server is asked to learn the move instead.
+extern "C" bool pkp_client_move_learned(uint64_t player, uint32_t move) {
+    if (!pkp_client_own_meal(player)) return false;
+    story_notices::learned(move);
+    return true;
+}
+
 // Scope one Leafage command: its first cell and, for a charged stronger Leafage, the four around it. The game picks the cells and builds the
 // part record and visitor message of each. Stop before the helper can also apply local terrain.
 struct LeafProbe {

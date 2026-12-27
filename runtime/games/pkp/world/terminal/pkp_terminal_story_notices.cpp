@@ -204,6 +204,12 @@ bool machine_pressed() {
     return true;
 }
 
+void learned(uint32_t move) {
+    proto::Intent in;
+    in.menu[1] = move;
+    send(in, StoryNoticeKind::Learned, "a meal taught a move");
+}
+
 void hit(::Ctx* c, uint64_t base, uint32_t chara) {
     const auto move = static_cast<uint8_t>(c->x[4]), kind = static_cast<uint8_t>(c->x[6]);
     const uint64_t attacker = c->x[1], own = players::in_slot(base, 0);
