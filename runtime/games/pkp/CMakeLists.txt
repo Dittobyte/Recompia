@@ -347,6 +347,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_tree_hits.cpp"
         "${_pkp}/world/server/pkp_world_story_notices.cpp"
         "${_pkp}/world/server/pkp_world_daily_finds.cpp"
+        "${_pkp}/world/server/pkp_world_dig_find.cpp"
         "${_pkp}/world/server/pkp_world_executor.cpp"
         "${_pkp}/world/server/pkp_world_inhale_trace.cpp"
         "${_pkp}/world/server/pkp_world_ability_credit.cpp"

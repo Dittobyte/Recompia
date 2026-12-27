@@ -699,6 +699,8 @@ constexpr uint64_t kAbilityHitMove = V300(0x11f99c, 0x11ab0c), kAbilityHitCreatu
                    kAbilityHitBlock = V300(0x11f974, 0x11aae4);
 // "An object was broken": kBrokenNotice(scheduler, u8 move, u16 the object).
 constexpr uint64_t kBrokenNotice = V300(0x148770, 0x1360f0);
+// "A find was dug out of a dig spot": kDugFindNotice(scheduler). The game posts it offline only.
+constexpr uint64_t kDugFindNotice = V300(0x1487f4, 0);
 constexpr uint8_t kLastMove = 0x3b, kNoStoryHit = 0x1b;   // w4's last value; the kind of hit (w6) that posts nothing
 // The contents notifier (scheduler, list, p3, p4), the single entry every notice post reaches (about 40 posting wrappers, 0x135680..0x1366e0
 // and the cell, drop and object posters): its queue insert runs the matcher 0x133020, which stores a record's queued bit in the save.
