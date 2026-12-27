@@ -60,6 +60,14 @@ constexpr std::array kWholes{
     Whole{L::kStoryCreatureNear, "has a creature nearby"},
 };
 
+// The creature requests' questions about where the player is, in the order server_request_near_300.py numbers them: the answer is w0 bit 0.
+constexpr std::array kRequestNears{
+    Whole{L::kRequestNearCreature, "stands near the creature of a request"},
+    Whole{L::kRequestNearBoth, "stands near a creature that stands near the one of a request"},
+    Whole{L::kRequestNearScene, "is near enough for the scene of a fulfilled request"},
+};
+constexpr size_t kNearScene = 2;
+
 // Conditions about what a player does, not where they stand: x0 the condition (u32 +8 what it asks for), x8 the answer's u32.
 struct Doing {
     uint64_t at;
@@ -78,6 +86,7 @@ bool g_asking = false;                    // one of the game's functions is bein
 std::map<Box, int> g_area;                // who was in it at the last look, -1 nobody
 std::map<std::pair<uint32_t, int>, int> g_near;   // creature data id and distance -> who was that near at the last look
 std::array<int, kWholes.size()> g_whole{-1, -1, -1, -1};
+std::array<int, kRequestNears.size()> g_request_near{-1, -1, -1};
 std::map<std::pair<uint32_t, uint32_t>, int> g_doing;       // condition and what it asks for -> who did it at the last look
 std::map<std::string, uint64_t> g_told;    // a question -> when its answer was last told in the log
 std::array<uint64_t, 5> g_count{};        // how often it was asked: the story's areas, the quests' areas, near a creature, the others, what they do
@@ -331,6 +340,37 @@ int on_whole(::Ctx* c, uint64_t, void* user) {
     return 1;
 }
 
+// The game's own function again for each player. True: answered here.
+bool on_request_near(::Ctx* c, unsigned which) {
+    if (!g_base || g_asking || which >= kRequestNears.size() || !kRequestNears[which].at) return false;
+    if (std::none_of(g_arrived.begin(), g_arrived.end(), [](const auto& arrived) { return arrived.load(); })) return false;
+    ++g_count[3];
+    const Whole& q = kRequestNears[which];
+    std::array<uint64_t, 4> args;
+    std::copy_n(c->x, args.size(), args.begin());
+    const bool telling = tell(q.what);
+    std::string seen;
+    int who = -1;
+    unsigned asked = 0, fit = 0;
+    first_who([&](unsigned slot) {
+        const bool yes = (guest::call_n<4>(c, g_base + q.at, args) & 1) != 0;
+        ++asked;
+        if (yes && ++fit == 1) who = static_cast<int>(slot);
+        if (telling) seen += " one at " + at_text(guest::rd<uint64_t>(players::manager(g_base) + L::kManagerPlayer)) + (yes ? " yes" : " no");
+        return yes && which != kNearScene;   // the scene's question is put to everyone, see below
+    });
+    if (telling) tell_answer(q.what, who, seen);
+    // A scene that asks for nobody's place is answered yes for everyone: that says nothing about whose it is.
+    if (which == kNearScene && who >= 0 && (fit < asked || asked == 1)) {
+        if (g_request_near[which] != who || g_owner != who)
+            NXLOG_I(kTag, "story: %s %s", actions::who_in(static_cast<unsigned>(who)).c_str(), q.what);
+        set_owner(who, q.what);
+    }
+    g_request_near[which] = who;
+    c->x[0] = who >= 0;
+    return true;
+}
+
 // The players' followers are on the game's lists of the members. Its own list holds what the story sent along: asked last, as it is.
 int on_doing(::Ctx* c, uint64_t, void* user) {
     if (!g_base || g_asking) return 0;
@@ -521,6 +561,7 @@ void stop() {
     g_area.clear();
     g_near.clear();
     g_whole.fill(-1);
+    g_request_near.fill(-1);
     {
         std::lock_guard<std::mutex> lk(g_ray_mu);
         g_rays = {};
@@ -607,6 +648,10 @@ namespace story_players = nxrt::games::pkp::world::server::story_players;
 extern "C" bool pkp_story_camera(::Ctx* c) {
     static_assert(story_players::kWholes[0].at == nxrt::games::pkp::layout::kStoryCamera);
     return story_players::on_whole(c, 0, const_cast<story_players::Whole*>(&story_players::kWholes[0])) != 0;
+}
+// The three questions of the creature requests about the player's place (server_request_near_300.py); true when it was answered here.
+extern "C" bool pkp_request_near(::Ctx* c, unsigned which) {
+    return story_players::on_request_near(c, which);
 }
 extern "C" void pkp_story_camera_vectors(::Ctx* c) {
     story_players::on_camera_vectors(c);

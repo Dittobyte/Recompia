@@ -793,6 +793,10 @@ constexpr uint64_t kStoryToPoint = V300(0x13d3c8, 0x12b108), kStoryPush = V300(0
 // instruction after its call in the story's area condition and in the quests' one; kPlayerNearCreature(w0 data id, s0 radius) -> bit 0;
 // two whole conditions (x0 the condition, x8 &u32 the answer); a record's run (x0 the run slot, + 0 its record).
 // The story's test whether its player looks at a target, and the place in it behind the two camera vectors (server_story_camera_300.py).
+// 3.0.0: the creature requests ask whether the player is near (server_request_near_300.py). Each answers in w0 bit 0:
+// (w0 creature, w1 part, w2 distance) near a creature, kind 66; (x0 &creature id, w1 creature, w2, w3 distances) with a creature at another,
+// kind 68; (x1 the request's entry) near enough for the scene a fulfilled request starts by itself.
+constexpr uint64_t kRequestNearCreature = V300(0x68f6c0, 0), kRequestNearBoth = V300(0x68f9c0, 0), kRequestNearScene = V300(0x68c214, 0);
 constexpr uint64_t kStoryCamera = V300(0x13c7d4, 0), kStoryCameraVectors = V300(0x13c870, 0);
 // The points the story's records name (test bridge): the groups at *(GM + kStoryPointGroups), then kStoryPoint(group row + kStoryPointGroupRow,
 // w1 point, x2 &x, x3 &y, x4 &z, x5 &u8) -> bit 0 it exists; x, y, z are cells. s16 kStoryPointGroupStage below 0: no such group.
