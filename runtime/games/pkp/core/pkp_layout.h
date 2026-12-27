@@ -549,6 +549,12 @@ constexpr uint64_t kStoryHatVisitorCheck = V300(0x127524, 0);
 // (0x5fa240); mode 2 closes the stored tip and clears it (tail call 0x5fa260(W)); getter 0x5fa258. pkp_coop_tutorials.cpp owns it in
 // a session; story record 1 leaves it out of the copy.
 constexpr uint64_t kEffectTipId = 0x18e;
+// W + these split the record for kSharedRegions. All of it is the world's and written by the server's story alone, except the waiting tip
+// (each game's own), and two things the server counts down for itself and a visitor's game never reads: the story's wild creatures
+// (kEffectWildPop..kEffectMovable, ten rows of 16 bytes with a float timer) and the story's timers (kEffectTimers).
+// kEffectMovable: the object the story lets players move with Strength although it is not one of the heavy ones: u16 its part (0 none),
+// then two u8 rules for turning it and putting it down. The game asks when an object is grabbed and again when it is put down.
+constexpr uint64_t kEffectWildPop = 0xb4, kEffectMovable = 0x154, kEffectTipEnd = kEffectTipId + 2, kEffectTimers = 0x1c4;
 // CMNDAT m_story (R+0x4a26a0) +0x12c m_charaTownFlag and +0xc40 m_targetStageForEnableMoveStage (u8 per chara index, raw 0x400 each),
 // +0x2c m_storyStageUniqueFlag (8 bytes per stage 0..31); the hint-group flags (128 group bits).
 constexpr uint64_t kSaveTownFlags = V300(0x4aecd0ull, 0x4a27ccull), kSaveTownTargets = V300(0x4af7e4ull, 0x4a32e0ull);
@@ -2006,7 +2012,10 @@ inline constexpr SharedRegion kSharedRegions[] = {
     {kProfessorTalk, kProfessorTalkEnd, "the professor's story talk", true},
     {V300(0x987c60u, 0x9659a0u), V300(0x98e8c0u, 0x96c600u), "quests (27 KB, PLAN 14; rounded up)"},
 #if PKP_GAME_BUILD == 300
-    {kStoryFlags, kStoryFlagsEnd, "story flags set by quests", true},   // a creature's story accessory hangs on one
+    // What the story sets for the world. A creature's story accessory hangs on the first byte.
+    {kStoryFlags, kSaveEffectRecord + kEffectWildPop, "story settings: flags, creatures' work and rest", true},
+    {kSaveEffectRecord + kEffectMovable, kSaveEffectRecord + kEffectTipId, "story settings: movable object, light, mood, work, weather", true},
+    {kSaveEffectRecord + kEffectTipEnd, kSaveEffectRecord + kEffectTimers, "story settings: music, effects, presents", true},
 #endif
 #if PKP_GAME_BUILD == 300
     {0xa310e0u, 0xa54360u, "gimmicks, growth"},   // the players' home between comes with the game's own event

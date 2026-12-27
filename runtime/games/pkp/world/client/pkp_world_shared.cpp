@@ -106,6 +106,15 @@ void draw_story_hat(::Ctx* c, uint64_t root, uint32_t at, size_t n, uint8_t was)
     }
 }
 
+// The object the story lets players move with Strength (L::kEffectMovable), for the log: its part, then the rules for turning it and putting it down.
+uint32_t story_movable(uint64_t root) { return guest::rd<uint32_t>(root + L::kSaveEffectRecord + L::kEffectMovable); }
+
+std::string movable_text(uint32_t v) {
+    char t[64];
+    std::snprintf(t, sizeof t, "part %u (0 = none), rules %u %u", v & 0xffff, v >> 16 & 0xff, v >> 24);
+    return t;
+}
+
 // The counts of today's challenges a run moves, for the log; before the run is written.
 std::string daily_counts(uint64_t root, const proto::FieldRun& r) {
     std::string out;
@@ -129,6 +138,7 @@ void apply_fields(::Ctx* c, uint64_t root, const proto::FieldDelta& d) {
     size_t bytes = 0, bad = 0;
     std::string chal, daily;
     char t[48];
+    const uint32_t movable_was = story_movable(root);
     for (const proto::FieldRun& r : d.runs) {
         if (!in_shared(r.at, r.bytes.size())) {
             ++bad;
@@ -170,6 +180,8 @@ void apply_fields(::Ctx* c, uint64_t root, const proto::FieldDelta& d) {
     }
     ++g_deltas;
     g_last_field_seq = d.seq;
+    if (const uint32_t now = story_movable(root); L::kStoryFlags != 0 && now != movable_was)
+        NXLOG_I(kTag, "shared: the story lets players move %s, before %s", movable_text(now).c_str(), movable_text(movable_was).c_str());
     g_runs += d.runs.size();
     g_bytes += bytes;
     // A live delta comes every scan with changes: logged when it is a catch-up, changes a challenge or a daily count or refuses a run, else the first 20 and every 100th.
@@ -257,6 +269,7 @@ void game_frame(::Ctx* c, bool stage_up, int member, ApplyPP& apply_pp) {
         fill_host_copies(root);
         draw_worn(L::kWorn, L::kCharaCount * L::kWornSize);   // creatures made before their host's copy stood
         if (L::kStoryFlags != 0) NXLOG_I(kTag, "shared: the world is up: story flags are 0x%x", guest::rd<uint8_t>(root + L::kStoryFlags));
+        if (L::kStoryFlags != 0) NXLOG_I(kTag, "shared: the world is up: the story lets players move %s", movable_text(story_movable(root)).c_str());
     }
     g_was_up = true;
     if (pp && member >= 0 && static_cast<unsigned>(member) < players::kSlots && own_player::placed()) {
