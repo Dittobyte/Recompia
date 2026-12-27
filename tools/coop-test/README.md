@@ -30,6 +30,31 @@ def run(run):
     return {"saw": line}                                 # goes into result.json
 ```
 
+Bringing the world to a situation, with `run.server.call(method, ...)`. The server does it with the game's own functions:
+
+| Call | What it does |
+|---|---|
+| `quest.list`, `all=True` | The quests that wait to start, for their time, or to end; with `all` the state of every quest past its first (2 timed, 3 open, 4 done) |
+| `quest.get`, `quest=15` | One quest: state, met, and the list it waits in |
+| `quest.met`, `quest=15` | Its condition holds. The game moves it on within a moment, with effects and follow-ups |
+| `quest.start`, `quest=26, state=3` | Opens a quest that no list has (2: as a timed one) |
+| `quest.state`, `quest=29, state=4` | Writes the record alone, with no effects. The lists follow at the next area load |
+| `save.read`, `offset=0, count=16` | Bytes of the live save, as hex |
+| `tp`, `slot=1, x=, y=, z=` | Moves a player |
+| `bag.give`, `slot=1, item=, count=` | Puts an item in a player's bag |
+| `time.freeze`, `hour=6.5`; `weather`, `id=1` | Time of day; weather |
+
+`quest.list`, `quest.get` and `save.read` also work on a player (`run.players[0].call`): compare them to see what a player was not told. Areas, abilities and the calendar are console commands: `travel`, `abilities`, `clock` (`help` lists all).
+
+## Edits of the game's code
+
+`coop_programs.py` brings the checkout's edit scripts (`recomp/games/pkp/server_*.py`, `client_*.py`, `visitor_*.py`, and their list in `pkp_coop.py`) into the installation and builds its two co-op programs with the installation's own builder. When an edit calls a new function of the runtime, add its name to `game-build/src/recompia_*_rt.exports`, build the DLLs and give their folder with `--runtimes`. A changed hook list (`main.sites`) changes `pkp.exe` too and takes a whole set up.
+
+```powershell
+python tools\coop-test\coop_programs.py --runtimes <build folder>   # uses COOP_TEST_GAME
+python tools\coop-test\coop_programs.py --drop-lift   # gives back the space of the lifted sources it keeps
+```
+
 ## Second player for co-op tests
 
 `companion.py` starts the real co-op client without a picture and plays it through the test bridge, with controller input only. The server and player 1 see an ordinary player. Two rendered games do not fit in memory; one of them and this do (about 4.7 GiB). Windows, Python 3 and a developer build (`NXRT_TESTTOOLS`) only. Player 1 is always on screen, and a run with the companion earns no gate credit.

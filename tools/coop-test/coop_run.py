@@ -304,7 +304,7 @@ class CoopRun:
                 problems.append(str(e))
                 self.server.p.kill()
                 self.server.p.wait(10)
-            self.exit_codes["server"] = self.server.p.returncode
+            self.exit_codes["server"] = None if self.quick and clean else self.server.p.returncode
             if self.server.b:
                 self.server.b.close()
         self.seconds["close"] = round(time.time() - t, 1)
