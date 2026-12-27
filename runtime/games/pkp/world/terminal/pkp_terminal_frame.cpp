@@ -579,7 +579,7 @@ int on_creature_ai(::Ctx*, uint64_t, void*) {
 // #1539, for the log: which places the visitor's copy has at the cell of a part that goes, which the game would have cleared. Looking
 // through all records takes a moment, so at most kComfortLooks times a second and kComfortLines lines.
 void log_comfort_places(uint16_t part, uint64_t cell, uint64_t arg) {
-    constexpr uint32_t kComfortLooks = 100, kComfortLines = 60;
+    constexpr uint32_t kComfortLooks = 10, kComfortLines = 60;
     static std::mutex mu;
     static uint64_t second = 0, left_out = 0;
     static uint32_t looks = 0, lines = 0;
