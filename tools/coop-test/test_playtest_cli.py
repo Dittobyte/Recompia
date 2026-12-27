@@ -232,6 +232,157 @@ class PlaytestCliAndFourPlayerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 coop_run.CoopRun(game, seed, players=0, join=False, experimental_four_players="yes")  # type: ignore[arg-type]
 
+    def test_cases_accepts_known_per_kind_settings_and_preserves_documented_input(self) -> None:
+        known_cases = [
+            {
+                "name": "world-custom",
+                "kind": "world",
+                "area": 0,
+                "resources": ["clock"],
+                "read_only": False,
+                "settle": 0,
+                "observe": 15.5,
+            },
+            {
+                "name": "move-custom",
+                "kind": "movement",
+                "area": 1,
+                "resources": ["npc"],
+                "read_only": True,
+                "seconds": 30,
+            },
+            {
+                "name": "quest-214",
+                "kind": "quest",
+                "area": 2,
+                "quest": 214,
+                "resources": ["quest"],
+                "read_only": False,
+                "settle": 5,
+                "why_timeout": 20,
+                "tp_timeout": 12,
+                "walk_timeout": 25,
+            },
+        ]
+        loaded = playtest.load_cases(cases_arg=json.dumps(known_cases))
+        self.assertEqual(loaded, known_cases)
+
+        # Documented minimal README input still loads cleanly with normalized resources.
+        documented = [
+            {"name": "world", "kind": "world", "area": 0},
+            {"name": "movement", "kind": "movement", "area": 0},
+            {"name": "quest-214", "kind": "quest", "area": 2, "quest": 214, "resources": ["quest"]},
+        ]
+        loaded_doc = playtest.load_cases(cases_arg=json.dumps(documented))
+        self.assertEqual(
+            loaded_doc,
+            [
+                {"name": "world", "kind": "world", "area": 0, "resources": []},
+                {"name": "movement", "kind": "movement", "area": 0, "resources": []},
+                {"name": "quest-214", "kind": "quest", "area": 2, "quest": 214, "resources": ["quest"]},
+            ],
+        )
+
+        with tempfile.TemporaryDirectory(prefix="test-playtest-known-") as tmp:
+            path = os.path.join(tmp, "cases.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(known_cases, f)
+            fake_payload = {"scope": playtest.SCOPE, "ok": True, "exit_code": 0, "rows": []}
+            with mock.patch.object(playtest, "run_suite", return_value=(fake_payload, "OK", 0)) as run_mock:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc = playtest.main(["--game", "g", "--seed", "s", "--cases", path])
+            self.assertEqual(rc, 0)
+            self.assertEqual(run_mock.call_args.args[2], known_cases)
+
+    def test_cases_rejects_misspelled_unknown_and_invalid_options_before_launch(self) -> None:
+        typo_cases = [
+            ({"name": "w", "kind": "world", "area": 0, "observe_s": 5}, "observe_s", "did you mean 'observe'?"),
+            ({"name": "m", "kind": "movement", "area": 0, "movement_seconds": 30}, "movement_seconds", "did you mean 'seconds'?"),
+            ({"name": "q", "kind": "quest", "area": 2, "quest": 214, "walk_timeout_s": 15}, "walk_timeout_s", "did you mean 'walk_timeout'?"),
+            ({"name": "w", "kind": "world", "area": 0, "seconds": 10}, "seconds", "allowed keys:"),
+            ({"name": "m", "kind": "movement", "area": 0, "observe": 10}, "observe", "allowed keys:"),
+            ({"name": "m", "kind": "movement", "area": 0, "settle": 5}, "settle", "allowed keys:"),
+            ({"name": "q", "kind": "quest", "area": 2, "quest": 214, "observe": 10}, "observe", "allowed keys:"),
+            ({"name": "w", "kind": "world", "area": 0, "fast": True}, "fast", "allowed keys:"),
+        ]
+        for bad_case, bad_key, expected_hint in typo_cases:
+            with self.assertRaises(ValueError, msg=f"should reject {bad_case!r}") as cm:
+                playtest.load_cases(cases_arg=json.dumps([bad_case]))
+            msg = str(cm.exception)
+            self.assertIn(bad_key, msg)
+            self.assertIn(expected_hint, msg)
+            self.assertIn("allowed keys:", msg)
+
+        # Invalid values for known per-kind settings are also rejected before launch.
+        for bad_val_case in (
+            {"name": "w", "kind": "world", "area": 0, "observe": 0},
+            {"name": "w", "kind": "world", "area": 0, "settle": -1},
+            {"name": "m", "kind": "movement", "area": 0, "seconds": 0},
+            {"name": "q", "kind": "quest", "area": 2, "quest": 0},
+            {"name": "q", "kind": "quest", "area": 2, "quest": 214, "walk_timeout": "fast"},
+        ):
+            with self.assertRaises(ValueError, msg=f"should reject {bad_val_case!r}"):
+                playtest.load_cases(cases_arg=json.dumps([bad_val_case]))
+        with self.assertRaises(ValueError):
+            playtest.load_cases(quest=0)
+
+        # CLI fails before calling run_suite and prints the helpful error to stderr.
+        bad_json = json.dumps([{"name": "w", "kind": "world", "area": 0, "observe_s": 5}])
+        err = io.StringIO()
+        with mock.patch.object(playtest, "run_suite") as run_mock:
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                playtest.main(["--game", "g", "--seed", "s", "--cases", bad_json])
+        self.assertEqual(cm.exception.code, 2)
+        run_mock.assert_not_called()
+        self.assertIn("observe_s", err.getvalue())
+        self.assertIn("did you mean 'observe'?", err.getvalue())
+
+        # Direct run_suite with real bot_probe runner (run_case_fn=None) rejects before find_bot/preflight.
+        harness = _FakeHarness()
+        with self.assertRaises(ValueError):
+            playtest.run_suite(
+                "fake-game", "fake-seed",
+                [{"name": "w", "kind": "world", "area": 0, "observe_s": 5}],
+                preflight_fn=lambda _: self.fail("preflight should not run"),
+                find_bot_fn=lambda *_: self.fail("find_bot should not run"),
+                run_cls=harness.make_run_cls(), bot_cls=harness.make_bot_cls(),
+            )
+        self.assertEqual(len(harness.runs), 0)
+
+    def test_unknown_cli_flags_rejected_before_launch(self) -> None:
+        for flag in ("--observe", "--unknown-flag"):
+            err = io.StringIO()
+            with mock.patch.object(playtest, "run_suite") as run_mock:
+                with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                    playtest.main(["--game", "g", "--seed", "s", flag])
+            self.assertEqual(cm.exception.code, 2)
+            run_mock.assert_not_called()
+            self.assertIn("unrecognized arguments", err.getvalue())
+            self.assertIn(flag, err.getvalue())
+
+    def test_internal_test_doubles_with_custom_run_case_fn_unchanged(self) -> None:
+        harness = _FakeHarness()
+        seen: list[dict[str, Any]] = []
+
+        def custom_runner(server: Any, bot: Any, slot: int, case: dict[str, Any]) -> dict[str, Any]:
+            seen.append(case)
+            return {"status": "observed", "reason": "", "evidence": {"custom": case.get("custom_double_key")}}
+
+        payload, _, code = playtest.run_suite(
+            "fake-game",
+            "fake-seed",
+            [{"name": "w", "kind": "world", "area": 0, "custom_double_key": "ok"}],
+            preflight_fn=lambda _: 16.0,
+            find_bot_fn=lambda *_: "fake-bot.exe",
+            run_cls=harness.make_run_cls(),
+            bot_cls=harness.make_bot_cls(),
+            run_case_fn=custom_runner,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0]["custom_double_key"], "ok")
+        self.assertEqual(payload["rows"][0]["evidence"], {"custom": "ok"})
+
 
 if __name__ == "__main__":
     unittest.main()

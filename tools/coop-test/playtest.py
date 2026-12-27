@@ -15,6 +15,7 @@ import argparse
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import difflib
 import json
 import math
 import os
@@ -28,6 +29,7 @@ import traceback
 from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bot_cases  # noqa: E402
 from bot_client import MIN_PHYS_GIB, BotProcess, find_bot, preflight  # noqa: E402
 import bot_probe  # noqa: E402
 from companion import BridgeError, Failure  # noqa: E402
@@ -37,6 +39,12 @@ import playtest_schedule  # noqa: E402
 
 SCOPE = "server side only, uncalibrated evidence"
 VALID_KINDS = playtest_schedule.KNOWN_KINDS
+_SCHEDULE_CASE_KEYS = frozenset({"name", "kind", "area", "resources", "read_only"})
+ALLOWED_CASE_KEYS: dict[str, frozenset[str]] = {
+    "world": _SCHEDULE_CASE_KEYS | frozenset({"settle", "observe"}),
+    "movement": _SCHEDULE_CASE_KEYS | frozenset({"seconds"}),
+    "quest": _SCHEDULE_CASE_KEYS | frozenset({"quest", "settle", "why_timeout", "tp_timeout", "walk_timeout"}),
+}
 VALID_STATUSES = frozenset({"observed", "failed", "not reachable", "tool fault"})
 BOT_PATH, BOT_RADIUS, BOT_SPEED, BOT_INIT_CMDS = "line", 300.0, 150.0, ("still",)
 _SAFE_DIR = re.compile(r"[^A-Za-z0-9._-]+")
@@ -100,6 +108,31 @@ def validate_case(raw: Any, index: int = 0) -> dict[str, Any]:
     return playtest_schedule.validate_case(raw, index, allowed_kinds=VALID_KINDS, copy=True)
 
 
+def _validate_case_options(cases: Sequence[dict[str, Any]]) -> None:
+    """Validate per-kind supported keys and bot_cases option values before launch."""
+    for idx, case in enumerate(cases):
+        kind = case["kind"]
+        name = case["name"]
+        allowed = ALLOWED_CASE_KEYS.get(kind)
+        if allowed is None:
+            raise ValueError(f"case[{idx}] ({name!r}): unsupported kind {kind!r}")
+        unknown = sorted(set(case) - allowed)
+        if unknown:
+            sorted_allowed = sorted(allowed)
+            parts: list[str] = []
+            for key in unknown:
+                matches = difflib.get_close_matches(key, sorted_allowed, n=1, cutoff=0.6)
+                parts.append(f"{key!r} (did you mean {matches[0]!r}?)" if matches else repr(key))
+            raise ValueError(
+                f"case[{idx}] ({name!r}): unknown option(s) for {kind!r} case: {', '.join(parts)}; "
+                f"allowed keys: {', '.join(sorted_allowed)}"
+            )
+        try:
+            bot_cases.validate_case_args(case)
+        except Failure as exc:
+            raise ValueError(f"case[{idx}] ({name!r}): {exc}") from exc
+
+
 def load_cases(cases_arg: str | None = None, quest: int | None = None, area: int | None = None) -> list[dict[str, Any]]:
     """Build the validated list of cases from CLI arguments."""
     if cases_arg is not None:
@@ -116,13 +149,17 @@ def load_cases(cases_arg: str | None = None, quest: int | None = None, area: int
             raise ValueError(f"--cases must be a JSON list (or path to one): {exc}") from exc
         if not isinstance(parsed, list) or not parsed:
             raise ValueError("--cases must be a non-empty JSON list of case objects")
-        return playtest_schedule.validate_cases(parsed, allowed_kinds=VALID_KINDS, copy=True, allow_empty=False)
+        validated = playtest_schedule.validate_cases(parsed, allowed_kinds=VALID_KINDS, copy=True, allow_empty=False)
+        _validate_case_options(validated)
+        return validated
 
     if quest is not None:
-        return [validate_case({
+        cases = [validate_case({
             "name": f"quest-{quest}", "kind": "quest", "area": 0 if area is None else area,
             "quest": quest, "resources": ["quest"],
         })]
+        _validate_case_options(cases)
+        return cases
     if area is not None:
         return playtest_schedule.validate_cases([
             {"name": "world", "kind": "world", "area": area, "resources": []},
@@ -492,6 +529,8 @@ def run_suite(
     """Execute the full playtest suite and return (machine_json, table_text, exit_code)."""
     playtest_schedule.validate_players(players, allow_four=experimental_four_players)
     validated = playtest_schedule.validate_cases(cases, allowed_kinds=VALID_KINDS, copy=True, allow_empty=False)
+    if run_case_fn is None:
+        _validate_case_options(validated)
 
     top_error: str | None = None
     bot_exe: str | None = None
