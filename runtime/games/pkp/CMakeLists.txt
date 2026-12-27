@@ -226,6 +226,7 @@ if(TARGET nxrt_gfx)
             "${_pkp}/test/pkp_taa_probe.cpp"
             "${_pkp}/test/pkp_test_bridge.cpp"
             "${_pkp}/test/pkp_test_bridge_probes.cpp"
+            "${_pkp}/test/pkp_test_bridge_quests.cpp"
             "${_pkp}/test/pkp_touch_probe.cpp"
             "${_pkp}/test/pkp_ws_probe.cpp"
             "${_pkp}/test/pkp_ws_world_probe.cpp"
@@ -400,6 +401,7 @@ if(TARGET nxrt_gfx)
         target_sources(nxrt_game_pkp_server PRIVATE
             "${_pkp}/test/pkp_test_bridge.cpp"
             "${_pkp}/test/pkp_test_bridge_probes.cpp"
+            "${_pkp}/test/pkp_test_bridge_quests.cpp"
             "${_pkp}/ui/pkp_screens.cpp")
         target_include_directories(nxrt_game_pkp_server PRIVATE "${_rt}/src/net")
     endif()
@@ -561,7 +563,8 @@ if(TARGET nxrt_gfx)
     if(NXRT_TESTTOOLS)
         target_sources(nxrt_game_pkp_terminal PRIVATE
             "${_pkp}/test/pkp_test_bridge.cpp"
-            "${_pkp}/test/pkp_test_bridge_probes.cpp")
+            "${_pkp}/test/pkp_test_bridge_probes.cpp"
+            "${_pkp}/test/pkp_test_bridge_quests.cpp")
         target_include_directories(nxrt_game_pkp_terminal PRIVATE "${_rt}/src/net")
     endif()
     if(PKP_RELEASE)

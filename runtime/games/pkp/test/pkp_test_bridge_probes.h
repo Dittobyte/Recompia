@@ -46,4 +46,9 @@ std::string slots_json(const Slots& slots) {
 bool dispatch_probe(::Ctx* c, uint64_t base, const Role& role, const std::string& method, const std::string& line, bool* ok_out,
                     std::string* reply_out);
 
+// The same for quest.list {all}, quest.get {quest}, save.read {offset, count}, and on the server quest.met {quest}, quest.start {quest, state} and
+// quest.state {quest, state} (pkp_test_bridge_quests.cpp).
+bool dispatch_quests(::Ctx* c, uint64_t base, const Role& role, const std::string& method, const std::string& line, bool* ok_out,
+                     std::string* reply_out);
+
 }  // namespace nxrt::games::pkp::test_bridge

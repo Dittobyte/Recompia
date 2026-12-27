@@ -682,6 +682,11 @@ constexpr uint64_t kStoryLeash = V300(0x6f0, 0x6f0), kLeashOn = 0x12;
 constexpr uint64_t kLaneEvent = V300(0x2bdb70, 0x2946d0), kQuestsWaitMarks = 0x6eb;
 constexpr uint64_t kQuestTypes = V300(0x1d9, 0x1a2) * 8;   // the table's offset in the manager (kTables)
 constexpr uint32_t kQuestListMost = 40;
+// The writers of a quest's record: kQuestStateSet(story, id, state 1..4), kQuestMetSet(story, id, 1 met | 0). The quest tick's steps, with
+// its lists (GM + kGmStoryPumpOff) in x0: kQuestStart(lists, id) state 2 and into the timed list; kQuestOpen(lists, id) what its opening
+// does, state 3 and into the list to end. Neither looks whether the quest is in a list already.
+constexpr uint64_t kQuestStateSet = V300(0x6474e0, 0x5d865c), kQuestMetSet = V300(0x647680, 0x5d8774);
+constexpr uint64_t kQuestStart = V300(0x12b990, 0x11bc60), kQuestOpen = V300(0x12ba6c, 0x11bd3c);
 // "An ability hit a creature": kAbilityHitNotice(scheduler, u8 move, bit 0 a flag, &u16 the creature's actor id). Posts nothing while the
 // u32 at scheduler + kAbilityHitPause is set. The hit function kAbilityActorHit posts it when the target's kActorTakesHit says yes and its
 // kActorCreature is not null; the id is that one's kPlayerActorId. An attacker's kActorOfAttacker is the actor behind it.

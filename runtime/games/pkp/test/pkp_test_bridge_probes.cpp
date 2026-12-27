@@ -500,6 +500,7 @@ void probes_game_frame(::Ctx* c, uint64_t base) {
 
 bool dispatch_probe(::Ctx* c, uint64_t base, const Role& role, const std::string& method, const std::string& line, bool* ok_out,
                     std::string* reply_out) {
+    if (dispatch_quests(c, base, role, method, line, ok_out, reply_out)) return true;
     if (method == "pos") {
         int64_t slot = 0;
         field_int(line, "slot", &slot);
