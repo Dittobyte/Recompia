@@ -276,9 +276,9 @@ class CoopRun:
             who = self.known[n]
             me = Companion(os.path.join(self.folder, f"player{n + 1}"))
             self.players.append(me)
-        self._starts.append(argparse.Namespace(
-            game=self.game, identity=None, player=who, name=who["name"], uid=who["uuid"], connect=f"127.0.0.1:{self.server.port}",
-            password="", bridge=free_port(), max_seconds=self.max_seconds, timeout=150))
+            self._starts.append(argparse.Namespace(
+                game=self.game, identity=None, player=who, name=who["name"], uid=who["uuid"], connect=f"127.0.0.1:{self.server.port}",
+                password="", bridge=free_port(), max_seconds=self.max_seconds, timeout=150))
         me.start(self._starts[n])
         return me
 
