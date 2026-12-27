@@ -3707,6 +3707,9 @@ constexpr uint64_t kFindSaveFirst = V300(0x13ff004, 0x13d3344), kFindSaveSecond 
 constexpr uint64_t kFindSaveItem = 6, kFindSaveCount = 8;
 // Of a find: kFindRenew another recipe when its own is known, kFindTake gives what is in it, kFindRemove (not while this game's player takes
 // it), kFindHold(find, u8 member, 1 take / 0 give back). kFindCount(second kind) counts one; kFindTell(*(main + kFindTold), second kind).
+// Item-get event for an ordinary find. With no callback the event presents the reward without giving it again.
+constexpr uint64_t kFindPresent = V300(0x4b11dc, 0);
+constexpr uint32_t kFindNoCallback = 0xff, kFindPresentSource = 7;
 constexpr uint64_t kFindRenew = V300(0xa59994, 0x98ef34), kFindTake = V300(0xa59e50, 0x98f3f0), kFindRemove = V300(0xa5a1f0, 0x98f790), kFindHold = V300(0xacc7c, 0xa42d8);
 constexpr uint64_t kFindCount = V300(0xa5b744, 0x990ce4), kFindTell = V300(0x6bcca0, 0x642a80), kFindTold = M(0x36e8070);
 constexpr unsigned kItemCategoryRecipe = 0xf, kItemCategoryRecipeSet = 0x15;   // of kItemCategory

@@ -844,7 +844,7 @@ struct Prompt {
 };
 
 enum class CueKind : uint8_t { Effect = 1, Sound = 2, Animate = 3, Banner = 4, Camera = 5, Fade = 6, AbilitySync = 7,
-    ItemGot = 8,             // the game's own pickup message: id the item, actor_id how many, at[0] 1 = the world's first
+    ItemGot = 8,             // the game's own pickup message: id the item, actor_id how many, at[0] 1 = the world's first, at[1] daily find row + 1 or zero
     Hint = 9, HintEnd = 10,     // the game's own hint: id the tip, actor_id for how long (0: until HintEnd)
     PcLesson = 11,              // the only entries the computer's menu has left: id kLesson bits, 0 = all are there
     StoryPush = 12 };           // the story pushes this player back: id the game's mode of it
