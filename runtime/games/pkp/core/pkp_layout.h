@@ -3598,14 +3598,16 @@ constexpr uint64_t kTradeMark = V300(0x41, 0), kTradeWareSent = V300(4, 3);   //
 // The native specialty check takes a pointer to the actor id and the specialty number.
 constexpr uint64_t kActorHasSpecialty = V300(0x2acc20, 0);
 constexpr uint32_t kTradeSpecialty = 12;
-// Why a creature that can trade does not open its stand; only read, for the log. kMaySell(&u16 actor id, room 0, 1, 0) -> bit 0: the game lets
-// it, asked as its shop activity asks. Its reasons are among these: + kStandWait f32 s of the stand part, over at 0; in kTrades' record
-// + kTradeSoldOut u8, + kTradeCount2 u8, + kTradeStamp u32 and + kTradeStopped u8 (names likely); the state byte + kActivityHold = 6.
+// Why a creature that can trade does not open its stand; only read, for the log. kMaySell(&u16 actor id, room, w2, w3) -> bit 0: the game lets
+// it. (0, 1, 0) is how the game asks before it picks the shop activity; its choice inside a building asks (room, 0, 2 or 3), which counts other
+// wares and with a room also asks about the room. Its reasons are among these: + kStandWait f32 s of the stand part, over at 0 (w2 = 1 only); in
+// kTrades' record + kTradeSoldOut u8, + kTradeCount2 u8, + kTradeStamp u32 and + kTradeStopped u8 (names likely); 6 in the state byte + kActivityHold.
 // The control block (kActivityControl): + kControlJob u16 and its u8 + kControlJobMode, + kControlSkipSearch u8 no search for a room, and
 // + kControlRooms 2 x u8 the rooms it found. Save root + kRoomPlan + chara * kRoomPlanSize: where it is and wants to be, + kRoomPlanRoom u32,
 // + kRoomPlanKind u8 (2 or 3: in a room), + kRoomPlanWant and + kRoomPlanWant2 u8. Activity kActivityShop keeps the stand, kActivityEnter
 // goes into the building first.
 constexpr uint64_t kMaySell = V300(0x4b6e0, 0), kStandWait = V300(0x18, 0);
+constexpr uint64_t kMaySellInside[] = {2, 3};
 constexpr uint64_t kTradeSoldOut = V300(0x32, 0), kTradeCount2 = V300(0x33, 0), kTradeStamp = V300(0x34, 0), kTradeStopped = V300(0x40, 0);
 constexpr uint64_t kActivityHold = V300(0xda0, 0), kControlJob = V300(0x366, 0), kControlJobMode = V300(0x36c, 0);
 constexpr uint64_t kControlSkipSearch = V300(0x716, 0), kControlRooms = V300(0x717, 0);
