@@ -797,6 +797,8 @@ constexpr uint64_t kStoryPoint = V300(0x17c514, 0), kStoryPointGroups = 0xe0, kS
 constexpr uint64_t kPlayerCell = V300(0x1277c4, 0x117838), kStoryAreaCell = V300(0x13c018, 0x129d54), kQuestAreaCell = V300(0x12cb2c, 0x11cdec);
 constexpr uint64_t kPlayerNearCreature = V300(0x11ed94, 0x1106f0), kStoryInYard = V300(0x13a334, 0x1280b4), kStoryThingNear = V300(0x13ad6c, 0x128aa4), kStoryRecordRun = V300(0x143860, 0x131200);
 constexpr uint32_t kCondPlayerInArea = 0xbb8, kCondPlayerNear = 0xc80;
+constexpr uint32_t kCondRecordDone = 1;         // [1, negate, record id]: that record of the same content is done
+constexpr uint32_t kCondDugFind = 0x5aa;        // "something was dug up out of a dig spot"
 // Two more whole conditions: the creature with data id u32 +8, or one with the specialty u32 +8, follows the player of this process. Both
 // read the party list kPartyOwnList.
 constexpr uint64_t kStoryFollowed = V300(0x139620, 0x1273a0), kStoryFollowedBySkill = V300(0x139700, 0x127480);
@@ -1603,6 +1605,7 @@ constexpr uint32_t kUnlockBuried = 0xf;
 constexpr uint64_t kSpots = 0x820, kSpotSize = 10, kSpotGlow = 2, kSpotStage = 4, kSpotKey = 6, kSpotValid = 8;
 constexpr uint32_t kSpotCount = 19;
 constexpr uint64_t kSpotFound = V300(0x75f7b4ull, 0x7416ccull), kSpotCell = M(0xa169fc), kGlowKill = M(0x95c18);
+constexpr uint64_t kSpotBuild = M(0xa48200);   // (RM): places every story spot of this area not yet dug up whose quest is closed
 constexpr uint16_t kGlowNone = 0x401;
 // The drop manager: *(GM + kDropManager). Runtime entries of kDropEntrySize: the important list at + kDropImportant (kDropImportantCount),
 // the normal list at + kDropNormal (kDropNormalCount); entry +0 -> its save element (+kDropElemItem u32 item word, +kDropElemCount u8,
