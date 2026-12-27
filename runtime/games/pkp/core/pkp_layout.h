@@ -2601,7 +2601,9 @@ constexpr uint64_t kFigureLook = V300(0x2a20, 0x2800);                 // kind 3
 constexpr uint64_t kFigureStageStep = V300(0xc36c4, 0xb98b0);  // (*kPreviewModelMgr, dt): loads, makes and takes away the figure or thing a screen shows
 constexpr uint64_t kManagerKind4 = V300(0x468ull, 0x260ull);               // PM +: 5 kind-4 extra actor slots
 constexpr unsigned kManagerKind4Count = 5;
-constexpr uint64_t kManagerKind5 = V300(0x490ull, 0ull);       // PM +: new in 3.0.0, 4 slots; the body manager runs them like kind 4
+constexpr uint64_t kManagerKind5 = V300(0x490ull, 0ull);       // PM +: camera drone bodies
+constexpr uint64_t kPlayerDroneId = V300(0x5740ull, 0ull);   // u16 linked camera drone
+constexpr uint64_t kDroneOwnerSlot = V300(0x2c18ull, 0ull);  // u32 local player-manager slot, not the session member
 constexpr unsigned kManagerKind5Count = V300(4u, 0u);
 // An actor id names its kind in the bits from 12 on: 1 a player, 2 to kActorKinds the lists above. The game's own test for an id that names
 // somebody, the same at every place that takes one.

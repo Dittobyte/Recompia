@@ -336,7 +336,34 @@ struct ActorEntry {
     bool is_own;
     bool is_player;
     bool is_figure = false;   // the figure a screen shows: only in this game, with no logic of its own, so it runs the game's own steps
+    uint64_t drone_slot = 0;
+    bool local_drone = false;
+
+    // Leaving photo mode can remove the drone during its player's step.
+    bool present() const {
+        return !drone_slot || (guest::deref(drone_slot) == actor &&
+               guest::rd<uint8_t>(actor + L::kActorRemovedStateOff) != L::kActorRemoving);
+    }
 };
+
+void log_drone(uint64_t base, const ActorEntry& e) {
+    struct Seen { uint64_t actor = 0; unsigned buttons = 0; bool local = false; };
+    static std::array<Seen, L::kManagerKind5Count> seen{};
+    const uint16_t id = guest::rd<uint16_t>(e.actor + L::kPlayerActorId);
+    if ((id & 0xfff) >= seen.size()) return;
+    auto& last = seen[id & 0xfff];
+    const uint64_t input = guest::deref(base + L::kInputMgr);
+    if (!input || !guest::ok(input + L::kPadBytesOff, 12)) return;
+    const unsigned buttons = (guest::rd<uint8_t>(input + L::kPadBytesOff + 10) ? 1u : 0u) |
+                             (guest::rd<uint8_t>(input + L::kPadBytesOff + 11) ? 2u : 0u);
+    if (last.actor == e.actor && last.local == e.local_drone && (!e.local_drone || buttons == last.buttons)) return;
+    last = {e.actor, buttons, e.local_drone};
+    float at[4] = {};
+    if (players::position(e.actor, at))
+        NXLOG_I(kTag, "photo drone: actor 0x%04x, owner slot %u, native steps %u, L %u R %u, height %.2f",
+                id, guest::rd<uint32_t>(e.actor + L::kDroneOwnerSlot),
+                unsigned(e.local_drone), buttons & 1, buttons >> 1, at[1]);
+}
 
 // The look editor takes its choices from what the figure wears: a figure without clothes would make it save an empty look.
 void log_figure(uint64_t actor) {
@@ -371,16 +398,18 @@ void collect_actors(uint64_t pm, std::vector<ActorEntry>& out) {
         const uint64_t a = guest::rd<uint64_t>(pm + L::kManagerKind4 + uint64_t{i} * 8);
         if (a && guest::ok(a, 8)) out.push_back({a, false, false});
     }
-    if constexpr (kGameBuild >= 300) {   // a new kind of body; what it is for is not known yet, so the first one is logged
+    if constexpr (kGameBuild >= 300) {
+        const auto own = guest::deref(pm + L::kManagerPlayer);
+        uint16_t linked = 0;
+        if (own) guest::read(own + L::kPlayerDroneId, linked);
         for (unsigned i = 0; i < L::kManagerKind5Count; ++i) {
-            const uint64_t a = guest::rd<uint64_t>(pm + L::kManagerKind5 + uint64_t{i} * 8);
-            if (!a || !guest::ok(a, 8)) continue;
-            out.push_back({a, false, false});
-            static bool logged = false;
-            if (!logged) {
-                logged = true;
-                NXLOG_I(kTag, "puppets: a body of the new fifth kind is here, slot %u, actor 0x%04x", i, guest::rd<uint16_t>(a + L::kPlayerActorId));
-            }
+            const auto slot = pm + L::kManagerKind5 + uint64_t{i} * 8;
+            const auto a = guest::deref(slot);
+            if (!a || !guest::ok(a + L::kDroneOwnerSlot, 4)) continue;
+            // The local camera follows this body. Its own input and motion steps handle Adjust Height.
+            const bool local = (linked >> 12) == 5 && guest::rd<uint16_t>(a + L::kPlayerActorId) == linked &&
+                               guest::rd<uint32_t>(a + L::kDroneOwnerSlot) == 0;
+            out.push_back({a, false, false, false, slot, local});
         }
     }
 }
@@ -402,7 +431,7 @@ void delete_leaving(::Ctx* c, uint64_t base, uint64_t pm) {
     }
 }
 
-bool is_creature(const ActorEntry& e) { return !e.is_player && !e.is_figure && (guest::rd<uint16_t>(e.actor + L::kPlayerActorId) >> 12) == 2; }
+bool is_creature(const ActorEntry& e) { return !e.is_player && !e.is_figure && !e.drone_slot && (guest::rd<uint16_t>(e.actor + L::kPlayerActorId) >> 12) == 2; }
 
 // A creature more than 10 blocks from every player waits a moment before it may ask for its data; another time says how long it is chosen
 // first. The game counts both down at the end of the creature's own step, which does not run here; without this the wait would last until a
@@ -523,7 +552,8 @@ void tick(::Ctx* c, uint64_t base, uint64_t gm, float dt) {
     // Phase 1 (replaces 0x288640): own player runs vt+0x58 (0x2faca0); puppets run pure puppet_pre_step (includes 0x268a80 model loader FSM).
     // Remote player puppets also tick kLookApply (0x2d81f4) so their async outfit/hair/skin build finishes once the model is ready.
     for (const ActorEntry& e : actors) {
-        if (e.is_own) {
+        if (!e.present()) continue;
+        if (e.is_own || e.local_drone) {
             call_vt(c, e.actor, L::kActorVtPreStep, dt, true);
         } else if (e.is_figure) {
             call_vt(c, e.actor, L::kActorVtPreStep, dt, true);
@@ -543,20 +573,24 @@ void tick(::Ctx* c, uint64_t base, uint64_t gm, float dt) {
 
     // Phase 2 (replaces 0x2887e0): the motion step, the game's for the own player and ours for the others.
     for (const ActorEntry& e : actors) {
+        if (!e.present()) continue;
         if (e.is_own) own_motion_step(c, base, pm, e.actor, dt);
-        else if (e.is_figure) motion_step(c, base, e.actor, dt);
+        else if (e.is_figure || e.local_drone) motion_step(c, base, e.actor, dt);
         else actor_anim_step(c, base, e.actor, dt);
     }
 
     // Phase 3 (replaces 0x2889c0): post-update 0x26da4c(actor, 0, dt).
     for (const ActorEntry& e : actors) {
+        if (!e.present()) continue;
         set_s0(c, dt);
         guest::call(c, base + L::kActorPostSync, e.actor, 0);
     }
 
     // Phase 4 (replaces 0x288c80): visual skeleton/transform commit (omitting 0x276950/0x258b78/vt+0x68 on puppets) + 0x288e80 visibility/LOD budget owner.
     for (const ActorEntry& e : actors) {
-        if (e.is_own || e.is_figure) call_vt(c, e.actor, L::kActorVtPostStep, dt, true);
+        if (!e.present()) continue;
+        if (e.drone_slot) log_drone(base, e);
+        if (e.is_own || e.is_figure || e.local_drone) call_vt(c, e.actor, L::kActorVtPostStep, dt, true);
         else puppet_post_step(c, base, e.actor, dt, e.is_player);
     }
     ask_for_movements(c, base, pm, actors, dt);
