@@ -718,8 +718,8 @@ std::string lane_taken(const Runner& r) {
     return {};
 }
 
-// Can the doll's scene run here? Drifloon comes only in the area it lives in. The game's host says so with a banner, and this process has no
-// screen: the player gets the refusal that a visitor of the game gets. Empty: go on.
+// Can the doll's scene run here? A Drifloon with a home comes only in the area it lives in, one without a home comes everywhere. The game's
+// host says no with a banner, and this process has no screen: the player gets the refusal that a visitor of the game gets. Empty: go on.
 std::string doll_refusal(bool here, uint32_t doll) {
     const uint64_t gm = guest::deref(g_base + L::kGameState), save = guest::deref(g_base + L::kSaveRoot);
     const unsigned area = gm ? guest::rd<uint8_t>(gm + L::kStateStage) : 0;
@@ -727,7 +727,8 @@ std::string doll_refusal(bool here, uint32_t doll) {
     NXLOG_I(kTag, "talks: doll 0x%x: Drifloon %s, home area %u, present area %u, call held by %d", doll, here ? "here" : "not here", home, area,
             reservations::doll_call(g_base));
     reservations::end_doll_call(g_base, "no doll talk runs");
-    if (here || area == L::kStageCloudIsland || home == area) return {};   // Cloud Island has homes of its own: the game's scene judges
+    const bool homeless = home - 1u >= L::kHomeAreaMax;   // the game's own test in the doll's scene and in its request handler
+    if (here || homeless || area == L::kStageCloudIsland || home == area) return {};   // Cloud Island has homes of its own: the game's scene judges
     return text("Drifloon lives in area %u, not in area %u", home, area);
 }
 

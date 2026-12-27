@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.28.5
+
+**Update:** for co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
+
+### Co-op
+
+- Dream Islands work again when your Drifloon has no home yet. The doll then calls it in every area, as in single-player. If it has a home, use the doll in that area (#1642).
+- Rotom's CD menu opens for the player who talks to it, and the credits play for that player (#1633).
+- Added logs for the preview of a building kit that closes after the loading screen (#1635).
+
 ## 0.28.4 (build F: Faun Hotfix a4)
 
 **Update:** if the launcher asks you to finish the update or set up again, do so once. For co-op, update the server and all players together and choose **Update co-op**. Shaders are kept.
@@ -42,7 +52,7 @@
 - Players with a Ditto flag are listed with their home (#1624).
 
 **World**
-- Palette Town has its map again. Ground any player walks over is uncovered for everybody and stays uncovered. Ground from before this update has to be walked once more (#1619).
+- Palette Town has its map again. Ground any player walks over is uncovered for everybody. Ground from before this update has to be walked once more. Known issue: after you leave and join again, your marker can be missing on that map (#1619).
 - The Pokémon Center is decorated for events on every player's screen, and players' games now hear of running events such as Delibird's (#1609).
 - Event music, light, mood and similar settings of the story reach every player.
 - Four recipes can be crafted before their unlock, as in single-player.
