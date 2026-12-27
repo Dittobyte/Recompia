@@ -65,12 +65,15 @@ lift = Lift(__file__, sys.argv[1], [
     (0xa9a9f0, 0xa9a9f0, 0x9c1590),
 ])
 v = lift.v
+if lift.version == 300:
+    # The break of a relic that a first hit has loosened. Only traced in 3.0.0.
+    lift.moved.append((0xa4a090, 0xa4a368, 0xa4a090))
 
 # The visitor's role is decided at two sites. Without them the edits below would let the host's part of the game run here.
 lift.once(0x276c88, "nx_site_midhook(c, 0x7100276c98ULL)")
 lift.once(0x14a5a0, "nx_site_midhook(c, 0x710014ae00ULL)")
 
-EDITED = (0x149d80, 0x14a5a0, 0x14ae00, 0x190680, 0x1936f8, 0x193b78, 0x1b4420, 0x209084, 0x229b20, 0x39dd20, 0x471900, 0x472260,
+EDITED = v((0xa4a090,), ()) + (0x149d80, 0x14a5a0, 0x14ae00, 0x190680, 0x1936f8, 0x193b78, 0x1b4420, 0x209084, 0x229b20, 0x39dd20, 0x471900, 0x472260,
           0x476708, 0x604ac0, 0x605378, 0x606700, 0x608700, 0x74d614, 0x77d814, 0x7edd00, 0x7ee5d4, 0xa99c70, 0xa9a9f0)
 
 if lift.version == 300:
@@ -98,6 +101,8 @@ extern "C" bool pkp_begin_till(const Ctx*, uint64_t, uint32_t);
 extern "C" bool pkp_in_till(const Ctx*);
 extern "C" void pkp_end_edit(const Ctx*);
 extern "C" bool pkp_in_water(const Ctx*);
+extern "C" void pkp_water_relic(const Ctx*);
+extern "C" bool pkp_water_broke(const Ctx*);
 extern "C" bool pkp_probe_water(const Ctx*);
 extern "C" void pkp_capture_activation(const Ctx*, uint64_t);
 extern "C" bool pkp_visitor_volume(const Ctx*);
@@ -308,7 +313,18 @@ lift.change(0x1936f8, gate, "if (probe) x8 = (x8 & ~2ULL) | 4ULL;\n  " + gate)
 lift.change(0x1936f8, "f_710027ede4(c);", "if (probe) c->x[0] = 0; else f_710027ede4(c);", line="x30 = 0x7100193834ULL;")
 lift.change(0x1936f8, "f_71002f70a0(c);",
        "if (probe) { pkp_capture_activation(c, x31); goto L_71001938a4; } else f_71002f70a0(c);")
-for target, dest in (("39e7c4", "39e898"), ("39e8e8", "39e9e4")):
+# A loosened relic in the way of the water breaks. The game's own break runs and asks the server; the rumble and the tip that follow come
+# only once it was asked. The drop, the block and the find stay with the server.
+if lift.version == 300:
+    lift.change(0x39dd20, "L_710039e7c4:", "L_710039e7c4: if (water) pkp_water_relic(c);\n ")
+    call = "x30 = 0x710039e850ULL;"
+    lift.change(0x39dd20, call, "c->x[29] = x29; c->x[31] = x31; " + call)
+    lift.after(0x39dd20, call, "\n  if (water && !pkp_water_broke(c)) goto L_710039e898;")
+    lift.enter(0xa4a090, "\n  const bool water = pkp_in_water(c);")
+    lift.after(0xa4a090, "x30 = 0x7100a4a23cULL;", "\n  if (water) x0 = 1;   // as for a visitor online: no drop from here")
+    lift.change(0xa4a090, "f_7100193b78(c);", "c->x[29] = x29; c->x[31] = x31; f_7100193b78(c);")
+    lift.change(0xa4a090, "f_71000c56e0(c);", "if (!water) f_71000c56e0(c);")
+for target, dest in v((("39e8e8", "39e9e4"),), (("39e7c4", "39e898"), ("39e8e8", "39e9e4"))):
     label = f"L_7100{target}:"
     lift.change(0x39dd20, label, label + f" if (water) goto L_7100{dest};\n ")
 reload_actor = "L_710039e944: {  uint64_t a = x31 + 108ULL; x28 = (uint64_t)(rd32(a));  }"

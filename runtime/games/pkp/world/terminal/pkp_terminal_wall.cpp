@@ -500,9 +500,11 @@ struct MaterialEdit {
     uint64_t actor;
     uint32_t cast;
     unsigned writers = 0, captures = 0;
-    uint64_t writer_fp = 0, descriptor = 0;
+    uint64_t writer_fp = 0, writer_lr = 0, descriptor = 0;
     uint16_t desired = 0;
     bool online = false, visitor = false, till = false;
+    bool relic = false;          // the request at hand breaks a loosened relic
+    unsigned relic_sent = 0, relic_refused = 0;   // the counts below when it began
     uint32_t asked = 0, sent = 0, refused = 0;   // the edits the game asked for here, for the line a Water Gun cast ends with
     const char* why = nullptr;                   // the last refusal
 };
@@ -643,6 +645,24 @@ static void edit_refused(const char* why) {
 static void edit_routed(bool sent) {
     if (sent) ++edit.sent;
     else edit_refused("no route (tunnel or cast)");
+}
+
+// The water met a relic that a first hit has loosened, and the game goes on to break its block.
+extern "C" void pkp_water_relic(const ::Ctx* c) {
+    if (!pkp_in_water(c)) return;
+    edit.relic = true;
+    edit.relic_sent = edit.sent;
+    edit.relic_refused = edit.refused;
+}
+
+// Whether that break went to the server. If not, nothing will break, so the player gets no sign of one either.
+extern "C" bool pkp_water_broke(const ::Ctx* c) {
+    if (!pkp_in_water(c)) return false;
+    const bool sent = edit.relic && edit.sent > edit.relic_sent;
+    NXLOG_I(kTag, "water gun: cast %u met a loosened relic: %s%s", edit.cast, sent ? "its break is asked for" : "its break was NOT asked for: ",
+            sent ? "" : edit.refused > edit.relic_refused ? edit.why : "the game's break did not reach the cell writer");
+    edit.relic = false;
+    return sent;
 }
 
 extern "C" bool pkp_probe_water(const ::Ctx* c) {
@@ -838,6 +858,7 @@ extern "C" void pkp_part_replace(const ::Ctx* c, uint64_t msg) {
 }
 
 extern "C" bool pkp_break_scratch(const ::Ctx* c) {
+    if (pkp_in_water(c) && edit.relic) return c->x[30] == st().base + L::kRelicBreakReturn;
     if (impact.ctx != c) {
         return false;
     }
@@ -859,7 +880,32 @@ static bool current_impact(const ::Ctx* c) {
            guest::ok(impact.record, 2) && input::registered_break(guest::rd<uint16_t>(impact.record)) == impact.cast;
 }
 
+// The break owner's writer for a relic. The descriptor is its own and names no player; the block that takes its place is none.
+static bool relic_writer(const ::Ctx* c) {
+    const auto fp = c->x[29], descriptor = c->x[6];
+    ++edit.asked;
+    const char* why = g_owner_depth || !edit_current()                                      ? "cast no longer current"
+                      : c->x[30] != st().base + L::kBreakCoreWriterReturn ||
+                              guest::deref(fp + 8) != st().base + L::kRelicBreakReturn      ? "relic writer caller"
+                      : descriptor != fp - L::kBreakCoreDescriptor || !guest::ok(descriptor, L::kEditDescriptorSize) ||
+                              (guest::rd<uint16_t>(descriptor + L::kEditDescriptorFlags) & L::kBreakCoreFlagMask) != L::kBreakCoreFlags
+                                                                                            ? "relic descriptor"
+                                                                                            : nullptr;
+    if (why) {
+        edit_refused(why);
+        return false;
+    }
+    ++edit.writers;
+    edit.online = edit.visitor = false;
+    edit.writer_fp = c->x[31] - L::kChangeBlockWriterFrame;
+    edit.writer_lr = c->x[30];
+    edit.descriptor = descriptor;
+    edit.desired = uint16_t(c->x[4]);
+    return true;
+}
+
 static bool edit_writer(const ::Ctx* c) {
+    if (edit.relic) return relic_writer(c);
     const auto fp = c->x[29], worker = guest::deref(fp), descriptor = c->x[6];
     const auto lr = guest::deref(fp + 8);
     bool source = false;
@@ -886,6 +932,7 @@ static bool edit_writer(const ::Ctx* c) {
     ++edit.writers;
     edit.online = edit.visitor = false;
     edit.writer_fp = c->x[31] - L::kChangeBlockWriterFrame;
+    edit.writer_lr = c->x[30];
     edit.descriptor = descriptor;
     edit.desired = uint16_t(c->x[4]);
     return true;
@@ -939,7 +986,7 @@ void note_writer_frame(const ::Ctx* c, uint64_t fp) {
 
 bool edit_frame(const ::Ctx* c, uint64_t fp) {
     return edit.ctx == c && edit.writer_fp && fp == edit.writer_fp &&
-           guest::deref(fp + 8) == st().base + L::kTerrainEditWriterReturn &&
+           guest::deref(fp + 8) == edit.writer_lr &&
            c->x[L::kWriterDescriptorReg] == edit.descriptor && uint32_t(c->x[L::kWriterDesiredReg]) == edit.desired &&
            !g_owner_depth && edit_current();
 }

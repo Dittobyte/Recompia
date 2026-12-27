@@ -31,7 +31,8 @@ bool may_send(uint32_t type_hash, uint64_t msg, uint32_t* sub) {
         const uint16_t desired = guest::rd<uint16_t>(msg + L::kChangeBlockDesired);
         *sub = desired;
         if (o.liquid.origin) return !o.move;  // a liquid request is never also a wheel cast
-        return hits::breaks_block(msg) ? o.move == L::kBrickBreakAbility : o.move == L::kWaterGunAbility || o.move == L::kRototillerAbility;
+        if (o.move == L::kWaterGunAbility) return true;   // wets a block, or breaks one with a loosened relic
+        return o.move == (hits::breaks_block(msg) ? L::kBrickBreakAbility : L::kRototillerAbility);
     }
     if (type_hash == L::kMsgHashSyncPartsActivate) {
         if (!guest::ok(msg, L::kActivateSize)) return false;

@@ -2894,6 +2894,8 @@ constexpr uint16_t kTerrainEditWaterFlag = 8;
 constexpr uint64_t kTerrainEditPartReturn = V300(0x190d34, 0x17cb90);
 // Its other arm calls the break owner instead of the writer; that call returns to kTerrainEditBreakReturn.
 constexpr uint64_t kTerrainEditBreakReturn = V300(0x190888, 0x17c838);
+// Water on a relic that a first hit has loosened breaks its block through the break owner, which returns here (3.0.0 only).
+constexpr uint64_t kRelicBreakReturn = V300(0xa4a350, 0);
 constexpr uint64_t kPendingEditCall = V300(0x74d770, 0x6cb5b0), kPendingEditReturn = V300(0x74d774, 0x6cb5b4);
 constexpr uint64_t kTerrainEditWriterCall = V300(0x1908a8, 0x17c858), kTerrainEditWriterReturn = V300(0x1908ac, 0x17c85c);
 constexpr uint64_t kTerrainEditDescriptor = 40, kTerrainEditActorSave = 72;
