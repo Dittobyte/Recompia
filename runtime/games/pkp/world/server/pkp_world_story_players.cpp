@@ -362,6 +362,9 @@ int on_holding(::Ctx* c, uint64_t, void*) {
 // An action that is about a player: a scene, an item given to them, a hint they are to see. Its name for the log, nullptr for the others.
 const char* needs_player(uint32_t action) {
     switch (action) {
+        case L::kActCellWarp:
+        case L::kActPointWarp: return "warp";
+        case L::kActPush: return "push";
         case L::kActPlayScene: return "scene";
         case L::kActGiveItem: return "gift of item";
         case L::kActGiveLot: return "gift of reward lot";

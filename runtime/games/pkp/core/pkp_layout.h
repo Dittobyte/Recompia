@@ -776,6 +776,9 @@ constexpr uint32_t kActTutorial = 0x834, kActHint = 0x835;
 constexpr uint64_t kStoryHint = V300(0x13dbd4, 0x12b904);
 // The story moves the player in PM slot 0: kStoryToPoint(w0 place of the area, w1, w2 degrees) -> bit 0 the place exists, warped there at
 // once; kStoryPush(x0 the action: u32 +0 kActPush, u32 +4 mode, 1 = now) pushes back from where the player faces.
+// Immediately before the local body warp: x1 destination vector, s0 heading in radians (recomp/games/pkp/server_story_warp_300.py).
+constexpr uint64_t kStoryCellWarp = V300(0x13d39c, 0), kStoryPointWarp = V300(0x13d514, 0);
+constexpr uint32_t kActCellWarp = 1190, kActPointWarp = 1195;
 constexpr uint32_t kActPush = 0xe74;
 constexpr uint64_t kStoryToPoint = V300(0x13d3c8, 0x12b108), kStoryPush = V300(0x1401cc, 0x12dbb8);
 // The story's conditions about the player in PM slot 0 (pkp_world_story_players.cpp). kPlayerCell(x0 &cell, three u16) -> bit 0; the
