@@ -45,6 +45,7 @@
 #include "world/terminal/pkp_terminal_moves.h"
 #include "world/terminal/pkp_terminal_pp.h"
 #include "world/terminal/pkp_terminal_puppets.h"
+#include "world/terminal/pkp_terminal_queued_parts.h"
 #include "world/terminal/pkp_terminal_story_notices.h"
 #include "world/terminal/pkp_terminal_talk.h"
 #include "world/terminal/pkp_terminal_tunnel.h"
@@ -825,7 +826,13 @@ static bool current_part(const ::Ctx* c) {
 // The game's removal runs here only when its own break calls it (visitor_break_201.py), so who called the break is not asked again.
 static bool part_removal(const ::Ctx* c) { return impact.scratch && current_part(c); }
 
+// An object the water met has put its own removal or change into the game's list.
+extern "C" void pkp_part_queued(const ::Ctx* c, uint64_t object) {
+    if (pkp_in_water(c)) queued_parts::note(object, edit.actor, edit.cast, edit.spray);
+}
+
 extern "C" void pkp_part_send(const ::Ctx* c, uint64_t msg, uint64_t fp) {
+    if (queued_parts::send_remove(c, msg, fp)) return;
     if (!impact.online || fp != impact.writer_fp || !part_removal(c) ||
         msg != fp - L::kRemovePartsMessage || !guest::ok(msg, L::kRemovePartsSize)) {
         pkp_break_stop(c, "part-sender-frame", 0);
@@ -859,6 +866,7 @@ static void water_part(const ::Ctx* c, uint64_t msg) {
 
 // The part turns into another one (a tree into its stump) or gives something and stays. The game's own visitor asks its host for both.
 extern "C" void pkp_part_replace(const ::Ctx* c, uint64_t msg) {
+    if (queued_parts::send_replace(c, msg)) return;
     if (pkp_in_water(c)) return water_part(c, msg);
     if (!current_part(c) || impact.writer_fp || !guest::ok(msg, L::kReplacePartsSize)) {
         pkp_break_stop(c, "part-replace", 0);
@@ -971,6 +979,10 @@ int break_online(::Ctx* c, uint64_t, void*) {
         edit_frame(c, guest::deref(helper))) {
         edit.online = true;
         writer_log::forced(writer_log::Forced::BlockOnline, c->x[0] & 1);
+        c->x[0] = 1;
+        return 0;
+    }
+    if (queued_parts::online(c, guest::deref(helper + 8))) {
         c->x[0] = 1;
         return 0;
     }
@@ -1274,6 +1286,7 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     s.mode = mode;
     liquid::install(base);
     writer_log::install(base);
+    queued_parts::install(base);
     cell_log::install(base);
     s.violations.store(0, std::memory_order_relaxed);
     s.logic_violations.store(0, std::memory_order_relaxed);

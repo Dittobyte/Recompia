@@ -434,6 +434,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_carry.cpp"
         "${_pkp}/world/terminal/pkp_terminal_day.cpp"
         "${_pkp}/world/terminal/pkp_terminal_puppets.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_queued_parts.cpp"
         "${_pkp}/world/terminal/pkp_terminal_stands.cpp"
         "${_pkp}/world/terminal/pkp_terminal_hud.cpp"
         "${_pkp}/world/terminal/pkp_terminal_input.cpp"

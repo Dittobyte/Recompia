@@ -45,10 +45,14 @@ pkp_liquid_begin
 pkp_liquid_end
 pkp_part_contact
 pkp_part_hit
+pkp_part_queued
 pkp_part_replace
 pkp_part_send
 pkp_pending_edit
 pkp_probe_water
+pkp_queued_begin
+pkp_queued_end
+pkp_queued_part
 pkp_send_break
 pkp_strength_begin
 pkp_strength_ready

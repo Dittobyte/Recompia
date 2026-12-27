@@ -80,6 +80,9 @@ if lift.version == 300:
     # The feather's Water Gun callback has only been traced in 3.0.0.
     lift.moved.append((0x852018, 0x8521d8, 0x852018))
     EDITED += (0x852018,)
+    # Objects that water takes away or turns into another one, and the step that carries out what they asked for.
+    lift.moved += [(0x7f7b80, 0x7f7fa4, 0x7f7b80), (0x809140, 0x809140, 0x809140), (0x81f5e0, 0x81fc48, 0x81f5e0)]
+    EDITED += (0x7f7b80, 0x81f5e0)
     # The game's test whether a hit cell can break, for the log only.
     lift.moved.append((0x452468, 0x452b9c, 0x452468))
     EDITED += (0x452468,)
@@ -115,6 +118,10 @@ extern "C" bool pkp_part_contact(const Ctx*);
 extern "C" void pkp_part_hit(const Ctx*);
 extern "C" void pkp_part_send(const Ctx*, uint64_t, uint64_t);
 extern "C" void pkp_part_replace(const Ctx*, uint64_t);
+extern "C" void pkp_part_queued(const Ctx*, uint64_t);
+extern "C" bool pkp_queued_begin(const Ctx*, uint64_t);
+extern "C" void pkp_queued_end(const Ctx*, bool);
+extern "C" bool pkp_queued_part(const Ctx*);
 extern "C" void pkp_end_impact(Ctx*);
 extern "C" void pkp_break_stop(const Ctx*, const char*, unsigned);
 extern "C" bool pkp_break_leaf(const Ctx*);
@@ -196,7 +203,7 @@ lift.change(0x476708, "f_7100478060(c);", "c->x[29] = x29; c->x[31] = x31; f_710
 # A part that turns into another one, or gives something and stays: the game's writer has a visitor arm that asks the host and changes
 # nothing here. Enter it as an online visitor would. The host's writer records the growth of the new part, so the visitor does not.
 online = "if ((uint32_t)x9 == 0) goto L_71001b4524;"
-lift.change(0x1b4420, online, "const bool visitor = !pkp_terminal_applying() && (pkp_part_contact(c) || pkp_in_water(c));\n  if (visitor) goto visitor_arm;\n  " + online)
+lift.change(0x1b4420, online, "const bool visitor = !pkp_terminal_applying() && (pkp_part_contact(c) || pkp_in_water(c) || pkp_queued_part(c));\n  if (visitor) goto visitor_arm;\n  " + online)
 role = "if (((x8 >> 2) & 1) == 0) goto L_71001b4524;"
 lift.change(0x1b4420, role, role + "\n  visitor_arm:")
 role = "if (((x0 >> 0) & 1) == 0) goto L_71001b464c;"
@@ -211,7 +218,7 @@ lift.change(0x193b78, "f_7100149d80(c);",
        "c->x[29] = x29; c->x[31] = x31; f_7100149d80(c); if (visitor) goto L_71001940f8;")
 entry = "if (nx_hook_entry(c, 0x7100149d80ULL)) return;"
 lift.change(0x149d80, entry, """const bool visitor = !pkp_terminal_applying();
-  if (visitor && (!pkp_part_contact(c) || c->x[30] != 0x7100193d3cULL)) return;
+  if (visitor && !pkp_queued_part(c) && (!pkp_part_contact(c) || c->x[30] != 0x7100193d3cULL)) return;
   if (!visitor && nx_hook_entry(c, 0x7100149d80ULL)) return;""")
 mode = "if (((x8 >> 1) & 1) != 0) goto L_710014a13c;"
 lift.change(0x149d80, mode, "if (visitor) x8 = (x8 & ~2ULL) | 4ULL;\n  " + mode)
@@ -294,6 +301,17 @@ if lift.version == 300:
     # A visitor skips both host-only effects after the request and returns through the normal success path.
     lift.after(0x852018, "x30 = 0x7100852190ULL;", " if (pkp_probe_water(c)) goto water_sent;")
     lift.after(0x852018, "x30 = 0x71008521d8ULL;", "\nwater_sent:")
+    # Mud, and the other objects of its class, put their own removal or change into the game's list and may change the ground below. The
+    # next step of the objects works that list off through the two part writers, whose visitor arms ask the host. The action is over by
+    # then, so its number is kept with the entry. A lamp's switch (kind 0x1c6) reads and starts more here and keeps to the way it had.
+    other += " && x8 != 0x710081f5e0ULL"
+    lift.enter(0x81f5e0, "\n  const bool water = pkp_in_water(c);")
+    lift.change(0x81f5e0, "L_710081f6a0:", "L_710081f6a0: if (water) goto L_710081f610;\n ")
+    for lr in ("81f770", "81f80c", "81fac0", "81fb8c", "81fc48"):
+        lift.change(0x81f5e0, "f_7100809140(c);", "f_7100809140(c); if (water) pkp_part_queued(c, c->x[19]);", line=f"x30 = 0x7100{lr}ULL;")
+    for lr, writer in (("7f7ef0", "f_71001b4420(c);"), ("7f7fa4", "f_7100149d80(c);")):
+        lift.change(0x7f7b80, writer, "{ const bool own = pkp_queued_begin(c, x29 - 16); " + writer + " pkp_queued_end(c, own); }",
+                    line=f"x30 = 0x7100{lr}ULL;")
 lift.change(0x39dd20, callback, "if (water && " + other + ") goto L_710039e79c; " + callback)
 # From there the worker goes on as it is: an object in the way passes the water to the ground below it, and is watered itself when that
 # ground takes none.
@@ -378,7 +396,7 @@ resolved = "if (((x0 >> 0) & 1) == 0) goto L_7100190a00;"
 lift.change(0x190680, resolved, resolved + """
   if (water || till) {
     const bool part = rd16(c->x[29] - 8) || rd64(c->x[29] - 16);
-    if (rd8(c->x[22]) != (till ? 3 : 2) || (part && (till || rd16(c->x[29] - 4) || !rd64(c->x[29] - 16)))) goto L_7100190844;
+    if ((rd8(c->x[22]) != (till ? 3 : 2) && !(water && rd8(c->x[22]) == 10)) || (part && (till || rd16(c->x[29] - 4) || !rd64(c->x[29] - 16)))) goto L_7100190844;
     x21 = rd16(c->x[29] - 8);
     goto L_7100190768;
   }""")

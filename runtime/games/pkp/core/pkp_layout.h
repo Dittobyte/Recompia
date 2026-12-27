@@ -2905,6 +2905,10 @@ constexpr uint64_t kToolShapeSite = M(0x75cd50);
 constexpr uint64_t kVolumeEnabled = V300(0x12, 0x12);
 constexpr uint64_t kImpactDropReturn = V300(0x47795c, 0x42c3dc);
 constexpr uint64_t kRemovePartsOnlineReturn = V300(0x149fc8, 0x137868);
+// The objects' own list of parts to take away or to change (kind 0x81f5e0 puts mud there under Water Gun). Its worker 0x7f7b80 calls the two
+// part writers, which return here. An object: u16 its part, s16 cell[3].
+constexpr uint64_t kQueuedRemoveReturn = V300(0x7f7fa4, 0), kQueuedReplaceReturn = V300(0x7f7ef0, 0);
+constexpr uint64_t kObjectPart = 0x18, kObjectCell = 0x1a;
 constexpr uint64_t kRemovePartsMessage = 88, kRemovePartsSize = 0x50;
 constexpr uint64_t kRemovePartsCell = 0x34, kRemovePartsPart = 0x38;
 constexpr uint64_t kRemovePartsDrop = 0x3a, kRemovePartsMode = 0x3c;
