@@ -305,14 +305,20 @@ uint64_t talk_part(::Ctx* c, uint64_t actor) {
     return guest::rd<uint16_t>(part + L::kTalkPartActor) == guest::rd<uint16_t>(actor + L::kPlayerActorId) ? part : 0;
 }
 
-uint16_t thought(uint64_t part) {
+proto::TalkOffers offers(uint64_t part) {
+    proto::TalkOffers out;
     const uint32_t n = std::min(guest::rd<uint32_t>(part + L::kTalkBubbles), L::kTalkBubbleMax);
     for (uint32_t i = 0; i < n; ++i) {
         const uint64_t entry = part + L::kTalkBubbles + 4 + i * L::kTalkBubbleSize;
-        const uint16_t talk = guest::rd<uint16_t>(entry + 2);
-        if (talk && guest::rd<uint8_t>(entry + L::kTalkBubbleShared)) return talk;
+        if (const uint16_t talk = guest::rd<uint16_t>(entry + 2)) out.add({talk, guest::rd<int8_t>(entry + L::kTalkOfferKind)});
     }
-    return 0;
+    return out;
+}
+
+std::string offers_text(const proto::TalkOffers& o) {
+    std::string s;
+    for (uint8_t i = 0; i < o.n; ++i) s += (i ? " " : "") + std::to_string(o.at[i].talk);
+    return s;
 }
 
 bool offers_talk(uint64_t part, uint16_t talk) {

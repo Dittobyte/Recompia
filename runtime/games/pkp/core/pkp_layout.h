@@ -2189,13 +2189,16 @@ constexpr uint64_t kBuildRecordMarks = 0x1b;
 constexpr uint8_t kBuildUnopened = 1;
 constexpr uint64_t kBuildCheckMarks = V300(0x913ffc, 0x85a0f0);   // updates bit 3 of + kBuildRecordMarks while a kit screen is open
 // A creature's talk part: + kTalkPartActor u16 its actor id, + kTalkBubbles u32 how many bubbles of this sort,
-// then entries of kTalkBubbleSize from + kTalkBubbles + 4 (+2 u16 the scene). kTalkBubbleAdd(x0 part, w1 scene, w2 callback, w3 kind,
+// then entries of kTalkBubbleSize from + kTalkBubbles + 4 (+2 u16 the scene, + kTalkOfferKind i32 its kind).
+// kTalkBubbleAdd(x0 part, w1 scene, w2 callback, w3 kind,
 // w4 also send, x5 &sender id, x6 target or 0): one scene once, at most 5. kTalkBubbleRemove(x0 part, w1 scene, w2 0, w3 0).
 constexpr uint32_t kTalkBubbleMax = 5;
+constexpr uint64_t kTalkOfferKind = 8;
 constexpr uint64_t kTalkBubbleAdd = V300(0x3d70e0, 0x3a0180), kTalkBubbleRemove = V300(0x3e88e0, 0x3ace20);
 constexpr uint64_t kTalkPartActor = 8, kTalkBubbles = V300(0xb8ull, 0x98ull), kTalkBubbleSize = 0x14;
-// An entry's u8 + kTalkBubbleShared: not 0 when it was added with "also send". In the game's online play its host sends the visitors those.
-constexpr uint64_t kTalkBubbleShared = 0x10;
+// kBubbleUp(handle, kind) -> bit 0: a bubble of this kind is on the screen. kBubbleOrdinary, kBubbleOrange (important), 6 the heart's.
+constexpr uint64_t kBubbleUp = V300(0xb73e68, 0);
+constexpr uint32_t kBubbleOrdinary = 4, kBubbleOrange = 5;
 constexpr uint64_t kBuildKitStart = M(0x91538c);          // kit deposit / start screen close (x0 = building)
 // Its screen is one object of the UI: *(*(main + kUiOwner) + kKitPanel), + 0 u32 its state (0 closed, 1 the player chooses, up to kKitPanelDone
 // it asks the host and waits, kKitPanelDone cancelled and one more started, until the building closes it), + kKitPanelType u8 and + kKitPanelId

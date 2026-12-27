@@ -944,7 +944,7 @@ bool row_changed(const proto::EntityRow& a, const proto::EntityRow& b) {
     return dx * dx + dy * dy + dz * dz > kMoveUnits * kMoveUnits || std::fabs(a.heading - b.heading) > kTurnRad || a.motion != b.motion ||
            a.flags != b.flags || !(a.anim == b.anim) ||   // a pose, form or action change goes at once, not with the 1 s refresh
            !(a.activity == b.activity) || a.photo_pose != b.photo_pose || a.photo_partner != b.photo_partner ||
-           a.thought != b.thought;
+           !(a.offers == b.offers);
 }
 }  // namespace
 

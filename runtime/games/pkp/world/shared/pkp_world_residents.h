@@ -66,10 +66,10 @@ uint64_t photo_pose(::Ctx* c, uint64_t actor);
 uint64_t photo_partner(uint64_t pose);
 // Creature `actor`'s talk part (layout::kTalkPart), or 0 when it has none (yet).
 uint64_t talk_part(::Ctx* c, uint64_t actor);
-// The talk the creature's thought bubble offers: the first entry of the part's list of talks that the game shares with visitors, 0 none.
-// The bubble of a creature that has finished a building is one of them. The game keeps the list by weight, so the first is the one it shows.
-uint16_t thought(uint64_t part);
-// Whether the part's list of talks has this one, shared or not.
+// The part's list of talks: what the bubble over the creature is chosen from, in the game's order.
+proto::TalkOffers offers(uint64_t part);
+std::string offers_text(const proto::TalkOffers& o);   // for the log
+// Whether the part's list of talks has this one.
 bool offers_talk(uint64_t part, uint16_t talk);
 // `rec` (a record()) written into this process's stage data, then the game's spawn: the actor, or 0 with *why.
 // id: the number the creature must get (the server's). Its slot is moved to the front of the game's queue of free numbers, where the game's

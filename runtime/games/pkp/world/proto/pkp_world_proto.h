@@ -34,7 +34,8 @@ namespace nxrt::games::pkp::world::proto {
 // its vote (P7); 18: Dream Island trips (DreamEnter / DreamLeave on Travel, H8); 19: drift detection & resync (H13, kinds 27-28);
 // 20: crafting results (H14, kind 29), photos (H15, kind 30), moments (H16, kind 31); 21: stage-scoped Photo::PlaceSlot (H19);
 // 22: log gathering (kind 32, the console's gather-logs)
-inline constexpr uint16_t kProtocolVersion = 89;   // 89: a meal can ask the server to learn its move (story notice 101).
+inline constexpr uint16_t kProtocolVersion = 90;   // 90: each creature's whole list of talks it offers, not one of them.
+                                                   // 89: a meal can ask the server to learn its move (story notice 101).
                                                    // 87: talk messages and choices can be written in each player's own language.
                                                    // 84: Hello includes shared mod versions and settings.
                                                    // 83: more scene commands and player poses are shown, handcar rides end, creature trace hints
@@ -278,6 +279,24 @@ struct Activity {
     uint8_t kind = 0, mode = 0;
     bool operator==(const Activity&) const = default;
 };
+// The talks a creature offers with a bubble over it, as the server's creature has them, in the game's order.
+struct TalkOffer {
+    uint16_t talk = 0;
+    int8_t kind = 0;
+    bool operator==(const TalkOffer&) const = default;
+};
+struct TalkOffers {
+    static constexpr uint8_t kMax = 5;
+    uint8_t n = 0;
+    TalkOffer at[kMax];
+    void add(TalkOffer o) { if (n < kMax) at[n++] = o; }
+    bool has(uint16_t talk) const {
+        for (uint8_t i = 0; i < n; ++i)
+            if (at[i].talk == talk) return true;
+        return false;
+    }
+    bool operator==(const TalkOffers&) const = default;
+};
 struct EntityRow {
     EntityKind kind = EntityKind::Resident;
     uint16_t key = 0;
@@ -289,17 +308,18 @@ struct EntityRow {
     Activity activity;    // creatures
     uint8_t photo_pose = 0;   // creatures: the photo subject its pose makes, 0 none
     uint16_t photo_partner = 0;   // with a pose: the actor id of whom it does it with, as the server's game has it
-    uint16_t thought = 0;         // creatures: the talk its thought bubble offers ("Wait... Could it be?!", a finished building), 0 none
+    TalkOffers offers;            // creatures
 };
-// EntityState (unreliable): u32 seq, u32 server tick, u8 part, u8 parts, u8 rows, rows of 34 bytes (u8 kind, u16 key, 3 x f32 pos,
-// f32 heading, u8 motion, u8 flags, u16 form, u16 motion index, u16 action, 2 x u8 activity, u8 photo pose, u16 photo partner, u16 thought, and 12 bytes Carried with kEntityCarries).
+// EntityState (unreliable): u32 seq, u32 server tick, u8 part, u8 parts, u8 rows, rows of 33 bytes or more (u8 kind, u16 key, 3 x f32 pos,
+// f32 heading, u8 motion, u8 flags, u16 form, u16 motion index, u16 action, 2 x u8 activity, u8 photo pose, u16 photo partner, u8 how many
+// talks it offers and {u16 talk, u8 kind} of each, and 12 bytes Carried with kEntityCarries).
 // One state is cut into parts that each fit one datagram; a client takes each part as it comes.
 struct EntityState {
     uint32_t seq = 0, tick = 0;
     uint8_t part = 0, parts = 1;
     std::vector<EntityRow> rows;
 };
-inline constexpr size_t kRowsPerPart = 23;   // 11 + 23 * (34 + 12) + 2 = 1071 B even if every actor carries something (1100 B cap)
+inline constexpr size_t kRowsPerPart = 18;   // 11 + 18 * (33 + 15 + 12) + 2 = 1093 B even if every actor offers 5 talks and carries something (1100 B cap)
 // EntitySpawn (reliable): u8 kind, u16 key, u16 the server's actor id (logs), u8 look length + look bytes (players: the kLookBytes of
 // the look record: sex, hair, hat, bag, upper, lower, shoes, then hair, skin, hat, bag, shoes colours; residents: the 0x32-byte record of
 // world/shared/pkp_world_residents.h, which a client with no actor for it spawns from). At most 64 look bytes.
