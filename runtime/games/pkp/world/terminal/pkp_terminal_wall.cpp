@@ -151,6 +151,7 @@ ww::FaultAction on_write_fault(uint64_t addr, uint64_t host_rip, void*) {
         const uint64_t fn_rel = (guest_fn && s.base && guest_fn >= s.base) ? (guest_fn - s.base) : 0;
         if (item_requests::edits_building(s.root, r_off, fn_rel)) return ww::FaultAction::Release;   // a kit this player opens or closes
         if (r_off >= L::kHouseInside && r_off < L::kHouseInside + 4) return ww::FaultAction::Release;   // which house its player is in
+        if (r_off >= L::kMapData && r_off < L::kMapDataEnd) return ww::FaultAction::Release;   // the map's picture, drawn from the blocks here
         if (r_off >= L::kPhotoAlbum && r_off < L::kSaveRootSize) return ww::FaultAction::Release;   // the player's own photo album
         // The player's own options and button assignments, saved in a file of this PC only. The name and user id before them stay guarded.
         if (r_off >= L::kSystemOptions && r_off < L::kSaveCommon) return ww::FaultAction::Release;
@@ -1357,8 +1358,6 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     hooks.add_entry(base + L::kCraftExecute, &guard_native_request);
     hooks.add_entry(base + L::kMoneySet, &on_native_money_set);
     hooks.add_entry(base + L::kStampStore, &cut_outside_owner);
-    hooks.add_entry(base + L::kMinimapJob, &cut_server_writer);
-    hooks.add_entry(base + L::kMinimapWriter, &cut_server_writer);
     hooks.add_entry(base + L::kArrivalFlagsA, &cut_server_writer);
     hooks.add_entry(base + L::kArrivalFlagsB, &cut_server_writer);
     hooks.add_entry(base + L::kPartyRestore, &cut_server_writer);

@@ -42,7 +42,7 @@ EDITS = {
         'visitor_break_201.py', 'visitor_mode_store_diag_201.py', 'client_pc_ui_stores_201.py',
         'client_bag_remove_stores_201.py', 'client_tunnel_stores_201.py', 'client_ability_use_201.py', 'client_talk_offer_201.py',
         'client_hazard_respawn_201.py', 'client_resident_destroy_201.py', 'client_fruit_tree_201.py',
-        'client_tutorial_history_201.py', 'client_map_reveal_201.py', 'client_strength_201.py', 'client_befriender_201.py',
+        'client_tutorial_history_201.py', 'client_strength_201.py', 'client_befriender_201.py',
         'client_pc_world_reads_201.py', 'client_actor_place_201.py', 'client_world_step_201.py', 'client_creature_plan_201.py',
         'client_arrival_201.py', 'client_rain_start_201.py', 'client_gate_road_201.py', 'client_daily_find_201.py',
         'client_creature_models_300.py', 'client_event_ownership_300.py', 'client_move_learn_300.py',

@@ -1552,8 +1552,6 @@ constexpr uint64_t kPhotoAlbumKept = V300(0x14c20, 0);
 constexpr uint32_t kSavePackVisits = V300(0x6dbbd0, 0), kSavePackVisitsSize = 15 * 0x6c;
 constexpr uint32_t kSavePackRocket = V300(0x758f40, 0), kSavePackRocketSize = 8;
 // Functions that write the save by themselves; the client's write guard leaves them out (world/terminal/pkp_terminal_wall.cpp).
-constexpr uint64_t kMinimapJob = M(0x11619c0);   // the map screen's background worker: reveals the map in the save
-constexpr uint64_t kMinimapWriter = M(0x1166ba4);   // what it writes with
 constexpr uint64_t kArrivalFlagsA = M(0x551940);   // item, creature entry and tutorial flags
 constexpr uint64_t kArrivalFlagsB = M(0x551ea0);   // event and area flags
 constexpr uint64_t kPartyRestore = M(0x6d29a0);   // the followers, on arrival
@@ -2819,6 +2817,13 @@ constexpr uint32_t kKnownPlayerCount = 0x64;
 // u32, the house whose rooms this game's player is in, 0 outside. Each game keeps its own (setter main+0x2e4954; 2.0.1a). Behind the shared
 // regions, so it is neither sent nor compared.
 constexpr uint64_t kHouseInside = V300(0x75fb38, 0x741a18);
+// The map screen's picture: per area a table of 256 x 256 cells, u16 the tile (kMapUncovered: the player has been near) and u16 a second one.
+// The game works the tiles out from the blocks around it, so every game makes its own. The areas from 6 on (Palette Town, the islands) share
+// the last table: each arrival clears it, uncovers all of it and draws it again.
+constexpr uint32_t kMapData = V300(0x4b1d48u, 0u), kMapDataEnd = V300(0x6b1e10u, 0u);
+constexpr uint32_t kMapCells = 0x10000, kMapCellSize = 4;
+constexpr uint16_t kMapUncovered = 0x8000;
+constexpr uint64_t kMapTable = V300(0x672324, 0);   // (map data, area, layer 1 or 2) -> its table; the cells start 8 bytes in
 // Bytes in kSharedRegions that are each player's own and never the world's.
 struct OwnBytes {
     uint32_t from, to;
