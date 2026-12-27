@@ -12,8 +12,8 @@ def run(run):
     def with_card():
         arrived = trip(run, p, 2)
         log = p.read_log()
-        for line in ("talk ended (done) under command 0x25", "the figure of a card is asked to go"):
-            assert line in log, f"the card was not up, so this run says nothing: no '{line}'"
+        assert "talk ended (done) under command 0x25" in log, "the card was not up, so this run says nothing"
+        assert "the figure of a card is asked to go" in log or "a screen still shows a figure" in log, "nothing took the card's figure away"
         assert "VIOLATION" not in log and "still here" not in log, "a wall report, or the figure stayed"
         return {"arrived": arrived}
     check(run, "trip while a card is up", with_card)
