@@ -3,6 +3,7 @@
 #include "world/server/pkp_world_why.h"
 
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <map>
 #include <mutex>
@@ -35,6 +36,24 @@ struct Wait {
     uint64_t due;
 };
 std::map<unsigned, Wait> waits;
+
+// What the trace itself takes, for `why cost`: the three reads at the condition test and the sample of the story's look.
+struct Cost {
+    std::atomic<uint64_t> ns{0}, calls{0}, max_ns{0};
+    void add(uint64_t from) {
+        const uint64_t took = qpc::now_ns() - from;
+        ns += took;
+        ++calls;
+        if (took > max_ns) max_ns = took;   // one writer
+    }
+    std::string text() const {
+        const uint64_t n = calls, total = ns;
+        return std::to_string(n) + " calls, " + std::to_string(total / 1000) + " us in all, " + std::to_string(n ? total / n : 0) + " ns each, longest " +
+               std::to_string(max_ns / 1000) + " us";
+    }
+};
+Cost read_cost, sample_cost;
+const uint64_t cost_from = qpc::now_ns();
 
 struct Answer {
     uint64_t at = 0, pass = 0;
@@ -323,6 +342,11 @@ void sample(::Ctx* c, uint64_t gm) {
                 status == L::kContentsEntryLoaded) loaded[guest::rd<uint16_t>(e + L::kContentsEntryId)] = e;
         }
     }
+    const uint64_t from = qpc::now_ns();
+    struct Timed {
+        uint64_t from;
+        ~Timed() { sample_cost.add(from); }
+    } timed_sample{from};
     const auto by_record = sc ? triggers(sc) : Triggers{};
     const auto now = qpc::now_ns();
     Snapshot next{quests, {}};
@@ -366,6 +390,9 @@ bool json(unsigned id, std::string* out) {
 }
 
 std::vector<std::string> lines(const std::string& arg) {
+    if (arg == "cost")
+        return {"why cost over " + to_string((qpc::now_ns() - cost_from) / second) + " s: condition reads " + read_cost.text(),
+                "why cost: samples " + sample_cost.text()};
     if (!arg.empty()) {
         unsigned id = 0;
         const auto end = arg.data() + arg.size();
@@ -386,12 +413,14 @@ std::vector<std::string> lines(const std::string& arg) {
 
 // The game's condition test (server_why_300.py): at its first read of a condition, before an inversion and with the answer written.
 namespace why = nxrt::games::pkp::world::server::why;
-extern "C" void pkp_why_begin(const ::Ctx* c) {
-    if (why::base) why::begin(c);
+namespace {
+void timed_read(const ::Ctx* c, void (*act)(const ::Ctx*)) {
+    if (!why::base) return;
+    const uint64_t from = nxrt::qpc::now_ns();
+    act(c);
+    why::read_cost.add(from);
 }
-extern "C" void pkp_why_raw(const ::Ctx* c) {
-    if (why::base) why::raw(c);
-}
-extern "C" void pkp_why_answer(const ::Ctx* c) {
-    if (why::base) why::finish(c);
-}
+}  // namespace
+extern "C" void pkp_why_begin(const ::Ctx* c) { timed_read(c, &why::begin); }
+extern "C" void pkp_why_raw(const ::Ctx* c) { timed_read(c, &why::raw); }
+extern "C" void pkp_why_answer(const ::Ctx* c) { timed_read(c, &why::finish); }
