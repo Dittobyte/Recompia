@@ -46,6 +46,9 @@ uint32_t chara_of(uint64_t base, uint64_t actor);
 // What the creatures of rows [from, to) of the save's worn things wear was written: each one standing here gets the game's own mark, and its
 // next update draws it again. A stand-in is marked on every change, as it wears another creature's. How many were marked.
 size_t redraw_worn(uint64_t base, uint32_t from, uint32_t to);
+// For the log: what the save says `actor` wears ("slot:accessory/colour/flag"), on a client also what the game's copy of its host's rows
+// says, and the bytes of what its model has on. Empty when this version has no worn things or `actor` is not a resident.
+std::string worn_text(uint64_t base, uint64_t actor);
 // Slot-0 result of calling the game's own accessory refresh directly on standing creatures of rows [from, to).
 struct LooksRefresh {
     size_t count = 0;
