@@ -33,11 +33,15 @@ import bot_cases  # noqa: E402
 from bot_client import MIN_PHYS_GIB, BotProcess, find_bot, preflight  # noqa: E402
 import bot_probe  # noqa: E402
 from companion import BridgeError, Failure  # noqa: E402
-from coop_run import CoopRun, local_endpoint  # noqa: E402
+from coop_run import CoopRun, _copy_exclusive, _is_link, _reserve_out_dir, local_endpoint  # noqa: E402
 import playtest_report  # noqa: E402
 import playtest_schedule  # noqa: E402
+from quests import census as quest_census  # noqa: E402
 
 SCOPE = "server side only, uncalibrated evidence"
+CROSSING_AREAS = frozenset(range(1, 6))
+CROSSING_CLOSE_GATE_TYPE = 5
+CROSSING_SUBSEQUENT_SETTLE_S = 2.0
 VALID_KINDS = playtest_schedule.KNOWN_KINDS
 _SCHEDULE_CASE_KEYS = frozenset({"name", "kind", "area", "resources", "read_only"})
 ALLOWED_CASE_KEYS: dict[str, frozenset[str]] = {
@@ -133,11 +137,96 @@ def _validate_case_options(cases: Sequence[dict[str, Any]]) -> None:
             raise ValueError(f"case[{idx}] ({name!r}): {exc}") from exc
 
 
-def load_cases(cases_arg: str | None = None, quest: int | None = None, area: int | None = None) -> list[dict[str, Any]]:
+def discover_crossing_cases(
+    census_path: str | None = None,
+    rows_path: str | None = None,
+    *,
+    area: int | None = None,
+    load_census_fn: Callable[[str, str | None], Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Derive gate-only type-5 box-quest crossing candidates from user-provided census/rows.
+
+    Candidates only: static filtering (area 1..5 or --area, close gate type 5, and all
+    records with condition == ('and', []), including quests with no records) does not
+    guarantee live reachability or completion. Every candidate still runs all live checks.
+    """
+    resolved_census = os.environ.get("QUEST_CENSUS") if census_path is None else census_path
+    resolved_rows = os.environ.get("QUEST_ROWS") if rows_path is None else rows_path
+    if not isinstance(resolved_census, str) or not resolved_census.strip():
+        raise ValueError("--crossings requires --census (or QUEST_CENSUS) and --rows (or QUEST_ROWS)")
+    if not isinstance(resolved_rows, str) or not resolved_rows.strip():
+        raise ValueError("--crossings requires --census (or QUEST_CENSUS) and --rows (or QUEST_ROWS)")
+
+    if area is not None:
+        if isinstance(area, bool) or not isinstance(area, int) or area < 1:
+            raise ValueError(f"--area with --crossings must be an integer >= 1 (got {area!r})")
+        allowed_areas = frozenset({area})
+    else:
+        allowed_areas = CROSSING_AREAS
+
+    loader = quest_census.load if load_census_fn is None else load_census_fn
+    census_data = loader(resolved_census.strip(), resolved_rows.strip())
+    gates = getattr(census_data, "gates", None)
+    areas = getattr(census_data, "areas", None)
+    if not isinstance(gates, dict) or not isinstance(areas, dict) or not gates or not areas:
+        raise ValueError("crossing candidate discovery requires rows data with quest gates and areas")
+
+    candidates: list[tuple[int, int]] = []
+    for qid, gate_info in gates.items():
+        if isinstance(qid, bool) or not isinstance(qid, int) or qid <= 0:
+            continue
+        q_area = areas.get(qid)
+        if isinstance(q_area, bool) or not isinstance(q_area, int) or q_area not in allowed_areas:
+            continue
+        close_gate = gate_info.get("close") if isinstance(gate_info, dict) else None
+        if not (isinstance(close_gate, (tuple, list)) and close_gate and close_gate[0] == CROSSING_CLOSE_GATE_TYPE):
+            continue
+        records = census_data.of(qid)
+        if all(getattr(rec, "condition", None) == ("and", []) for rec in records):
+            candidates.append((q_area, qid))
+
+    candidates.sort()
+    if not candidates:
+        scope = f"area {area}" if area is not None else "areas 1..5"
+        raise ValueError(f"no crossing candidates found in {scope}")
+
+    cases: list[dict[str, Any]] = []
+    seen_areas: set[int] = set()
+    for q_area, qid in candidates:
+        case: dict[str, Any] = {
+            "name": f"quest-{qid}",
+            "kind": "quest",
+            "area": q_area,
+            "quest": qid,
+            "resources": ["quest"],
+        }
+        if q_area in seen_areas:
+            case["settle"] = CROSSING_SUBSEQUENT_SETTLE_S
+        else:
+            seen_areas.add(q_area)
+        cases.append(case)
+
+    validated = playtest_schedule.validate_cases(cases, allowed_kinds=VALID_KINDS, copy=True, allow_empty=False)
+    _validate_case_options(validated)
+    return validated
+
+
+def load_cases(
+    cases_arg: str | None = None,
+    quest: int | None = None,
+    area: int | None = None,
+    *,
+    crossings: bool = False,
+    census: str | None = None,
+    rows: str | None = None,
+    load_census_fn: Callable[[str, str | None], Any] | None = None,
+) -> list[dict[str, Any]]:
     """Build the validated list of cases from CLI arguments."""
     if cases_arg is not None:
-        if quest is not None or area is not None:
-            raise ValueError("--cases cannot be combined with --quest or --area")
+        if quest is not None or area is not None or crossings:
+            raise ValueError("--cases cannot be combined with --quest, --area, or --crossings")
+        if census is not None or rows is not None:
+            raise ValueError("--census and --rows can only be used with --crossings")
         if os.path.isfile(cases_arg):
             with open(cases_arg, encoding="utf-8") as f:
                 text = f.read()
@@ -152,6 +241,14 @@ def load_cases(cases_arg: str | None = None, quest: int | None = None, area: int
         validated = playtest_schedule.validate_cases(parsed, allowed_kinds=VALID_KINDS, copy=True, allow_empty=False)
         _validate_case_options(validated)
         return validated
+
+    if crossings:
+        if quest is not None:
+            raise ValueError("--crossings cannot be combined with --cases or --quest")
+        return discover_crossing_cases(census, rows, area=area, load_census_fn=load_census_fn)
+
+    if census is not None or rows is not None:
+        raise ValueError("--census and --rows can only be used with --crossings")
 
     if quest is not None:
         cases = [validate_case({
@@ -477,31 +574,32 @@ def _summarize_metrics(runs_meta: Sequence[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _save_outputs(dest: str, runs_meta: Sequence[dict[str, Any]], table_text: str, payload: dict[str, Any]) -> str:
-    """Copy logs, rendered table, and machine JSON into a fresh folder without overwriting."""
-    dest = os.path.abspath(dest)
-    target = tempfile.mkdtemp(prefix="playtest-", dir=dest) if os.path.exists(dest) else dest
-    if target == dest:
-        os.makedirs(dest, exist_ok=False)
+def _save_outputs(target: str, runs_meta: Sequence[dict[str, Any]], table_text: str, payload: dict[str, Any]) -> str:
+    """Copy logs, rendered table, and machine JSON into a reserved fresh folder without overwriting."""
+    if _is_link(target) or not os.path.isdir(target):
+        raise Failure(f"output folder '{target}' is not a usable folder")
 
     for idx, meta in enumerate(runs_meta, 1):
         log_dir = meta.get("log_dir")
-        if not log_dir or not os.path.isdir(log_dir):
+        if not log_dir or _is_link(log_dir) or not os.path.isdir(log_dir):
             continue
-        files = [n for n in sorted(os.listdir(log_dir)) if os.path.isfile(os.path.join(log_dir, n))]
+        files = [
+            n for n in sorted(os.listdir(log_dir))
+            if not _is_link(os.path.join(log_dir, n)) and os.path.isfile(os.path.join(log_dir, n))
+        ]
         if not files:
             continue
         sub = os.path.join(target, f"{idx:02d}-{meta['label']}")
         os.makedirs(sub, exist_ok=False)
         for name in files:
-            with open(os.path.join(log_dir, name), "rb") as rf, open(os.path.join(sub, name), "xb") as wf:
-                shutil.copyfileobj(rf, wf)
+            _copy_exclusive(os.path.join(log_dir, name), os.path.join(sub, name))
 
-    payload["saved"] = target
+    saved_payload = {**payload, "saved": target}
     with open(os.path.join(target, "report.txt"), "x", encoding="utf-8", newline="\n") as f:
         f.write(table_text + "\n")
     with open(os.path.join(target, "result.json"), "x", encoding="utf-8", newline="\n") as f:
-        json.dump(payload, f, indent=1)
+        json.dump(saved_payload, f, indent=1)
+    payload["saved"] = target
     return target
 
 
@@ -534,8 +632,11 @@ def run_suite(
 
     top_error: str | None = None
     bot_exe: str | None = None
+    reserved_out: str | None = None
     resolved_run_case: Callable[[Any, Any, int, dict[str, Any]], dict[str, Any]] | None = None
     try:
+        if out:
+            reserved_out = _reserve_out_dir(os.path.abspath(out))
         bot_exe = find_bot_fn(bot, game)
         resolved_run_case = run_case_fn if run_case_fn is not None else getattr(bot_probe, "run_case", None)
         if resolved_run_case is None:
@@ -609,8 +710,21 @@ def run_suite(
         suite_error = top_error if top_error is not None else first_run_error
         if suite_error is not None:
             payload["error"] = suite_error
-        if out:
-            _save_outputs(out, runs_meta, table_text, payload)
+        if reserved_out is not None:
+            try:
+                _save_outputs(reserved_out, runs_meta, table_text, payload)
+            except (Failure, OSError) as exc:
+                save_err = f"saving outputs failed: {exc}"
+                all_problems.append(save_err)
+                payload["error"] = _append_reason(payload.get("error") or "", save_err)
+                for row in rows:
+                    row["reason"] = _append_reason(row["reason"], save_err)
+                    if row["status"] == "observed":
+                        row["status"] = "tool fault"
+                table_text = report_mod.render(rows)
+                code = int(report_mod.exit_code(rows)) or 1
+                payload["ok"] = False
+                payload["exit_code"] = code
 
     return payload, table_text, code
 
@@ -648,8 +762,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="opt in to experimental 4th visitor slot for --players 4",
     )
     ap.add_argument("--quest", type=int, help="single quest ID to run instead of the default suite")
-    ap.add_argument("--area", type=int, help="area number for --quest (or for world+movement without --quest)")
+    ap.add_argument("--area", type=int, help="area number for --quest, --crossings, or world+movement without --quest")
     ap.add_argument("--cases", help="JSON list of case objects (or path to a JSON file)")
+    ap.add_argument(
+        "--crossings", action="store_true",
+        help="select possible crossing quests from --census/--rows (or QUEST_CENSUS/QUEST_ROWS) and check them in the game",
+    )
+    ap.add_argument("--census", default=None, help="quest census reader .py or saved output for --crossings (or QUEST_CENSUS)")
+    ap.add_argument("--rows", default=None, help="quest rows reader .py or saved CSV for --crossings (or QUEST_ROWS)")
     ap.add_argument("--out", help="optional folder to save logs, report.txt, and result.json (fresh subfolder)")
     ap.add_argument("--json", action="store_true", help="print only machine JSON to stdout")
     ap.add_argument("--join-timeout", type=float, default=45.0)
@@ -665,8 +785,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.game or not args.seed:
         ap.error("--game and --seed are needed (or set COOP_TEST_GAME and COOP_TEST_SEED)")
     try:
-        cases = load_cases(args.cases, args.quest, args.area)
-    except (ValueError, OSError) as exc:
+        cases = load_cases(
+            args.cases, args.quest, args.area,
+            crossings=args.crossings, census=args.census, rows=args.rows,
+        )
+    except (ValueError, OSError, RuntimeError) as exc:
         ap.error(str(exc))
 
     payload, table_text, code = run_suite(
@@ -680,6 +803,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(payload, indent=1), flush=True)
     else:
         print(table_text, flush=True)
+        if args.crossings:
+            print(
+                f"Selection: {len(cases)} crossing candidate(s) from the quest tables. See each row for its result.",
+                flush=True,
+            )
         if payload.get("saved"):
             print(f"Saved: {payload['saved']}", flush=True)
     return code

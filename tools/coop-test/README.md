@@ -22,6 +22,12 @@ python tools\coop-test\playtest.py --quest 214 --area 2
 # World + movement probes in one area
 python tools\coop-test\playtest.py --area 2
 
+# Derive gate-only type-5 box-quest crossing candidates on demand from user-provided census/rows (candidate-only, verified live)
+$env:QUEST_CENSUS = '<quest census reader .py or saved output>'
+$env:QUEST_ROWS = '<quest rows reader .py or saved CSV>'
+python tools\coop-test\playtest.py --crossings
+python tools\coop-test\playtest.py --crossings --area 2 --census <census path> --rows <rows path>
+
 # Maximum parallel bots per area wave (1..3 supported by default; the default suite only runs up to 2 at once)
 python tools\coop-test\playtest.py --players 2
 python tools\coop-test\playtest.py --players 3
@@ -41,8 +47,10 @@ python tools\coop-test\playtest.py --cases '[{"name":"world","kind":"world","are
 | `--game`, `--seed`, `--bot` | Installed game folder, seed world folder (copied, never edited), and optional `pkp_world_bot.exe` path (or set `COOP_TEST_GAME`, `COOP_TEST_SEED`, `COOP_TEST_BOT`) |
 | `--players` | Maximum parallel bots per area wave (`1` by default; `1..3` supported, `4` requires `--experimental-four-players`). Only as many bots as an area's widest wave are started, so the default suite never uses four |
 | `--experimental-four-players` | Opt in to the experimental 4th visitor slot when `--players 4` runs a 4-bot wave (tested with read-only checks, stays off for smaller waves and solo retries) |
-| `--quest`, `--area` | Run one quest ID (`--quest`) or `world` + `movement` in one area (`--area`). Area `0` means the seed's current area without traveling |
-| `--cases` | Non-empty JSON list (or path to one) of case objects; cannot be combined with `--quest` or `--area`. Allowed `kind` values are `world`, `movement`, and `quest` (unknown kinds are rejected) |
+| `--quest`, `--area` | Run one quest ID (`--quest`) or `world` + `movement` in one area (`--area`). Area `0` means the seed's current area without traveling. With `--crossings`, `--area` filters candidates to that single area instead of `1..5` |
+| `--crossings` | Derive gate-only type-5 box-quest crossing **candidates** on demand via `quests.census.load` using `--census`/`--rows` (or `QUEST_CENSUS`/`QUEST_ROWS`), filtering to areas `1..5` (or `--area`), close gate type `5`, and records with empty `('and', [])` conditions (including quests with no records). Mutually exclusive with `--cases` and `--quest`. Reuses one server start per area, runs quest cases serially (default settle for the first case per area, `2` s for subsequent cases in the same area), keeps all live checks intact, and reports `not reachable` / `failed` / `tool fault` honestly |
+| `--census`, `--rows` | User-provided quest census reader `.py` (or saved `--map --records` output) and quest rows reader `.py` (or saved CSV) for `--crossings` (falls back to `QUEST_CENSUS` and `QUEST_ROWS`) |
+| `--cases` | Non-empty JSON list (or path to one) of case objects; cannot be combined with `--quest`, `--area`, or `--crossings`. Allowed `kind` values are `world`, `movement`, and `quest` (unknown kinds are rejected) |
 | `--out`, `--json`, `--quick` | Save logs, `report.txt`, and `result.json` to a fresh subfolder; print only JSON to stdout; end servers without a final save |
 | `--min-phys-gib`, `--join-timeout`, `--max-seconds` | Preflight free-RAM floor (default `8.0` GiB), bot join timeout (`45` s), and per-server limit (`600` s) |
 
@@ -83,7 +91,8 @@ cmake --build game-build\build\coop300 --target recompia_server_rt recompia_worl
 
 ### Limitations and real-client fallback
 
-- **Limitations:** No rendered client, camera ray, visitor UI/input, or gate credit. `world` reports only clock progression (`pos.daytime`), horizontal NPC displacement, and `quest.list(all=True)` state diffs (never quest destination or completion). `movement` observes native NPC walk telemetry (`bot_walk.py`). `quest` handles only unstarted, gate-only `type=5` box quests with no steps (already-finished quests report `not reachable`), staged natively via `quest.start` (never `quest.state` or save edits).
+- **Limitations:** No rendered client, camera ray, visitor UI/input, or gate credit. `world` reports only clock progression (`pos.daytime`), horizontal NPC displacement, and `quest.list(all=True)` state diffs (never quest destination or completion). `movement` observes native NPC walk telemetry (`bot_walk.py`). `quest` handles only unstarted, gate-only `type=5` box quests with no steps (already-finished quests report `not reachable`), staged natively via `quest.start` (never `quest.state` or save edits). `--crossings` builds a static candidate list only; each candidate still depends on the seed's live state and box-crossing checks.
+- **Offline tests:** Run `python -B -m unittest tools/coop-test/test_crossing_batch.py` (and `test_playtest.py`, `test_playtest_cli.py`, `test_playtest_failures.py`, `test_playtest_schedule.py`, `test_playtest_report.py`) to verify candidate discovery, CLI validation, scheduling, and reporting without launching the game.
 - **Real-client fallback:** Use `coop_run.py` (below) whenever a regression touches visitor networking, controller input, UI screens, save/rejoin persistence, or write/logic walls. Use the real rendered game (optionally with `companion.py` as player 2) whenever visuals, camera rays/look-at, animations, or rendered UI matter. See [regressions.md](regressions.md) for which layer each case requires.
 
 ## Direct single probe (`bot_probe.py`)
@@ -181,7 +190,7 @@ if (Test-Path -LiteralPath $previous) {
   - `observed`: finished with zero alarms, zero untold updates, and at least one verified player action (`walk`, `press`, `eat`, `talk`, `follow`).
 - **Fresh vs. resumed results:** `--ids` scopes the verdict to the requested quests and ignores other rows in the journal (`ignored_journal`). During a run, if every requested quest was already in the journal (`0` played in the current invocation), the summary reports `unreachable` rather than green; set `QUEST_FRESH=1` to re-run them fresh.
 - **Per-record evidence and no false credit:** Per-record checks require matching `completed_acts` with a player action op for that record. Finishing via staging/setup ops alone — including a final setup item grant (`give`) with no player action — gets no credit (`unreachable`, flagged as limited bag-condition evidence only). Legacy journal rows missing `completed_acts` fail closed (`tool_fault`) rather than receiving credit.
-- **Evidence vs. a real pass:** `observed` is **uncalibrated evidence without a picture**, never a real pass, and earns no gate credit. Treat it as uncalibrated until live calibration and rendered verification confirm it; these checks have not been verified live.
+- **Evidence.** An `observed` journal entry records a measured outcome without a picture. A regression check must catch the original fault before the team can rely on it. Visual checks require a rendered client.
 - **Rebuild note for live checks:** Walking telemetry and live-held checks for meals and dolls require rebuilding the test-enabled server and client runtime DLLs (`NXRT_TESTTOOLS=ON`, `PKP_RT_DLL=ON`, `PKP_RELEASE=OFF`) and installing them into the game folder (`coop_run.py --runtimes <build folder>`).
 
 ## Edits of the game's code

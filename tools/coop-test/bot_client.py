@@ -17,13 +17,39 @@ from companion import Failure, PerfInfo, wait_for  # noqa: E402
 from coop_run import REPO  # noqa: E402
 
 MIN_PHYS_GIB = 8.0
-K32 = ctypes.WinDLL("kernel32", use_last_error=True)
+TH32CS_SNAPPROCESS = 0x00000002
+ERROR_NO_MORE_FILES = 18
+INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 GAME_EXES = frozenset({
     "recompia-server.exe", "recompia-world.exe", "recompia-launcher.exe", "pkp.exe", "pkp_world_bot.exe",
 })
 _RE_JOINED = re.compile(r"joined session [0-9a-fA-F]+ as slot (\d+)\b")
 _RE_FIRST_POS = re.compile(r"first position -?[0-9.]+ -?[0-9.]+ -?[0-9.]+")
 _RE_ERR = re.compile(r"(?:cannot connect to \S+:.*|connection over:.*|no build line in .*|welcome does not parse:.*)")
+
+
+class PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", W.DWORD), ("cntUsage", W.DWORD), ("th32ProcessID", W.DWORD),
+        ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", W.DWORD), ("cntThreads", W.DWORD),
+        ("th32ParentProcessID", W.DWORD), ("pcPriClassBase", W.LONG), ("dwFlags", W.DWORD), ("szExeFile", W.WCHAR * 260),
+    ]
+
+
+def _configure_toolhelp(k32: Any) -> None:
+    k32.CreateToolhelp32Snapshot.argtypes = [W.DWORD, W.DWORD]
+    k32.CreateToolhelp32Snapshot.restype = W.HANDLE
+    k32.Process32FirstW.argtypes = [W.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    k32.Process32FirstW.restype = W.BOOL
+    k32.Process32NextW.argtypes = [W.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    k32.Process32NextW.restype = W.BOOL
+    k32.CloseHandle.argtypes = [W.HANDLE]
+    k32.CloseHandle.restype = W.BOOL
+
+
+K32 = ctypes.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
+if K32 is not None:
+    _configure_toolhelp(K32)
 
 
 class SlotMixupError(Failure):
@@ -37,30 +63,55 @@ def avail_phys_gib() -> float:
     return info.avail * info.page / 2**30
 
 
+def _win32_error_detail(err: int) -> str:
+    if not err:
+        return "Win32 error 0 (no error code set)"
+    msg = ctypes.FormatError(err).strip() if hasattr(ctypes, "FormatError") else ""
+    return f"Win32 error {err} ({msg})" if msg else f"Win32 error {err}"
+
+
 def running_game_exes() -> list[str]:
     if os.name != "nt":
         return []
+    if K32 is None:
+        raise Failure(
+            "preflight failed: kernel32 is unavailable; cannot verify running game/server processes"
+        )
 
-    class Entry(ctypes.Structure):
-        _fields_ = [
-            ("dwSize", W.DWORD), ("cntUsage", W.DWORD), ("th32ProcessID", W.DWORD),
-            ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", W.DWORD), ("cntThreads", W.DWORD),
-            ("th32ParentProcessID", W.DWORD), ("pcPriClassBase", W.LONG), ("dwFlags", W.DWORD), ("szExeFile", W.WCHAR * 260),
-        ]
-
-    K32.CreateToolhelp32Snapshot.restype = W.HANDLE
-    snap = K32.CreateToolhelp32Snapshot(0x00000002, 0)
-    if not snap or snap == ctypes.c_void_p(-1).value:
-        return []
+    ctypes.set_last_error(0)
+    snap = K32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if not snap or snap == INVALID_HANDLE_VALUE:
+        err = ctypes.get_last_error()
+        raise Failure(
+            f"preflight failed: CreateToolhelp32Snapshot failed ({_win32_error_detail(err)}); "
+            "cannot verify running game/server processes — check permissions or retry"
+        )
     found: set[str] = set()
     try:
-        e = Entry(dwSize=ctypes.sizeof(Entry))
-        if K32.Process32FirstW(snap, ctypes.byref(e)):
-            while True:
-                if e.th32ProcessID != os.getpid() and e.szExeFile.lower() in GAME_EXES:
-                    found.add(e.szExeFile.lower())
-                if not K32.Process32NextW(snap, ctypes.byref(e)):
-                    break
+        e = PROCESSENTRY32W(dwSize=ctypes.sizeof(PROCESSENTRY32W))
+        ctypes.set_last_error(0)
+        if not K32.Process32FirstW(snap, ctypes.byref(e)):
+            err = ctypes.get_last_error()
+            if err != ERROR_NO_MORE_FILES:
+                raise Failure(
+                    f"preflight failed: Process32FirstW failed ({_win32_error_detail(err)}); "
+                    "cannot verify running game/server processes — check permissions or retry"
+                )
+            return []
+        my_pid = os.getpid()
+        while True:
+            exe = e.szExeFile.lower()
+            if e.th32ProcessID != my_pid and exe in GAME_EXES:
+                found.add(exe)
+            ctypes.set_last_error(0)
+            if not K32.Process32NextW(snap, ctypes.byref(e)):
+                err = ctypes.get_last_error()
+                if err != ERROR_NO_MORE_FILES:
+                    raise Failure(
+                        f"preflight failed: Process32NextW failed ({_win32_error_detail(err)}); "
+                        "cannot verify running game/server processes — check permissions or retry"
+                    )
+                break
     finally:
         K32.CloseHandle(snap)
     return sorted(found)

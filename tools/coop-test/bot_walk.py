@@ -330,7 +330,7 @@ class WalkTracker:
             state.episode = None
 
     def decisive(self) -> bool:
-        return self.tool_fault is not None or bool(self._counts["failures"] or self._counts["observed_walks"])
+        return self.tool_fault is not None or bool(self._counts["failures"])
 
     def result(self) -> dict[str, Any]:
         window_s = round(self.last_t - self.first_t, 3) if (self.first_t is not None and self.last_t is not None) else 0.0

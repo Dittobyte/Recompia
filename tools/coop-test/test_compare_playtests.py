@@ -480,6 +480,12 @@ class ComparePlaytestsFixtureTests(unittest.TestCase):
                 ),
             ),
         ]
+        for label, codes in (("quick", {"server": None, "bots": {"bot1": 0}}),
+                             ("missing bot", {"server": 0, "bots": {}}),
+                             ("unknown bot exit", {"server": 0, "bots": {"bot1": None}})):
+            incomplete = copy.deepcopy(good)
+            incomplete["runs"][0]["exit_codes"] = codes
+            bad_variants.append((label, incomplete))
         for name, bad in bad_variants:
             with self.subTest(name=name):
                 res = cmp_mod.compare_reports(good, bad)

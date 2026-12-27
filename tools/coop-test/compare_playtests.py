@@ -336,17 +336,19 @@ def _inspect_runs(raw_runs: Any, schema_issues: list[str], health_issues: list[s
             schema_issues.append(f"malformed runs[{idx}].exit_codes")
         else:
             srv_exit = exit_codes.get("server")
-            if srv_exit is not None and not _is_int(srv_exit):
+            if srv_exit is None:
+                health_issues.append(f"run[{idx}] lacks a normal server exit (quick stop or missing code)")
+            elif not _is_int(srv_exit):
                 schema_issues.append(f"malformed runs[{idx}].exit_codes.server")
             elif isinstance(srv_exit, int) and srv_exit != 0:
                 health_issues.append(f"run[{idx}] non-zero server exit code ({srv_exit})")
 
             bots_exit = exit_codes.get("bots")
-            if not isinstance(bots_exit, Mapping):
+            if not isinstance(bots_exit, Mapping) or not bots_exit:
                 schema_issues.append(f"malformed runs[{idx}].exit_codes.bots")
             else:
                 for b_name, b_code in bots_exit.items():
-                    if b_code is not None and not _is_int(b_code):
+                    if not _is_int(b_code):
                         schema_issues.append(f"malformed runs[{idx}].exit_codes.bots.{b_name}")
                     elif isinstance(b_code, int) and b_code != 0:
                         health_issues.append(f"run[{idx}] non-zero bot exit code ({b_name}={b_code})")

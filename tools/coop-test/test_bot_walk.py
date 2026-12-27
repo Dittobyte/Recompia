@@ -370,7 +370,7 @@ class ClassifierTests(unittest.TestCase):
 
 
 class ObserveTests(unittest.TestCase):
-    def test_observe_requests_walk_true_exact_kwargs_and_stops_when_observed(self) -> None:
+    def test_observe_requests_walk_true_exact_kwargs_and_continues_full_window_after_arrival(self) -> None:
         now = [100.0]
         sleeps: list[float] = []
         responses = [
@@ -394,10 +394,73 @@ class ObserveTests(unittest.TestCase):
             sleeps.append(round(dt, 4))
             now[0] += dt
 
-        res = bw.observe(FakeServer(), seconds=45.0, clock=lambda: now[0], sleep=fake_sleep)
+        res = bw.observe(FakeServer(), seconds=2.0, clock=lambda: now[0], sleep=fake_sleep)
         self.assertEqual(res["status"], bw.STATUS_OBSERVED)
-        self.assertEqual(calls, [("npcs", {"walk": True})] * 5)
-        self.assertEqual(sleeps, [0.25, 0.25, 0.25, 0.25])
+        self.assertEqual(calls, [("npcs", {"walk": True})] * 9)
+        self.assertEqual(sleeps, [0.25] * 8)
+        self.assertEqual(res["evidence"]["window_s"], 2.0)
+        self.assertEqual(len(res["evidence"]["observed_walks"]), 1)
+
+    def test_observe_continues_after_arrival_and_exits_early_when_second_actor_stalls(self) -> None:
+        now = [50.0]
+        sleeps: list[float] = []
+        responses = [
+            snap(
+                npc(1, 1, 0.0, 0.0, 0.0, target=[160.0, 0.0, 0.0]),
+                npc(2, 2, 0.0, 0.0, 0.0, target=[200.0, 0.0, 0.0], stuck_seconds=0.0),
+            ),
+            snap(
+                npc(1, 1, 40.0, 0.0, 0.0, target=[160.0, 0.0, 0.0]),
+                npc(2, 2, 0.0, 0.0, 0.0, target=[200.0, 0.0, 0.0], stuck_seconds=0.25),
+            ),
+            snap(
+                npc(1, 1, 80.0, 0.0, 0.0, target=[160.0, 0.0, 0.0]),
+                npc(2, 2, 0.0, 0.0, 0.0, target=[200.0, 0.0, 0.0], stuck_seconds=0.5),
+            ),
+            snap(
+                npc(1, 1, 120.0, 0.0, 0.0, target=[160.0, 0.0, 0.0]),
+                npc(2, 2, 0.0, 0.0, 0.0, target=[200.0, 0.0, 0.0], stuck_seconds=0.75),
+            ),
+            # Actor 1 arrives at t=1.00s; actor 2 is still active and not stalled yet.
+            snap(
+                npc(1, 1, 160.0, 0.0, 0.0, target=[160.0, 0.0, 0.0], arrived=True, has_path=False),
+                npc(2, 2, 0.0, 0.0, 0.0, target=[200.0, 0.0, 0.0], stuck_seconds=1.0),
+            ),
+            # Observer keeps running past arrival; actor 2 still below stall threshold at t=1.25s.
+            snap(
+                npc(1, 1, 160.0, 0.0, 0.0, target=[160.0, 0.0, 0.0], arrived=True, has_path=False),
+                npc(2, 2, 0.0, 0.0, 0.0, target=[200.0, 0.0, 0.0], stuck_seconds=3.5),
+            ),
+            # Actor 2 stalls at t=1.50s -> observer exits early with STATUS_FAILED.
+            snap(
+                npc(1, 1, 160.0, 0.0, 0.0, target=[160.0, 0.0, 0.0], arrived=True, has_path=False),
+                npc(2, 2, 0.0, 0.0, 0.0, target=[200.0, 0.0, 0.0], stuck_seconds=5.25),
+            ),
+        ]
+        calls: list[tuple[str, dict[str, Any]]] = []
+
+        class FakeServer:
+            def alive(self) -> bool:
+                return True
+
+            def call(self, method: str, **kwargs: Any) -> dict[str, Any]:
+                calls.append((method, dict(kwargs)))
+                return responses[min(len(calls) - 1, len(responses) - 1)]
+
+        def fake_sleep(dt: float) -> None:
+            sleeps.append(round(dt, 4))
+            now[0] += dt
+
+        res = bw.observe(FakeServer(), seconds=45.0, clock=lambda: now[0], sleep=fake_sleep)
+        self.assertEqual(res["status"], bw.STATUS_FAILED)
+        self.assertEqual(calls, [("npcs", {"walk": True})] * 7)
+        self.assertEqual(sleeps, [0.25] * 6)
+        self.assertEqual(res["evidence"]["window_s"], 1.5)
+        self.assertEqual(len(res["evidence"]["observed_walks"]), 1)
+        self.assertEqual(res["evidence"]["observed_walks"][0]["actor"], [1, 1])
+        self.assertEqual(len(res["evidence"]["failures"]), 1)
+        self.assertEqual(res["evidence"]["failures"][0]["kind"], "native_stalled")
+        self.assertEqual(res["evidence"]["failures"][0]["actor"], [2, 2])
 
     def test_observe_reports_tool_fault_on_bridge_error_or_server_exit(self) -> None:
         class DeadServer:
@@ -463,9 +526,9 @@ class ObserveTests(unittest.TestCase):
             snap(npc_no_walk(99, 1, 0.0, 0.0, 0.0), npc(7, 2, 120.0, 0.0, 0.0, target=[160.0, 0.0, 0.0])),
             snap(npc_no_walk(99, 1, 0.0, 0.0, 0.0), npc(7, 2, 160.0, 0.0, 0.0, target=[160.0, 0.0, 0.0], arrived=True)),
         ]
-        res_mixed, calls_mixed = run_with(mixed, seconds=45.0)
+        res_mixed, calls_mixed = run_with(mixed, seconds=2.0)
         self.assertEqual(res_mixed["status"], bw.STATUS_OBSERVED)
-        self.assertEqual(calls_mixed, [("npcs", {"walk": True})] * 5)
+        self.assertEqual(calls_mixed, [("npcs", {"walk": True})] * 9)
         self.assertEqual(res_mixed["evidence"]["observation_gaps"][0]["kind"], "walk_missing")
 
 

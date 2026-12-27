@@ -30,25 +30,36 @@ from bot_cases import (  # noqa: E402
 )
 from bot_client import MIN_PHYS_GIB, BotProcess, find_bot, preflight  # noqa: E402
 from companion import BridgeError, Failure  # noqa: E402
-from coop_run import CoopRun, local_endpoint  # noqa: E402
+from coop_run import CoopRun, _copy_exclusive, _is_link, _reserve_out_dir, local_endpoint  # noqa: E402
 
 SCOPE = "server side only, uncalibrated evidence"
 MAX_RUN_SECONDS = 3600
 
 
-def _save_outputs(dest: str, run_out: str, result: dict[str, Any]) -> str:
-    dest = os.path.abspath(dest)
-    target = tempfile.mkdtemp(prefix="run-", dir=dest) if os.path.exists(dest) else dest
-    if target == dest:
-        os.makedirs(dest, exist_ok=False)
-    for name in sorted(os.listdir(run_out)):
-        src = os.path.join(run_out, name)
-        if os.path.isfile(src):
-            with open(src, "rb") as rf, open(os.path.join(target, name), "xb") as wf:
-                shutil.copyfileobj(rf, wf)
+def _save_outputs(target: str, run_out: str | None, result: dict[str, Any]) -> str:
+    if _is_link(target) or not os.path.isdir(target):
+        raise Failure(f"output folder '{target}' is not a usable folder")
+    if run_out and not _is_link(run_out) and os.path.isdir(run_out):
+        for name in sorted(os.listdir(run_out)):
+            src = os.path.join(run_out, name)
+            if not _is_link(src) and os.path.isfile(src):
+                _copy_exclusive(src, os.path.join(target, name))
+    saved_result = {**result, "saved": target}
     with open(os.path.join(target, "result.json"), "x", encoding="utf-8") as f:
-        json.dump(result, f, indent=1)
+        json.dump(saved_result, f, indent=1)
+    result["saved"] = target
     return target
+
+
+def _try_save_outputs(target: str, run_out: str | None, result: dict[str, Any]) -> None:
+    try:
+        _save_outputs(target, run_out, result)
+    except (Failure, OSError) as exc:
+        msg = f"saving outputs failed: {exc}"
+        result["problems"].append(msg)
+        if result["status"] == OBSERVED:
+            result["status"] = TOOL_FAULT
+        result["reason"] = f"{result['reason']}; {msg}" if result["reason"] else msg
 
 
 def _case_from_args(args: argparse.Namespace) -> dict[str, Any]:
@@ -138,12 +149,17 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
         "status": TOOL_FAULT, "reason": "", "scope": SCOPE, "case": case, "evidence": {},
         "exit_codes": {"server": None, "bot": None}, "alarms": [], "problems": [],
     }
+    reserved_out: str | None = None
     try:
         _validate_probe_args(args, case)
+        if args.out:
+            reserved_out = _reserve_out_dir(os.path.abspath(args.out))
         result["avail_phys_gib"] = round(preflight(args.min_phys_gib), 2)
         bot_exe = find_bot(args.bot, args.game)
-    except Failure as exc:
+    except (Failure, OSError) as exc:
         result["reason"] = str(exc)
+        if reserved_out is not None:
+            _try_save_outputs(reserved_out, None, result)
         return result
 
     with tempfile.TemporaryDirectory(prefix="bot-probe-") as tmp:
@@ -180,8 +196,8 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
         result["problems"] = list(run.problems)
         result["exit_codes"] = {"server": run.exit_codes.get("server"), "bot": bot_code}
         _finalize_result(result, case_res, bot_code, harness_error)
-        if args.out and os.path.isdir(run_out):
-            result["saved"] = _save_outputs(args.out, run_out, result)
+        if reserved_out is not None:
+            _try_save_outputs(reserved_out, run_out if os.path.isdir(run_out) else None, result)
     return result
 
 

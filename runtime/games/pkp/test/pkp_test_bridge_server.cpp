@@ -139,20 +139,18 @@ bool server_stage(::Ctx* c, uint64_t base, const std::string& method, const std:
     return play(c, who, method == "story.event", line, out);
 }
 
-// Bridge: read-only server walk telemetry for Role::server_npc_walk. The game has no RPC for walker state; reuses
+// Bridge: read-only server walk telemetry for Role::server_npc_walk. The game has no RPC for internal walker state; reuses
 // world::residents type/lifecycle guards and world::party::part_of, verifying vtable/fn_lookup before guest calls.
 bool server_npc_walk(::Ctx* c, uint64_t base, uint64_t actor, std::string* out_json) {
-    static_assert(L::kAiStateWalkTo + 12 <= L::kAiStateSize);
     static_assert(L::kActivityControl + L::kControlOwner + 8 <= L::kActivityStep + 2);
+    static_assert(L::kWalker + L::kWalkerTarget + 12 <= L::kActivityStep + 2);
+    static_assert(L::kWalker + L::kWalkerTargetActor + 8 <= L::kActivityStep + 2);
+    static_assert(L::kWalker + L::kWalkerState + 4 <= L::kActivityStep + 2);
     static_assert(L::kWalker + L::kWalkerStuck + 4 <= L::kActivityStep + 2);
     static_assert(L::kWalker + L::kWalkerFlags + 4 <= L::kActivityStep + 2);
     if (!c || !base || !actor || !out_json || !stage_is_up(base)) return false;
     const uint32_t chara = world::residents::chara_of(base, actor);
     if (chara >= L::kCharaCount || world::residents::leaving(actor)) return false;
-    const uint64_t root = guest::deref(base + L::kSaveRoot);
-    if (!root) return false;
-    const uint64_t rec = root + L::kAiState + uint64_t{chara} * L::kAiStateSize;
-    if (!guest::ok(rec, L::kAiStateSize)) return false;
     const uint64_t vt = guest::rd<uint64_t>(actor);
     constexpr uint64_t kVtNeed = (L::kFollowPart > L::kActorIsResident ? L::kFollowPart : L::kActorIsResident) + 8;
     if (!guest::ok(vt, kVtNeed)) return false;
@@ -167,19 +165,29 @@ bool server_npc_walk(::Ctx* c, uint64_t base, uint64_t actor, std::string* out_j
     const uint64_t w = st + L::kWalker;
     if (guest::rd<uint64_t>(ctl + L::kControlOwner) != st) return false;
     float target[3] = {};
-    std::memcpy(target, reinterpret_cast<const void*>(rec + L::kAiStateWalkTo), sizeof target);
+    std::memcpy(target, reinterpret_cast<const void*>(w + L::kWalkerTarget), sizeof target);
     const float stuck = guest::rd<float>(w + L::kWalkerStuck);
     if (!std::isfinite(target[0]) || !std::isfinite(target[1]) || !std::isfinite(target[2]) || !std::isfinite(stuck) || stuck < 0.0f) {
         return false;
     }
+    const uint32_t state = guest::rd<uint32_t>(w + L::kWalkerState);
     const uint32_t flags = guest::rd<uint32_t>(w + L::kWalkerFlags);
     const float stuck_seconds = (stuck == 0.0f) ? 0.0f : stuck;
-    const bool failed = (flags & (1u << 3)) != 0;
-    const bool arrived = (flags & (1u << 4)) != 0;
-    const bool has_path = (flags & (1u << 7)) != 0;
+    const bool stopped = (flags & L::kWalkerFlagStopped) != 0;
+    const bool failed = (flags & L::kWalkerFlagFailed) != 0;
+    const bool arrived = (flags & L::kWalkerFlagArrived) != 0;
+    const bool path_exhausted = (flags & L::kWalkerFlagPathExhausted) != 0;
+    const bool pathing = (flags & L::kWalkerFlagPathing) != 0;
+    const bool has_target = (flags & L::kWalkerFlagHasTarget) != 0;
+    const bool tracking_actor = guest::rd<uint64_t>(w + L::kWalkerTargetActor) != 0;
+    const bool has_path = !stopped && has_target && state != 0;
     *out_json = "{\"target\":[" + jnum(target[0]) + "," + jnum(target[1]) + "," + jnum(target[2]) +
                 "],\"arrived\":" + b2s(arrived) + ",\"failed\":" + b2s(failed) +
-                ",\"stuck_seconds\":" + jnum(stuck_seconds) + ",\"has_path\":" + b2s(has_path) + "}";
+                ",\"stuck_seconds\":" + jnum(stuck_seconds) + ",\"has_path\":" + b2s(has_path) +
+                ",\"state\":" + std::to_string(state) + ",\"flags\":" + std::to_string(flags) +
+                ",\"stopped\":" + b2s(stopped) + ",\"has_target\":" + b2s(has_target) +
+                ",\"pathing\":" + b2s(pathing) + ",\"path_exhausted\":" + b2s(path_exhausted) +
+                ",\"tracking_actor\":" + b2s(tracking_actor) + "}";
     return true;
 }
 
