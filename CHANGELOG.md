@@ -4,6 +4,7 @@
 
 ### Co-op
 - Experimental Dream Island trips with Drifloon (#1270). Everyone travels and returns together. New and returning players can join again once the group is home. Cloud Islands remain unavailable.
+- The first trip to a Dream Island no longer freezes the game for a long time after landing, and the island no longer loses parts of its ground on your screen (#1270).
 - Workbench result scenes leave nearby Pokémon under server control to avoid a brief error after successful crafting (#1587).
 - Escort requests such as Galcremie's Accessory Shop check the position of the player leading the Pokémon (#1588).
 - The camera drone can rise and descend again (#1589).
