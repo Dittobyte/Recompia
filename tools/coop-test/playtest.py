@@ -1,0 +1,650 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""One-command server-side co-op playtest suite (server side only, uncalibrated evidence).
+
+Runs CoopRun(players=0, join=False) with one or more pkp_world_bot.exe bots per compatible
+area, schedules waves via playtest_schedule.waves, executes each case via bot_probe.run_case,
+retries failed cases from shared runs alone on a fresh server while preserving both results,
+and renders the report and exit code via playtest_report.
+
+Scope: server side only (no rendered client or picture, no gate credit, never counts as passed).
+"""
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+import json
+import math
+import os
+import re
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import traceback
+from typing import Any
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bot_client import MIN_PHYS_GIB, BotProcess, find_bot, preflight  # noqa: E402
+import bot_probe  # noqa: E402
+from companion import BridgeError, Failure  # noqa: E402
+from coop_run import CoopRun, local_endpoint  # noqa: E402
+import playtest_report  # noqa: E402
+import playtest_schedule  # noqa: E402
+
+SCOPE = "server side only, uncalibrated evidence"
+VALID_KINDS = playtest_schedule.KNOWN_KINDS
+VALID_STATUSES = frozenset({"observed", "failed", "not reachable", "tool fault"})
+BOT_PATH, BOT_RADIUS, BOT_SPEED, BOT_INIT_CMDS = "line", 300.0, 150.0, ("still",)
+_SAFE_DIR = re.compile(r"[^A-Za-z0-9._-]+")
+_INTERNAL_META_KEYS = frozenset({"log_dir", "bad_exit", "_elapsed_raw", "_executed_count"})
+_RETRY_META_KEYS = ("alarms", "problems", "error", "exit_codes", "elapsed_s", "server_peak_gib", "avail_phys_gib")
+
+
+@dataclass(frozen=True)
+class _SuiteCtx:
+    game: str
+    seed: str
+    bot_exe: str
+    suite_tmp: str
+    join_timeout: float
+    max_seconds: int
+    min_phys_gib: float
+    quick: bool
+    experimental_four_players: bool
+    preflight_fn: Callable[[float], float]
+    run_cls: Any
+    bot_cls: Any
+    run_case_fn: Callable[[Any, Any, int, dict[str, Any]], dict[str, Any]]
+    waves_fn: Callable[[Sequence[dict[str, Any]], int], list[list[dict[str, Any]]]] | None
+
+
+def _sanitize_label(text: str) -> str:
+    return _SAFE_DIR.sub("_", text.strip()).strip("._-")[:48] or "run"
+
+
+def _append_reason(base: str, extra: str) -> str:
+    return f"{base}; {extra}" if (base and extra) else (extra or base)
+
+
+def _fmt_exc(exc: BaseException) -> str:
+    return str(exc) if isinstance(exc, (Failure, BridgeError, OSError)) else traceback.format_exc()
+
+
+def _cases_per_hour(case_count: int, elapsed_s: float) -> float | None:
+    return round(case_count * 3600.0 / elapsed_s, 1) if (case_count > 0 and elapsed_s > 0.0) else None
+
+
+def _server_peak_gib(run: Any) -> float | None:
+    memory = getattr(run, "memory", None)
+    val = memory.get("server") if isinstance(memory, dict) else None
+    if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and val >= 0.0:
+        return round(float(val), 2)
+    return None
+
+
+def default_cases() -> list[dict[str, Any]]:
+    """Default suite: world and movement on one area-0 server, then quest 214 in area 2."""
+    return [
+        {"name": "world", "kind": "world", "area": 0, "resources": []},
+        {"name": "movement", "kind": "movement", "area": 0, "resources": []},
+        {"name": "quest-214", "kind": "quest", "area": 2, "quest": 214, "resources": ["quest"]},
+    ]
+
+
+def validate_case(raw: Any, index: int = 0) -> dict[str, Any]:
+    """Validate and copy one case dict via playtest_schedule."""
+    return playtest_schedule.validate_case(raw, index, allowed_kinds=VALID_KINDS, copy=True)
+
+
+def load_cases(cases_arg: str | None = None, quest: int | None = None, area: int | None = None) -> list[dict[str, Any]]:
+    """Build the validated list of cases from CLI arguments."""
+    if cases_arg is not None:
+        if quest is not None or area is not None:
+            raise ValueError("--cases cannot be combined with --quest or --area")
+        if os.path.isfile(cases_arg):
+            with open(cases_arg, encoding="utf-8") as f:
+                text = f.read()
+        else:
+            text = cases_arg
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"--cases must be a JSON list (or path to one): {exc}") from exc
+        if not isinstance(parsed, list) or not parsed:
+            raise ValueError("--cases must be a non-empty JSON list of case objects")
+        return playtest_schedule.validate_cases(parsed, allowed_kinds=VALID_KINDS, copy=True, allow_empty=False)
+
+    if quest is not None:
+        return [validate_case({
+            "name": f"quest-{quest}", "kind": "quest", "area": 0 if area is None else area,
+            "quest": quest, "resources": ["quest"],
+        })]
+    if area is not None:
+        return playtest_schedule.validate_cases([
+            {"name": "world", "kind": "world", "area": area, "resources": []},
+            {"name": "movement", "kind": "movement", "area": area, "resources": []},
+        ], allowed_kinds=VALID_KINDS, copy=True, allow_empty=False)
+    return default_cases()
+
+
+def group_by_area(cases: Sequence[dict[str, Any]]) -> list[tuple[int, list[tuple[int, dict[str, Any]]]]]:
+    """Group indexed cases by compatible area while preserving first-seen area and case order."""
+    groups: dict[int, list[tuple[int, dict[str, Any]]]] = {}
+    for idx, case in enumerate(cases):
+        groups.setdefault(case["area"], []).append((idx, case))
+    return list(groups.items())
+
+
+def _schedule_waves(
+    area_cases: Sequence[dict[str, Any]],
+    players: int,
+    waves_fn: Callable[[Sequence[dict[str, Any]], int], list[list[dict[str, Any]]]] | None,
+    *,
+    allow_four: bool = False,
+) -> list[list[dict[str, Any]]]:
+    """Schedule one area's cases via playtest_schedule.waves and check custom-scheduler invariants."""
+    playtest_schedule.validate_players(players, allow_four=allow_four)
+    if waves_fn is None:
+        return playtest_schedule.waves(area_cases, players, allow_four=allow_four)
+    waves = waves_fn(area_cases, players)
+    flat = [c for w in waves for c in w]
+    if len(flat) != len(area_cases) or any(a is not b for a, b in zip(flat, area_cases)):
+        raise Failure("wave scheduler did not preserve input cases in order")
+    for wave in waves:
+        if not wave or len(wave) > players:
+            raise Failure(f"wave scheduler returned invalid wave size {len(wave)} for players={players}")
+        if len(wave) > 1 and any(c["kind"] not in playtest_schedule.PARALLEL_KINDS or not c.get("read_only", True) for c in wave):
+            raise Failure("wave scheduler placed a non-parallel case in a concurrent wave")
+    return waves
+
+
+class _LockedServer:
+    """Thread-safe wrapper around CoopRun.server serializing bridge access via server.call."""
+
+    def __init__(self, server: Any) -> None:
+        self._server, self._lock = server, threading.Lock()
+
+    def call(self, method: str, **params: Any) -> dict[str, Any]:
+        with self._lock:
+            return self._server.call(method, **params)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._server, name)
+
+
+def _exec_case(run_case_fn: Callable[..., dict[str, Any]], server: Any, bot: Any, slot: int, case: dict[str, Any]) -> dict[str, Any]:
+    """Run one case and normalize its result dict without ever fabricating a pass."""
+    try:
+        raw = run_case_fn(server, bot, slot, dict(case))
+    except (Failure, BridgeError, OSError) as exc:
+        return {"status": "tool fault", "reason": str(exc), "evidence": {}}
+    except Exception as exc:
+        return {"status": "tool fault", "reason": f"{type(exc).__name__}: {exc}", "evidence": {}}
+
+    if not isinstance(raw, dict):
+        return {"status": "tool fault", "reason": f"run_case returned {type(raw).__name__}, expected dict", "evidence": {}}
+    status = raw.get("status")
+    if not isinstance(status, str) or status not in VALID_STATUSES:
+        return {
+            "status": "tool fault",
+            "reason": f"run_case returned invalid status: {status!r}",
+            "evidence": raw.get("evidence") if raw.get("evidence") is not None else {},
+        }
+    return {
+        "status": status,
+        "reason": "" if raw.get("reason") is None else str(raw.get("reason")),
+        "evidence": raw.get("evidence") if "evidence" in raw else {},
+    }
+
+
+def _make_meta(label: str, area: int, area_cases: Sequence[dict[str, Any]], *, is_retry: bool, **extra: Any) -> dict[str, Any]:
+    elapsed_raw = float(extra.pop("elapsed_raw", 0.0))
+    executed = int(extra.pop("executed_count", 0))
+    meta: dict[str, Any] = {
+        "label": label, "area": area, "shared": len(area_cases) > 1, "retry": is_retry,
+        "cases": [c["name"] for c in area_cases], "elapsed_s": round(elapsed_raw, 2),
+        "cases_per_hour": _cases_per_hour(executed, elapsed_raw), "server_peak_gib": None,
+        "avail_phys_gib": None, "exit_codes": {"server": None, "bots": {}},
+        "alarms": [], "problems": [], "error": None, "bad_exit": False, "log_dir": None,
+        "_elapsed_raw": elapsed_raw, "_executed_count": executed,
+    }
+    meta.update(extra)
+    return meta
+
+
+def _run_waves(
+    ctx: _SuiteCtx,
+    srv: Any,
+    waves: Sequence[Sequence[dict[str, Any]]],
+    bot_count: int,
+    group_dir: str,
+) -> tuple[dict[int, tuple[int, dict[str, Any]]], list[str], dict[str, int | None], list[str], str | None, tuple[Any, Any, Any]]:
+    """Connect bots, execute waves in guaranteed order, and always stop every started bot."""
+    executed: dict[int, tuple[int, dict[str, Any]]] = {}
+    bot_dirs: list[str] = []
+    bot_exits: dict[str, int | None] = {}
+    stop_errors: list[str] = []
+    body_error: str | None = None
+    exc_info: tuple[Any, Any, Any] = (None, None, None)
+    bots: list[Any] = []
+    slots: list[int] = []
+    try:
+        try:
+            if srv is None:
+                raise Failure("server did not start")
+            locked = _LockedServer(srv)
+            for idx in range(bot_count):
+                bot_dir = tempfile.mkdtemp(prefix=f"bot-{idx + 1}-", dir=group_dir)
+                bot_dirs.append(bot_dir)
+                bot = ctx.bot_cls(
+                    ctx.bot_exe, local_endpoint(srv.port), srv.log, bot_dir,
+                    name=f"PlaytestBot{idx + 1}", path=BOT_PATH, radius=BOT_RADIUS,
+                    speed=BOT_SPEED, init_cmds=BOT_INIT_CMDS,
+                )
+                bots.append(bot)
+                slot, _ = bot.wait_ready(locked, ctx.join_timeout)
+                slots.append(slot)
+
+            pos = 0
+            for wave in waves:
+                if len(wave) == 1:
+                    executed[pos] = (1, _exec_case(ctx.run_case_fn, locked, bots[0], slots[0], wave[0]))
+                else:
+                    with ThreadPoolExecutor(max_workers=len(wave)) as pool:
+                        futs = [(pos + i, i + 1, pool.submit(_exec_case, ctx.run_case_fn, locked, bots[i], slots[i], c))
+                                for i, c in enumerate(wave)]
+                        for case_pos, player_num, fut in futs:
+                            executed[case_pos] = (player_num, fut.result())
+                pos += len(wave)
+        finally:
+            for idx, bot in enumerate(bots):
+                key = f"bot{idx + 1}"
+                try:
+                    bot_exits[key] = bot.stop()
+                except Exception as exc:
+                    bot_exits[key] = -1
+                    stop_errors.append(f"{key} stop failed: {exc}")
+    except Exception as exc:
+        body_error, exc_info = _fmt_exc(exc), sys.exc_info()
+    return executed, bot_dirs, bot_exits, stop_errors, body_error, exc_info
+
+
+def _run_group(
+    ctx: _SuiteCtx,
+    area: int,
+    area_cases: Sequence[dict[str, Any]],
+    players: int,
+    *,
+    run_label: str,
+    is_retry: bool,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Preflight, start one CoopRun server for an area, run scheduled waves, and audit cleanup."""
+    safe_label = _sanitize_label(run_label)
+    try:
+        waves = _schedule_waves(area_cases, players, ctx.waves_fn, allow_four=ctx.experimental_four_players)
+        avail_gib = round(float(ctx.preflight_fn(ctx.min_phys_gib)), 2)
+    except (Failure, ValueError, OSError) as exc:
+        err = str(exc)
+        rows = [{**c, "status": "tool fault", "reason": err, "evidence": {}, "player": 1} for c in area_cases]
+        return rows, _make_meta(safe_label, area, area_cases, is_retry=is_retry, error=err)
+
+    bot_count = max(1, min(players, max((len(w) for w in waves), default=1)))
+    use_four_players = ctx.experimental_four_players and bot_count == playtest_schedule.MAX_OPT_IN_PLAYERS
+    group_dir = tempfile.mkdtemp(prefix=f"{safe_label}-a{area}-", dir=ctx.suite_tmp)
+    run_out = os.path.join(group_dir, "run")
+
+    executed: dict[int, tuple[int, dict[str, Any]]] = {}
+    bot_dirs: list[str] = []
+    bot_exits: dict[str, int | None] = {}
+    stop_errors: list[str] = []
+    body_error: str | None = None
+    teardown_error: str | None = None
+    exc_info: tuple[Any, Any, Any] = (None, None, None)
+    entered = False
+    interrupted = False
+
+    run = ctx.run_cls(
+        ctx.game, ctx.seed, players=0, out=run_out, runtimes=None,
+        max_seconds=ctx.max_seconds, join=False, keep=False, quick=ctx.quick, area=area,
+        experimental_four_players=use_four_players,
+    )
+    t0 = time.monotonic()
+    try:
+        run.__enter__()
+        entered = True
+        executed, bot_dirs, bot_exits, stop_errors, body_error, exc_info = _run_waves(
+            ctx, run.server, waves, bot_count, group_dir
+        )
+    except Exception as exc:
+        body_error = _fmt_exc(exc)
+        exc_info = sys.exc_info()
+    except BaseException:
+        interrupted = True
+        exc_info = sys.exc_info()
+        raise
+    finally:
+        if entered:
+            try:
+                run.__exit__(*exc_info)
+            except Exception as exc:
+                if not interrupted:
+                    teardown_error = _fmt_exc(exc)
+                else:
+                    raise
+
+    elapsed_raw = max(0.0, time.monotonic() - t0)
+    post_errors: list[str] = []
+    if os.path.isdir(run_out):
+        for idx, bot_dir in enumerate(bot_dirs, 1):
+            src = os.path.join(bot_dir, "bot.log")
+            if os.path.isfile(src):
+                try:
+                    shutil.copyfile(src, os.path.join(run_out, f"bot-{idx}.log"))
+                except OSError as exc:
+                    post_errors.append(f"copy bot-{idx}.log failed: {exc}")
+
+    alarms: list[str] = []
+    if os.path.isdir(run_out):
+        try:
+            alarms = list(run.alarms())
+        except (Failure, OSError) as exc:
+            post_errors.append(f"alarm scan failed: {exc}")
+
+    run_problems = list(getattr(run, "problems", ()))
+    problems = run_problems + stop_errors + post_errors
+    redundant_td = teardown_error is not None and teardown_error == "; ".join(run_problems)
+    if teardown_error is not None and not redundant_td:
+        problems.append(f"teardown: {teardown_error}")
+
+    if body_error is not None and teardown_error is not None and not redundant_td:
+        run_error: str | None = _append_reason(body_error, f"teardown: {teardown_error}")
+    else:
+        run_error = body_error if body_error is not None else teardown_error
+
+    server_exit = getattr(run, "exit_codes", {}).get("server")
+    server_crashed = server_exit is not None and server_exit != 0
+    server_bad = server_crashed or (entered and not ctx.quick and server_exit is None)
+    bad_bots = {k: v for k, v in bot_exits.items() if v != 0}
+    has_game_fault = bool(alarms) or server_crashed
+
+    post_issues: list[str] = []
+    if alarms:
+        post_issues.append(f"alarms ({len(alarms)}): {alarms[0]}")
+    if server_bad:
+        post_issues.append(f"server exit code {server_exit}")
+    if bad_bots:
+        post_issues.append(f"bot exit codes {bad_bots}")
+    if problems:
+        post_issues.append(f"run problems: {'; '.join(problems)}")
+    if body_error is not None:
+        post_issues.append(f"run error: {body_error}")
+    elif teardown_error is not None and not problems:
+        post_issues.append(f"teardown error: {teardown_error}")
+    post_note = "; ".join(post_issues)
+
+    rows: list[dict[str, Any]] = []
+    for idx, case in enumerate(area_cases):
+        if idx in executed:
+            player_num, res = executed[idx]
+            status, reason, evidence = res["status"], res["reason"], res["evidence"]
+            if post_issues:
+                reason = _append_reason(reason, post_note)
+                if status == "observed":
+                    status = "failed" if has_game_fault else "tool fault"
+                elif status == "not reachable" and has_game_fault:
+                    status = "failed"
+        else:
+            player_num = 1
+            status = "failed" if has_game_fault else "tool fault"
+            reason = post_note or run_error or "case did not execute"
+            evidence = {}
+        rows.append({**case, "status": status, "reason": reason, "evidence": evidence, "player": player_num})
+
+    meta = _make_meta(
+        safe_label, area, area_cases, is_retry=is_retry, elapsed_raw=elapsed_raw,
+        executed_count=len(executed), server_peak_gib=_server_peak_gib(run),
+        avail_phys_gib=avail_gib, exit_codes={"server": server_exit, "bots": dict(bot_exits)},
+        alarms=alarms, problems=problems, error=run_error, bad_exit=server_bad or bool(bad_bots),
+        log_dir=run_out if os.path.isdir(run_out) else None,
+    )
+    return rows, meta
+
+
+def _bucket_metrics(entries: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    elapsed_raw = sum(float(m.get("_elapsed_raw", m["elapsed_s"])) for m in entries)
+    executed = sum(int(m.get("_executed_count", len(m["cases"]))) for m in entries)
+    peaks = [m["server_peak_gib"] for m in entries if m.get("server_peak_gib") is not None]
+    return {
+        "count": len(entries),
+        "cases": executed,
+        "elapsed_s": round(elapsed_raw, 2),
+        "cases_per_hour": _cases_per_hour(executed, elapsed_raw),
+        "server_peak_gib": max(peaks) if peaks else None,
+    }
+
+
+def _summarize_metrics(runs_meta: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    primary = [m for m in runs_meta if not m.get("retry")]
+    retries = [m for m in runs_meta if m.get("retry")]
+    total_raw = sum(float(m.get("_elapsed_raw", m["elapsed_s"])) for m in runs_meta)
+    peaks = [m["server_peak_gib"] for m in runs_meta if m.get("server_peak_gib") is not None]
+    return {
+        "total_elapsed_s": round(total_raw, 2),
+        "groups": _bucket_metrics(primary),
+        "retries": _bucket_metrics(retries),
+        "server_peak_gib": max(peaks) if peaks else None,
+    }
+
+
+def _save_outputs(dest: str, runs_meta: Sequence[dict[str, Any]], table_text: str, payload: dict[str, Any]) -> str:
+    """Copy logs, rendered table, and machine JSON into a fresh folder without overwriting."""
+    dest = os.path.abspath(dest)
+    target = tempfile.mkdtemp(prefix="playtest-", dir=dest) if os.path.exists(dest) else dest
+    if target == dest:
+        os.makedirs(dest, exist_ok=False)
+
+    for idx, meta in enumerate(runs_meta, 1):
+        log_dir = meta.get("log_dir")
+        if not log_dir or not os.path.isdir(log_dir):
+            continue
+        files = [n for n in sorted(os.listdir(log_dir)) if os.path.isfile(os.path.join(log_dir, n))]
+        if not files:
+            continue
+        sub = os.path.join(target, f"{idx:02d}-{meta['label']}")
+        os.makedirs(sub, exist_ok=False)
+        for name in files:
+            with open(os.path.join(log_dir, name), "rb") as rf, open(os.path.join(sub, name), "xb") as wf:
+                shutil.copyfileobj(rf, wf)
+
+    payload["saved"] = target
+    with open(os.path.join(target, "report.txt"), "x", encoding="utf-8", newline="\n") as f:
+        f.write(table_text + "\n")
+    with open(os.path.join(target, "result.json"), "x", encoding="utf-8", newline="\n") as f:
+        json.dump(payload, f, indent=1)
+    return target
+
+
+def run_suite(
+    game: str,
+    seed: str,
+    cases: Sequence[dict[str, Any]],
+    *,
+    players: int = 1,
+    experimental_four_players: bool = False,
+    bot: str | None = None,
+    out: str | None = None,
+    join_timeout: float = 45.0,
+    max_seconds: int = 600,
+    min_phys_gib: float = MIN_PHYS_GIB,
+    quick: bool = False,
+    preflight_fn: Callable[[float], float] = preflight,
+    find_bot_fn: Callable[[str | None, str | None], str] = find_bot,
+    run_cls: Any = CoopRun,
+    bot_cls: Any = BotProcess,
+    run_case_fn: Callable[[Any, Any, int, dict[str, Any]], dict[str, Any]] | None = None,
+    waves_fn: Callable[[Sequence[dict[str, Any]], int], list[list[dict[str, Any]]]] | None = None,
+    report_mod: Any = playtest_report,
+) -> tuple[dict[str, Any], str, int]:
+    """Execute the full playtest suite and return (machine_json, table_text, exit_code)."""
+    playtest_schedule.validate_players(players, allow_four=experimental_four_players)
+    validated = playtest_schedule.validate_cases(cases, allowed_kinds=VALID_KINDS, copy=True, allow_empty=False)
+
+    top_error: str | None = None
+    bot_exe: str | None = None
+    resolved_run_case: Callable[[Any, Any, int, dict[str, Any]], dict[str, Any]] | None = None
+    try:
+        bot_exe = find_bot_fn(bot, game)
+        resolved_run_case = run_case_fn if run_case_fn is not None else getattr(bot_probe, "run_case", None)
+        if resolved_run_case is None:
+            raise Failure("bot_probe.run_case is not available")
+    except (Failure, OSError) as exc:
+        top_error = str(exc)
+
+    runs_meta: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix="coop-playtest-") as suite_tmp:
+        if top_error is not None or bot_exe is None or resolved_run_case is None:
+            reason = top_error or "setup failed"
+            rows = [{**c, "status": "tool fault", "reason": reason, "evidence": {}, "player": 1} for c in validated]
+        else:
+            ctx = _SuiteCtx(
+                game=game, seed=seed, bot_exe=bot_exe, suite_tmp=suite_tmp, join_timeout=join_timeout,
+                max_seconds=max_seconds, min_phys_gib=min_phys_gib, quick=quick,
+                experimental_four_players=experimental_four_players,
+                preflight_fn=preflight_fn, run_cls=run_cls, bot_cls=bot_cls,
+                run_case_fn=resolved_run_case, waves_fn=waves_fn,
+            )
+            rows_by_index: dict[int, dict[str, Any]] = {}
+            retry_seq = 0
+            for group_idx, (area, indexed_cases) in enumerate(group_by_area(validated), 1):
+                orig_indices = [idx for idx, _ in indexed_cases]
+                area_cases = [case for _, case in indexed_cases]
+                group_rows, group_meta = _run_group(
+                    ctx, area, area_cases, players, run_label=f"group-{group_idx}", is_retry=False
+                )
+                runs_meta.append(group_meta)
+
+                is_shared = len(area_cases) > 1
+                for orig_idx, case, row in zip(orig_indices, area_cases, group_rows):
+                    if is_shared and row["status"] == "failed":
+                        retry_seq += 1
+                        retry_rows, retry_meta = _run_group(
+                            ctx, area, [case], 1, run_label=f"retry-{retry_seq:02d}-{case['name']}", is_retry=True
+                        )
+                        runs_meta.append(retry_meta)
+                        r_row = retry_rows[0]
+                        row["retry"] = {
+                            **{k: r_row[k] for k in ("status", "reason", "evidence", "player")},
+                            **{k: retry_meta[k] for k in _RETRY_META_KEYS},
+                        }
+                    rows_by_index[orig_idx] = row
+            rows = [rows_by_index[i] for i in range(len(validated))]
+
+        all_alarms = [alarm for m in runs_meta for alarm in m["alarms"]]
+        all_problems = [prob for m in runs_meta for prob in m["problems"]]
+        any_bad_exit = any(m["bad_exit"] for m in runs_meta)
+        first_run_error = next((m["error"] for m in runs_meta if m["error"] is not None), None)
+        observed_avails = [m["avail_phys_gib"] for m in runs_meta if m["avail_phys_gib"] is not None]
+
+        table_text = report_mod.render(rows)
+        code = int(report_mod.exit_code(rows))
+        if code == 0 and (top_error is not None or all_alarms or all_problems or any_bad_exit or first_run_error is not None):
+            code = 1
+
+        payload: dict[str, Any] = {
+            "scope": SCOPE,
+            "ok": code == 0,
+            "exit_code": code,
+            "avail_phys_gib": min(observed_avails) if observed_avails else None,
+            "players": players,
+            "metrics": _summarize_metrics(runs_meta),
+            "rows": rows,
+            "runs": [{k: v for k, v in m.items() if k not in _INTERNAL_META_KEYS} for m in runs_meta],
+            "alarms": all_alarms,
+            "problems": all_problems,
+            "exit_codes": [m["exit_codes"] for m in runs_meta],
+        }
+        suite_error = top_error if top_error is not None else first_run_error
+        if suite_error is not None:
+            payload["error"] = suite_error
+        if out:
+            _save_outputs(out, runs_meta, table_text, payload)
+
+    return payload, table_text, code
+
+
+class _PlaytestParser(argparse.ArgumentParser):
+    def parse_args(
+        self, args: Sequence[str] | None = None, namespace: argparse.Namespace | None = None
+    ) -> argparse.Namespace:
+        ns = super().parse_args(args, namespace)
+        try:
+            ns.players = playtest_schedule.validate_players(ns.players, allow_four=ns.experimental_four_players)
+        except ValueError as exc:
+            msg = (
+                "--players 4 requires --experimental-four-players"
+                if ns.players == playtest_schedule.MAX_OPT_IN_PLAYERS and not ns.experimental_four_players
+                else str(exc)
+            )
+            self.error(msg)
+        return ns
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = _PlaytestParser(
+        description="One-command server-side co-op playtest suite (server side only, uncalibrated evidence)."
+    )
+    ap.add_argument("--game", default=os.environ.get("COOP_TEST_GAME"), help="installed game folder (or COOP_TEST_GAME)")
+    ap.add_argument("--seed", default=os.environ.get("COOP_TEST_SEED"), help="seed world folder to copy (or COOP_TEST_SEED)")
+    ap.add_argument("--bot", default=os.environ.get("COOP_TEST_BOT"), help="path to pkp_world_bot.exe (or COOP_TEST_BOT)")
+    ap.add_argument(
+        "--players", type=int, default=1,
+        help="concurrent bot count 1..3 (4 requires --experimental-four-players; default: 1)",
+    )
+    ap.add_argument(
+        "--experimental-four-players", action="store_true",
+        help="opt in to experimental 4th visitor slot for --players 4",
+    )
+    ap.add_argument("--quest", type=int, help="single quest ID to run instead of the default suite")
+    ap.add_argument("--area", type=int, help="area number for --quest (or for world+movement without --quest)")
+    ap.add_argument("--cases", help="JSON list of case objects (or path to a JSON file)")
+    ap.add_argument("--out", help="optional folder to save logs, report.txt, and result.json (fresh subfolder)")
+    ap.add_argument("--json", action="store_true", help="print only machine JSON to stdout")
+    ap.add_argument("--join-timeout", type=float, default=45.0)
+    ap.add_argument("--max-seconds", type=int, default=600)
+    ap.add_argument("--min-phys-gib", type=float, default=MIN_PHYS_GIB)
+    ap.add_argument("--quick", action="store_true", help="end servers without final save")
+    return ap
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    ap = build_parser()
+    args = ap.parse_args(argv)
+    if not args.game or not args.seed:
+        ap.error("--game and --seed are needed (or set COOP_TEST_GAME and COOP_TEST_SEED)")
+    try:
+        cases = load_cases(args.cases, args.quest, args.area)
+    except (ValueError, OSError) as exc:
+        ap.error(str(exc))
+
+    payload, table_text, code = run_suite(
+        args.game, args.seed, cases, players=args.players,
+        experimental_four_players=args.experimental_four_players,
+        bot=args.bot, out=args.out,
+        join_timeout=args.join_timeout, max_seconds=args.max_seconds,
+        min_phys_gib=args.min_phys_gib, quick=args.quick,
+    )
+    if args.json:
+        print(json.dumps(payload, indent=1), flush=True)
+    else:
+        print(table_text, flush=True)
+        if payload.get("saved"):
+            print(f"Saved: {payload['saved']}", flush=True)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

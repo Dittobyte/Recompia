@@ -191,9 +191,16 @@ def peak_gib(pid: int) -> float:
     return round(c.peak / 2**30, 1) if ok else 0.0
 
 
+_LOOPBACK = socket.inet_ntoa(socket.INADDR_LOOPBACK.to_bytes(4, "big"))
+
+
+def local_endpoint(port: int) -> str:
+    return f"{_LOOPBACK}:{port}"
+
+
 def free_port(kind: int = socket.SOCK_STREAM) -> int:
     with socket.socket(socket.AF_INET, kind) as s:
-        s.bind(("127.0.0.1", 0))
+        s.bind((_LOOPBACK, 0))
         return s.getsockname()[1]
 
 
@@ -301,10 +308,14 @@ class CoopRun:
     """with CoopRun(game, seed) as run: run.server and run.players are up; the end is clean or a Failure."""
 
     def __init__(self, game: str, seed: str, players: int = 1, out: str | None = None, runtimes: str | None = None, max_seconds: int = 1800,
-                 join: bool = True, keep: bool = False, quick: bool = False, area: int = 0) -> None:
+                 join: bool = True, keep: bool = False, quick: bool = False, area: int = 0,
+                 experimental_four_players: bool = False) -> None:
+        if not isinstance(experimental_four_players, bool):
+            raise ValueError("experimental_four_players must be a bool")
         self.game, self.seed, self.wanted, self.join_now, self.keep = os.path.abspath(game), os.path.abspath(seed), players, join, keep
         self.out = os.path.abspath(out or os.path.join(REPO, "work", "coop-run"))
         self.runtimes, self.max_seconds, self.quick, self.area = runtimes, max_seconds, quick, area
+        self.experimental_four_players = experimental_four_players
         self.memory: dict[str, float] = {}
         self.players: list[Companion] = []
         self.items: dict[str, Any] = {}     # a scenario's own results, kept in result.json however the run ends
@@ -370,10 +381,11 @@ class CoopRun:
         # Its own port, and never the seed's relay entry: that names a world other people may join.
         port = free_port(socket.SOCK_DGRAM)
         own = {"world_name": '"Test run"', "port": port, "relay": '""', "server_id": '""', "password": '""', "autosave_minutes": 0,
-               "max_players": max(3, self.wanted)}
+               "experimental_four_players": "true" if self.experimental_four_players else "false",
+               "max_players": max(4 if self.experimental_four_players else 3, self.wanted)}
         toml = os.path.join(world, "server.toml")
         with open(toml, encoding="utf-8") as f:
-            rest = [line for line in f.read().splitlines() if line.split("=")[0].strip() not in own]
+            rest = [line for line in f.read().splitlines() if line.split("=")[0].strip().lower() not in own]
         with open(toml, "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join([f"{k} = {v}" for k, v in own.items()] + rest) + "\n")
         self.known = world_players(world)
@@ -405,7 +417,7 @@ class CoopRun:
             me = Companion(os.path.join(self.folder, f"player{n + 1}"))
             self.players.append(me)
             self._starts.append(argparse.Namespace(
-                game=self.game, identity=None, player=who, name=who["name"], uid=who["uuid"], connect=f"127.0.0.1:{self.server.port}",
+                game=self.game, identity=None, player=who, name=who["name"], uid=who["uuid"], connect=local_endpoint(self.server.port),
                 password="", bridge=free_port(), max_seconds=self.max_seconds, timeout=150))
         me.start(self._starts[n])
         return me
@@ -413,7 +425,7 @@ class CoopRun:
     def rejoin(self, i: int = 0) -> Companion:
         """The same player again, after it left."""
         me, args = self.players[i], self._starts[i]
-        args.bridge, args.connect = free_port(), f"127.0.0.1:{self.server.port}"
+        args.bridge, args.connect = free_port(), local_endpoint(self.server.port)
         me.start(args)
         return me
 
