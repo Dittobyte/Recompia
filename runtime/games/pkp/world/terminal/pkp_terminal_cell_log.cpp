@@ -49,6 +49,25 @@ bool due(bool refused, uint32_t* skipped) {
     return true;
 }
 
+// What the game still remembers of earlier hits on this cell, read before this hit counts.
+struct Crack {
+    const char* what;
+    float seconds = 0;
+    unsigned left = 0, full = 0;
+};
+Crack crack_at(int32_t x, int32_t y, int32_t z) {
+    const uint64_t own = players::in_slot(g_base, 0);
+    const uint64_t rows = own + L::kPlayerCracks;
+    if (!own || !L::kPlayerCracks || !guest::ok(rows, L::kCrackCount * L::kCrackSize)) return {"cracks not readable"};
+    for (uint64_t row = rows; row != rows + L::kCrackCount * L::kCrackSize; row += L::kCrackSize) {
+        if (!guest::rd<uint8_t>(row + L::kCrackUsed) || guest::rd<uint16_t>(row + L::kCrackX) != x || guest::rd<uint8_t>(row + L::kCrackY) != y ||
+            guest::rd<uint16_t>(row + L::kCrackZ) != z)
+            continue;
+        return {"cracked before", guest::rd<float>(row), guest::rd<uint16_t>(row + L::kCrackLeft), guest::rd<uint16_t>(row + L::kCrackFull)};
+    }
+    return {"first hit"};
+}
+
 }  // namespace
 
 void install(uint64_t base) { g_base = base; }
@@ -103,7 +122,11 @@ extern "C" void pkp_cell_verdict(bool refused) {
     uint16_t block = 0;
     uint8_t upper = 0;
     const bool read = world::cells::read(world::cells::world(cell_log::g_base), h.x, h.y, h.z, &block, &upper);
-    NXLOG_I(world::proto::kTag, "cell hit: (%d,%d,%d) block %d: the game %s%s (%u); kind=%u level=%u power=%u flags=%x tool=%u sub=%u; %u left out",
+    // "lets it break" is not "breaks": the power has to use up the strength left.
+    const auto crack = cell_log::crack_at(h.x, h.y, h.z);
+    NXLOG_I(world::proto::kTag, "cell hit: (%d,%d,%d) block %d: the game %s%s (%u); kind=%u level=%u power=%u flags=%x tool=%u sub=%u; "
+            "%s, strength left %u/%u for %.1f s; %u left out",
             h.x, h.y, h.z, read ? int(block & layout::kBlockIdMax) : -1, refused ? "keeps it: " : "lets it break",
-            refused ? (h.reason ? h.reason : "a test without a name here") : "", h.value, h.kind, h.level, h.power, h.flags, h.tool, h.sub, skipped);
+            refused ? (h.reason ? h.reason : "a test without a name here") : "", h.value, h.kind, h.level, h.power, h.flags, h.tool, h.sub,
+            crack.what, crack.left, crack.full, crack.seconds, skipped);
 }

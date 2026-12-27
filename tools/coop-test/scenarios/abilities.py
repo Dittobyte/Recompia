@@ -1,10 +1,11 @@
 """One player's abilities against blocks the game's cell writer put there: points once, credit once, one swing one block."""
 import time
 
-from common import block, check, choose, lay, settle, slot_of, stand, swing
+from common import around, block, check, choose, lay, settle, slot_of, stand, strike, swing
 
 LEAFAGE, ROCK_SMASH, CUT = 1, 4, 5
-BREAKABLE = 20   # a block one Rock Smash hit can break
+BREAKABLE = 20   # a block that takes two Rock Smash hits
+CRACK_S = 6      # the game forgets a crack this long after the last hit on it
 OPEN_SPOT = (1013, 37, 1132)   # a cell of flat open ground in the test world
 
 
@@ -44,23 +45,43 @@ def run(run):
         return {"swing": first, "at nothing": again}
     check(run, "cut: removes the grass, credit once", cut)
 
-    def rock():
+    def smash(pauses, breaks_at):
+        """Hits a fresh block until it breaks, with an extra pause after each hit, and says at which hit it broke."""
+        cx, cy, cz = open_spot
+        target = (cx, cy, cz + 1)
         stand(run, slot, open_spot)
-        clear_ahead()
+        if block(run, *target) != BREAKABLE:   # one left by a check that failed is as good
+            clear_ahead()
         choose(p, ROCK_SMASH)
         lay(run, open_spot, BREAKABLE)
-        swings = []
-        for _ in range(8):
-            got = swing(run, p, open_spot, wait_s=3)
-            swings.append(got)
-            if got["changed"]:
+        time.sleep(CRACK_S + 1)   # the game keeps a crack by cell: one from an earlier hit there must be gone
+        before = around(run, open_spot)
+        assert before[(0, 0, 1)] == BREAKABLE, f"the cell ahead holds {before[(0, 0, 1)]}"
+        hits = []
+        for pause in (*pauses, 0):
+            hits.append(strike(run, p, target))
+            if hits[-1]["block"] != BREAKABLE:
                 break
-        broke = [s for s in swings if s["changed"]]
-        assert broke, f"no block broke in {len(swings)} swings"
-        assert all(len(s["changed"]) == 1 for s in broke), f"one swing broke more than one block: {broke}"
-        assert all(s["credits"] <= 1 for s in swings), f"a swing got two credits: {swings}"
-        return {"swings": len(swings), "broke": broke[0]["changed"], "credits each": [s["credits"] for s in swings]}
-    check(run, "rock smash: one swing breaks one block, credit once", rock)
+            time.sleep(pause)
+        gaps = [round(b["at"] - a["at"], 1) for a, b in zip(hits, hits[1:])]
+        after = around(run, open_spot)
+        changed = {str(k): [before[k], after[k]] for k in before if before[k] != after[k]}
+        read = {"hits": len(hits), "seconds between": gaps, "changed": changed, "credits each": [h["credits"] for h in hits]}
+        for gap, pause in zip(gaps, pauses):
+            assert pause or gap < CRACK_S - 1, f"the test was too slow to say anything: {read}"
+        assert changed, f"no block broke: {read}"
+        assert len(hits) == breaks_at, f"it broke at another hit than {breaks_at}: {read}"
+        assert len(changed) == 1, f"more than one block broke: {read}"
+        assert all(h["credits"] == 1 for h in hits), f"not one credit for each hit: {read}"
+        return read
+
+    def rock():
+        return smash(pauses=(0,), breaks_at=2)
+    check(run, "rock smash: the second hit breaks one block, credit once each", rock)
+
+    def crack_fades():
+        return smash(pauses=(CRACK_S, 0), breaks_at=3)
+    check(run, "rock smash: a crack is forgotten after a pause, as in single-player", crack_fades)
 
     def walls():
         got = p.call("wall.violations")

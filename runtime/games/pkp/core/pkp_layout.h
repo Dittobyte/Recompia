@@ -2973,6 +2973,10 @@ constexpr uint64_t kTalkGateByteA = V300(0x8bdff48ull, 0x8bba738ull), kTalkGateB
 constexpr uint64_t kTerrainCandidate = V300(0x474d34, 0x4296b4), kTerrainImpact = V300(0x476708, 0x42b188);
 // The rest of a hit, for the log: u8 tool, u16 power, u8 sub kind, u8 kind (HitMove), u8 level.
 constexpr uint64_t kDamageTool = 26, kDamagePower = 28, kDamageSub = 30, kDamageKind = 40, kDamageLevel = 41, kDamageRecordSize = 0x2c;
+// The cracks a player made: player character + kPlayerCracks, kCrackCount rows by cell. f32 seconds until the game forgets it (each hit sets
+// it to 6), u16 x, u16 z, u16 strength left, u16 strength at the first hit, u8 y, u8 in use. Only a hit that takes the rest reaches kTerrainImpact.
+constexpr uint64_t kPlayerCracks = V300(0xbf8, 0);   // not looked up on 2.0.1a
+constexpr uint64_t kCrackCount = 50, kCrackSize = 24, kCrackX = 4, kCrackZ = 6, kCrackLeft = 12, kCrackFull = 14, kCrackY = 16, kCrackUsed = 20;
 constexpr uint16_t kNoVolume = 0xffff;
 // Delayed terrain commands with a validated target in the action slot (201 only).
 constexpr uint64_t kWaterExecution = V300(0x608700, 0x5a1100);

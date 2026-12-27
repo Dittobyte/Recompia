@@ -105,6 +105,16 @@ def choose(p, ability):
     raise AssertionError(f"ability {ability} is not on the wheel")
 
 
+def strike(run, p, target, wait_s=2.5):
+    """One quick press of the use button. Returns when it was pressed, what the target cell holds after it, and the credits the server gave.
+
+    Reads one cell only: swing() reads 75 of them twice and takes over 8 s, and the game forgets a crack after 6 s."""
+    since, at = len(run.server.read_log()), time.time()
+    p.press("ZR", 6)
+    time.sleep(wait_s)
+    return {"at": at, "block": block(run, *target), "credits": run.server.read_log()[since:].count("AbilityCredit")}
+
+
 def swing(run, p, spot, frames=6, wait_s=4):
     """One press of the use button. Returns what changed around the spot, the points before and after, and the credits the server gave."""
     slot = slot_of(p)
