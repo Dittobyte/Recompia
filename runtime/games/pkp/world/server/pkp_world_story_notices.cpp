@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the players' notices to the story (pkp_world_story_notices.h).
+#include "world/server/pkp_world_why.h"
 #include "world/server/pkp_world_story_notices.h"
 
 #include <algorithm>
@@ -42,6 +43,7 @@ constexpr unsigned kFirstStarts = 2, kTownPresses = 4;
 constexpr double kLearnSeconds = 30.0;   // a learned move's event waits this long for another talk to end; then the move is learned without it
 
 struct Notice {
+    uint32_t seq = 0;
     unsigned slot = 0;
     std::string who;          // the seat's player then
     StoryNoticeKind kind{};
@@ -50,6 +52,10 @@ struct Notice {
     bool long_said = false;
     bool happened = false;    // this world shows what it tells of
 };
+
+void trace_notice(const Notice& n, const char* reason) {
+    if (n.seq) NXLOG_I(kTag, "story trace slot=%u seq=%u kind=%u %s", n.slot, n.seq, unsigned(n.kind), reason);
+}
 
 uint64_t g_base = 0;
 std::deque<Notice> g_waiting;
@@ -184,6 +190,7 @@ bool town_event(::Ctx* c, Notice& n) {
                      : press && g_town_presses >= kTownPresses ? "it never came to its end, not again before the next start"
                      : nullptr;
     if (no) {
+        trace_notice(n, no);
         NXLOG_I(kTag, "story notice: the town's introduction, event %u for %s: not played after %.2f s: %s%s%s", n.a, n.who.c_str(), waited, no,
                 press || taken.empty() ? "" : ", behind: ", press ? "" : taken.c_str());
         if (!press) g_welcome_waits = g_welcome_pc_waited = false;
@@ -192,6 +199,7 @@ bool town_event(::Ctx* c, Notice& n) {
     if (!taken.empty()) return false;
     const bool first = press && g_town_presses < kFirstStarts;
     if (!queue_event(c, first ? L::kTownFirstStart : L::kTownWelcome, first ? L::kTownFirstStartCallback : L::kTownWelcomeCallback)) return false;
+    trace_notice(n, "use town queued");
     if (press) ++g_town_presses;
     else g_welcome_waits = g_welcome_pc_waited = false;
     story_players::involved(n.slot, how(n.kind));
@@ -210,6 +218,7 @@ bool machine_talk(::Ctx* c, const Notice& n) {
                      : story_reader::machine_off(c, g_base) ? "the machine is off"
                      : nullptr;
     if (!no && (!taken.empty() || !queue_event(c, L::kMachineTalk, L::kMachineTalkCallback))) return false;
+    trace_notice(n, no ? no : "use machine queued");
     if (!no) story_players::involved(n.slot, how(n.kind));
     NXLOG_I(kTag, "story notice: the talk of the machine behind the card reader's door for %s: %s%s after %.2f s", n.who.c_str(),
             no ? "not played, " : "queued", no ? no : "", waited);
@@ -226,6 +235,7 @@ bool learn_move(::Ctx* c, const Notice& n) {
     const bool event = here && taken.empty();
     const abilities::Learn result = abilities::learn(c, n.a, event);
     if (result == abilities::Learn::Learned && event) story_players::involved(n.slot, how(n.kind));   // the event starts later, with this player as its own
+    trace_notice(n, result == abilities::Learn::Known ? "drop move known" : result == abilities::Learn::Failed ? "drop move unlearned" : "use move learned");
     NXLOG_I(kTag, "story notice: %s %s: %s after %.2f s%s%s", n.who.c_str(), text(n).c_str(),
             result == abilities::Learn::Known ? "the world knows it already"
             : result == abilities::Learn::Failed ? "the game's move learn left it UNLEARNED"
@@ -334,6 +344,9 @@ Result deliver(::Ctx* c, Notice& n, uint64_t gm, uint64_t scheduler) {
     const bool as_player = here && actions::act(c, n.slot, 0, "story notice", run, &why);
     if (!as_player) run();
     if (busy) return Result::Wait;
+    trace_notice(n, had ? "drop already played" : no_creature ? "use without creature" :
+                     n.kind == StoryNoticeKind::Scene ? "use scene queued" :
+                     records.empty() ? "use no record started" : ("use records " + records).c_str());
     if (n.kind == StoryNoticeKind::Broken && records.empty()) {   // every tuft of grass comes here
         static uint32_t count = 0;
         if (const uint32_t i = ++count; i > 40 && i % 50) return Result::Posted;
@@ -348,6 +361,7 @@ Result deliver(::Ctx* c, Notice& n, uint64_t gm, uint64_t scheduler) {
 void put(Notice n) {
     if (g_waiting.size() >= kMostWaiting) {
         NXLOG_W(kTag, "story notice: too many wait, the oldest is LOST: %s %s", g_waiting.front().who.c_str(), text(g_waiting.front()).c_str());
+        trace_notice(g_waiting.front(), "drop queue full");
         g_waiting.pop_front();
     }
     n.who = actions::who_in(n.slot);
@@ -371,10 +385,17 @@ bool ours(uint32_t kind) {
 
 // The same kinds posted by the server's own game: with a player's notice of the same moment the story would hear one thing twice.
 int on_notice(::Ctx* c, uint64_t, void*) {
-    if (!g_base || g_posting) return 0;
+    if (!g_base) return 0;
+    why::native(c->x[0], c->x[1]);
+    if (g_posting) return 0;
     uint32_t kind = 0;
     if (!guest::read(c->x[0] + L::kContentsNoticeKind, kind)) return 0;
-    if (!ours(kind)) return 0;
+    if (!ours(kind)) {
+        static thread_local unsigned unlisted[256]{};
+        if (const auto n = ++unlisted[kind & 255]; n <= 3 || !(n & (n - 1)))
+            NXLOG_W(kTag, "story notice: native kind=%u unlisted by duplicate observer (still runs), count=%u", kind, n);
+        return 0;
+    }
     const uint32_t n = ++g_native;
     if (n <= 40 || n % 50 == 0)
         NXLOG_I(kTag, "story notice: the server's own game posted kind %u itself, acting player %d (time %u)", kind, acting::current_slot(), n);
@@ -391,6 +412,7 @@ void install(HookSet& hooks, uint64_t base) {
 }
 
 void stop() {
+    for (const Notice& n : g_waiting) trace_notice(n, "drop shutdown");
     for (const Notice& n : g_waiting)
         NXLOG_W(kTag, "story notice: %s %s is LOST: the server stops before the story listened", n.who.c_str(), text(n).c_str());
     g_base = 0;
@@ -403,12 +425,15 @@ void stop() {
 }
 
 void add(unsigned slot, const proto::Intent& in) {
-    if (!g_base) return;
     Notice n;
+    n.seq = in.seq;
     n.slot = slot;
     n.kind = static_cast<StoryNoticeKind>(in.menu[0]);
     n.a = in.menu[1], n.b = in.menu[2], n.c = in.menu[3];
+    if (!g_base) return trace_notice(n, "drop story stopped");
+    why::received(in.menu[0], slot, in.seq, n.a);
     if (const uint64_t fn = poster(n); !fn || !fn_lookup(g_base + fn)) {
+        trace_notice(n, "drop no poster");
         NXLOG_W(kTag, "story notice: %s %s is LOST: the game has no function for it here", actions::who_in(slot).c_str(), text(n).c_str());
         return;
     }
@@ -417,7 +442,7 @@ void add(unsigned slot, const proto::Intent& in) {
         std::ranges::any_of(g_waiting, [&](const Notice& w) {
             return w.kind == n.kind && w.slot == n.slot && w.a == n.a && w.b == n.b && w.c == n.c;
         }))
-        return;
+        return trace_notice(n, "drop duplicate pending");
     put(std::move(n));
 }
 
@@ -468,6 +493,7 @@ void game_frame(::Ctx* c, bool stage_up) {
     if (!stage_up) {   // what has happened is told in the next area; the rest can no longer be seen
         std::erase_if(g_waiting, [](const Notice& n) {
             if (n.happened || happened_without_area(n.kind)) return false;
+            trace_notice(n, "drop area changed");
             NXLOG_W(kTag, "story notice: %s %s is LOST: the area went before it stood here", n.who.c_str(), text(n).c_str());
             return true;
         });
@@ -483,6 +509,7 @@ void game_frame(::Ctx* c, bool stage_up) {
     for (Notice& n : g_waiting) {
         n.happened = n.happened || happened(n);
         if (!n.happened) {
+            if (now - n.since_ns >= kStandsNs) trace_notice(n, "drop placement absent");
             if (now - n.since_ns < kStandsNs) later.push_back(std::move(n));
             else NXLOG_W(kTag, "story notice: %s %s not posted: it does not stand there on the server after %.0f s", n.who.c_str(), text(n).c_str(),
                          static_cast<double>(kStandsNs) / 1e9);
@@ -491,6 +518,7 @@ void game_frame(::Ctx* c, bool stage_up) {
         // A move is learned while the story is held, too: it is not told to the story, which looks the move up itself.
         if ((!held || of_town(n) || n.kind == StoryNoticeKind::Learned) && deliver(c, n, gm, scheduler) == Result::Posted) continue;
         if (!n.long_said && now - n.since_ns > kLongWaitNs) {
+            trace_notice(n, off ? "wait story off" : held ? "wait held" : "wait busy");
             n.long_said = true;
             NXLOG_W(kTag, "story notice: %s %s STILL WAITS after %.0f s: %s", n.who.c_str(), text(n).c_str(), static_cast<double>(now - n.since_ns) / 1e9,
                     off ? "the story is off" : held ? "the game holds the story" : "the player is busy, or the story takes no such notice yet");

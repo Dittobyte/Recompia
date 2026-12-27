@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World server: the players as the world's story sees them (pkp_world_story_players.h).
+#include "world/server/pkp_world_why.h"
 #include "world/server/pkp_world_story_players.h"
 
 #include <algorithm>
@@ -170,7 +171,9 @@ int first_who(F&& fits) {
         if (!body) continue;
         guest::wr<uint64_t>(at, body);
         const AtOwnPlace place(slot, body);
-        if (fits(slot)) who = static_cast<int>(slot);
+        const bool yes = fits(slot);
+        why::asked(slot, yes);
+        if (yes) who = static_cast<int>(slot);
     }
     guest::wr<uint64_t>(at, own);
     g_asking = false;

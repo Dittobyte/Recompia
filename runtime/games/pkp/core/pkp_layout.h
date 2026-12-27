@@ -731,6 +731,10 @@ constexpr uint32_t kPcPopupStampA = 2, kPcPopupStampB = 3;
 constexpr uint64_t kPcPageNotice = V300(0x148c3c, 0x1364f4), kPcPageNoticePage = V300(0x11f96e, 0x11aade);
 constexpr uint64_t kContentsPcPageList = kContentsLists + V300(30, 29) * kContentsListSize;
 static_assert(kContentsPcPageList == V300(0xf5028, 0xf01a0), "the list of the PC's pages");
+// 3.0.0: first read of non-null condition words, then the common return after inversion (recomp/games/pkp/server_why_300.py).
+constexpr uint64_t kWhyBegin = V300(0x13691c, 0), kWhyRaw = V300(0x1369b0, 0), kWhyAnswer = V300(0x1369c4, 0);
+constexpr uint64_t kQuestTables[] = {0xef8, 0xee8, 0xef0, 0xf18, 0xf00, 0xed0, 0xed8};
+constexpr uint64_t kQuestContentId = 88, kWhyTalk = 0x11f930, kWhyScene = 0x11f982, kWhyEvent = 0x11f984;
 // Whether a record's condition holds now: kContentsConditionTrue(_, entry, words, &u32 the answer, &two u32 it counts in, 0).
 constexpr uint64_t kContentsConditionTrue = V300(0x1368fc, 0x12483c);
 // The instruction after the story's condition "the player has the PC's menu open" (0x992) asked for the mode: w0 bit 0 the answer.

@@ -10,6 +10,7 @@
 #include "world/server/program/pkp_server_feature.h"
 #if NXRT_TESTTOOLS
 #include "test/pkp_test_bridge.h"
+#include "world/server/pkp_world_why.h"
 #include "test/pkp_test_bridge_probes.h"
 #include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_container.h"
@@ -99,6 +100,7 @@ void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
         *out_msg = "queued";
         return true;
     };
+    br.quests = &world::server::why::json;
     test_bridge::set_role(br);
 #endif
     r.tick.add_mid(base + layout::kFrameStep, &hook_game_frame);

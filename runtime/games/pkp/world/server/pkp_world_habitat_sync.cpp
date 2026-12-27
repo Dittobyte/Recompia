@@ -83,7 +83,13 @@ uint32_t index_of(uint8_t event, uint32_t row) {
 int on_raise(::Ctx* c, uint64_t, void*) {
     const uint32_t event = static_cast<uint32_t>(c->x[1]);
     const uint32_t row = static_cast<uint32_t>(event == L::kGameEventContest && L::kContestParts ? c->x[3] : c->x[2]);   // the contest's rows are its parts
-    if (event > 0xff || row >= hb::rows(static_cast<uint8_t>(event)) || !tunnel::active()) return 0;
+    if (event > 0xff || row >= hb::rows(static_cast<uint8_t>(event)) || !tunnel::active()) {
+        static thread_local unsigned counts[256]{};
+        if (const auto n = ++counts[event & 255]; n <= 3 || !(n & (n - 1)))
+            NXLOG_W(kTag, "story habitat drop event=%u row=%u reason=%s count=%u", event, row,
+                    !tunnel::active() ? "inactive" : event > 255 || !hb::rows(static_cast<uint8_t>(event)) ? "unlisted" : "bad row", n);
+        return 0;
+    }
     if (event == L::kGameEventRoom && static_cast<uint32_t>(c->x[3]) != 0) return 0;   // the house's own record comes with the shared state
     std::lock_guard<std::mutex> lk(g_mu);
     g_raised.insert(index_of(static_cast<uint8_t>(event), row));

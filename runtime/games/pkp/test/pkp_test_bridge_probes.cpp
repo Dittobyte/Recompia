@@ -527,6 +527,13 @@ bool dispatch_probe(::Ctx* c, uint64_t base, const Role& role, const std::string
                              : "no loaded cell at x, y, z";
         return true;
     }
+    if (method == "quests.open" || method == "quest.why") {
+        int64_t id = 0;
+        const bool valid = method == "quests.open" || (field_int(line, "quest", &id) && id > 0 && id <= layout::kQuestWordCount);
+        *ok_out = valid && role.quests && role.quests(static_cast<unsigned>(id), reply_out);
+        if (!*ok_out) *reply_out = "server only: invalid quest or no current story snapshot";
+        return true;
+    }
     if (method == "player") {
         int64_t slot = -1;
         *ok_out = role.server_player && field_int(line, "slot", &slot) && slot > 0 && role.server_player(static_cast<unsigned>(slot), reply_out);

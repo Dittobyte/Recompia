@@ -9,3 +9,6 @@ pkp_server_take_credit
 pkp_strength_admitted
 pkp_strength_moving
 pkp_strength_put_back
+pkp_why_answer
+pkp_why_begin
+pkp_why_raw

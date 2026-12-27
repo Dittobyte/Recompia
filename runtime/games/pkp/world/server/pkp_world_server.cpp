@@ -969,6 +969,8 @@ void Server::on_intent(Slot& s, const uint8_t* body, size_t n) {
         NXLOG_I(kTag, "server: intent from %s (slot %d) refused: %s", s.name.c_str(), slot, why.c_str());
         return;
     }
+    if (in.type == proto::IntentType::StoryNotice)
+        NXLOG_I(kTag, "story trace slot=%d seq=%u arrival kind=%u args=%u,%u,%u", slot, in.seq, in.menu[0], in.menu[1], in.menu[2], in.menu[3]);
     trace::command(slot, "received", in);
     if (!s.streaming) {
         NXLOG_I(kTag, "server: intent %u %s from %s (slot %d) refused: its stream has not started", in.seq, proto::intent_name(in.type), s.name.c_str(), slot);

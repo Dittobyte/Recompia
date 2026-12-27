@@ -372,6 +372,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/server/pkp_world_story_reader.cpp"
         "${_pkp}/world/server/pkp_world_story_drop.cpp"
         "${_pkp}/world/server/pkp_world_story_gate.cpp"
+        "${_pkp}/world/server/pkp_world_why.cpp"
         "${_pkp}/world/server/pkp_world_story_hints.cpp"
         "${_pkp}/world/server/pkp_world_story_moves.cpp"
         "${_pkp}/world/server/pkp_world_story_items.cpp"

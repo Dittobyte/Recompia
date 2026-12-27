@@ -659,6 +659,9 @@ static bool edit_current() {
 static const char* edit_name() { return edit.till ? "Rototiller" : "Water Gun"; }
 
 static void edit_refused(const char* why) {
+    static thread_local unsigned total = 0;
+    if (const auto n = ++total; n <= 3 || !(n & (n - 1)))
+        NXLOG_W(kTag, "story edit drop %s cast=%u reason=%s count=%u", edit_name(), edit.cast, why, n);
     ++edit.refused;
     edit.why = why;
 }
