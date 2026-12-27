@@ -710,7 +710,7 @@ void dispatch_inbound(::Ctx* c, item_records::Batch* records) {
             NXLOG_W(kTag, "server tunnel: slot=%u seq=%u %s (sub=0x%x) still not ready after %.1f s: refused", slot, pkt.seq,
                     net_codec::type_name(pkt.type_hash), sub_info, static_cast<double>(now - item.not_ready_since_ns) / 1e9);
         }
-        terrain.finish(s.base, slot, pkt, ok, res);
+        terrain.finish(s.base, slot, pkt, ok, res, why);
         const uint64_t rx_n = ++s.rx_total;
         if (!ok) {
             ++s.rx_rejected;
@@ -915,6 +915,7 @@ void drain_with_actions(actions::Out* actions_out, bool* has_actions, std::vecto
 void game_frame(::Ctx* c, bool stage_up) {
     State& s = st();
     if (!s.base || !L::kNetReliableSend) return;
+    admission::flush_water_casts();
     const bool want = stage_up && !s.travelling.load(std::memory_order_acquire);
     if (!want) {
         if (tunnel_session::active())
