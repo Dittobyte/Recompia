@@ -266,7 +266,7 @@ void game_frame(::Ctx* c, bool stage_up, bool building_island) {
     if (!g_base) return;
     ++g_frame;
     // A Dream Island is made after its stage came up, about a million cells. The save asked on arrival is copied after the last of them.
-    const char* down = building_island ? "a Dream Island is being made" : "the stage went down";
+    const char* down = stage_up && building_island ? "a Dream Island is being made" : "the stage went down";
     if (building_island) stage_up = false;
     if (!stage_up && g_was_up) {
         NXLOG_I(kTag, "dirty: sweep: %s after %llu chunk sweeps: %llu cells changed with no game mark [%s]", down,

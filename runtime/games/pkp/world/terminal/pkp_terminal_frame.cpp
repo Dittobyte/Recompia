@@ -629,8 +629,10 @@ void log_comfort_places(uint16_t part, uint64_t cell, uint64_t arg) {
 // that the server still had. In a visit of the game's own it is left out by the kind of world; this client's world is loaded as its own.
 int on_comfort_part(::Ctx* c, uint64_t, void* what) {
     if (!g_base || !world::players::world_up(g_base)) return 0;
-    const auto* const count = static_cast<std::atomic<uint64_t>*>(what);
-    static_cast<std::atomic<uint64_t>*>(what)->fetch_add(1, std::memory_order_relaxed);
+    auto* const count = static_cast<std::atomic<uint64_t>*>(what);
+    if (count->fetch_add(1, std::memory_order_relaxed) == 0)
+        NXLOG_I(kTag, "comfort: the bookkeeping of a part %s is left to the server (first time)",
+                count == &g_comfort_skipped[0] ? "removed" : count == &g_comfort_skipped[1] ? "moved" : "placed");
     if (count == &g_comfort_skipped[0] && (c->x[3] & 1)) log_comfort_places(static_cast<uint16_t>(c->x[1]), c->x[2], c->x[3]);
     return 1;
 }
