@@ -8,6 +8,7 @@
 
 - Drifloon dolls work again in every area, as in single-player. Before, most worlds only got "You can't do that right now" (#1642). If you moved Drifloon to another area, use the doll there.
 - Rotom's CD menu opens for the player who talks to it, and the credits play for that player (#1633).
+- The Rocket Initiation Challenge takes the Office Desks again. Materials left over from an earlier step blocked the last place; they are removed when you open it (#1638).
 - Added logs for the preview of a building kit that closes after the loading screen (#1635).
 
 ## 0.28.4 (build F: Faun Hotfix a4)
