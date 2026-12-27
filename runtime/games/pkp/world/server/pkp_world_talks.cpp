@@ -309,6 +309,9 @@ void look() {
     g_judged = false;
     scene_limits::began(r.event, r.scene);
     const uint64_t node = guest::rd<uint64_t>(q + L::kQueueChain);
+    const uint64_t rec = node ? guest::rd<uint64_t>(node + L::kQueueNodeRec) : 0;
+    if (L::kQueueRecTip && guest::ok(rec, L::kQueueRecSize) && guest::rd<uint32_t>(rec + L::kQueueRecKind) == L::kTipEventKind)
+        NXLOG_I(kTag, "talks: tutorial %u started on lane %u", guest::rd<uint32_t>(rec + L::kQueueRecTip), kLane);
     std::string by = "the world";
     if (g_talk) {
         const auto it = std::find_if(g_talk->queued.begin(), g_talk->queued.end(), [node](const Rec& x) { return x.node == node; });
@@ -362,6 +365,12 @@ int on_enqueue(::Ctx* c, uint64_t, void*) {
         c->x[0] = 0;
         return 1;
     }
+    // A single-command queue record can have no event id. Trace its admission before
+    // a talk exists, then follow its ordinary screen sequence through dismissal.
+    if (g_base && !g_in_queue && static_cast<uint32_t>(c->x[1]) == kLane && L::kQueueRecTip &&
+        guest::ok(c->x[2], L::kQueueRecSize) && guest::rd<uint32_t>(c->x[2] + L::kQueueRecKind) == L::kTipEventKind)
+        NXLOG_I(kTag, "talks: tutorial %u offered to lane %u (talk %u)",
+                guest::rd<uint32_t>(c->x[2] + L::kQueueRecTip), kLane, g_talk ? g_talk->id : 0);
     if (!g_scope || g_in_queue || !g_talk || static_cast<uint32_t>(c->x[1]) != kLane) return 0;
     const uint64_t q = lane_queue(), rec = c->x[2];
     if (!q) return 0;
