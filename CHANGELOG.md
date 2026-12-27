@@ -4,8 +4,6 @@
 
 ### Co-op
 - Experimental Dream Island trips with Drifloon (#1270). Everyone travels and returns together. New and returning players can join again once the group is home. Cloud Islands remain unavailable.
-- The first trip to a Dream Island no longer freezes the game for a long time after landing, and the island no longer loses parts of its ground on your screen (#1270).
-- Drifloon now stays visible while it talks to you after you call it (#1270).
 - Workbench result scenes leave nearby Pokémon under server control to avoid a brief error after successful crafting (#1587).
 - Escort requests such as Galcremie's Accessory Shop check the position of the player leading the Pokémon (#1588).
 - The camera drone can rise and descend again (#1589).
@@ -18,7 +16,7 @@
 - Other players' air bubble under water is now shown (#1524).
 - The PC shop now shows the daily rotation row to every player in co-op (#1577). Press **Update co-op** once.
 - Added server logs to help find out why no Pokémon sells at the Pokémon Center counter. The cause is still under investigation (#1531).
-- Items a Pokémon likes no longer drop out of its comfort details on your screen when something nearby changes. Your game now shows what the server counted (#1539). Press **Set up again** or **Update co-op** once if the launcher asks.
+- Items a Pokémon likes should no longer drop out of its comfort details on your screen when something nearby changes. Your game now shows what the server counted (#1539). Press **Set up again** or **Update co-op** once if the launcher asks.
 - Added logs for shaking grass and controller rumble, to find out why some players feel no rumble when grass shakes for a new Pokémon (#1595).
 - Added logs for Water Gun casts, to find out why some tiles in its spray stay dry (#1596).
 
