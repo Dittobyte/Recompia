@@ -13,7 +13,9 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
 #include "core/pkp_layout.h"
+#include "nxrt/frame_limiter.h"
 #include "nxrt/log.h"
+#include "nxrt/play.h"
 #include "ui/pkp_screens.h"
 #include "world/proto/pkp_world_proto.h"
 
@@ -681,6 +683,20 @@ bool dispatch_probe(::Ctx* c, uint64_t base, const Role& role, const std::string
                              {0.f, -1.f}, nullptr, guest::scratch(c));
         NXLOG_I(kTag, "Test bridge weather: id=%lld lock=%d", static_cast<long long>(id), lock ? 1 : 0);
         *reply_out = "{\"id\":" + std::to_string(id) + ",\"lock\":" + b2s(lock) + "}";
+        *ok_out = true;
+        return true;
+    }
+    if (method == "fps") {   // a client without a picture loads faster uncapped and needs few frames after that
+        int64_t limit = 0;
+        field_int(line, "limit", &limit);
+        FrameLimiter* lim = play::limiter();
+        if (!lim || limit < 0) {
+            *reply_out = "fps requires limit >= 0 (0 = uncapped) and play mode";
+            *ok_out = false;
+            return true;
+        }
+        lim->set_target_fps(static_cast<double>(limit));
+        *reply_out = "{\"limit\":" + std::to_string(limit) + "}";
         *ok_out = true;
         return true;
     }
