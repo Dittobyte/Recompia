@@ -6,7 +6,7 @@
 
 ### Co-op
 
-- Dream Islands work again when your Drifloon has no home yet. The doll then calls it in every area, as in single-player. If it has a home, use the doll in that area (#1642).
+- Drifloon dolls work again in every area, as in single-player. Before, most worlds only got "You can't do that right now" (#1642). If you moved Drifloon to another area, use the doll there.
 - Rotom's CD menu opens for the player who talks to it, and the credits play for that player (#1633).
 - Added logs for the preview of a building kit that closes after the loading screen (#1635).
 
