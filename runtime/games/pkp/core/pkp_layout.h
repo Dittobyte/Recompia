@@ -1375,6 +1375,11 @@ constexpr uint64_t kPlayerActorId = V300(0x2a10ull, 0x27feull);       // player 
 constexpr uint64_t kSpawnPlayer = M(0x2b1460);
 constexpr uint64_t kDeletePlayer = M(0x2b3680);    // (PM, pm slot): the slot's player is removed at once
 constexpr uint64_t kPlayerInitMode = V300(0x2624ull, 0x2474ull);
+// The creatures' path searches run on a thread of their own from the end of one stage step to the start of the next, and ask every player's
+// body (0x2a85e0 reads the PM slots). *(main + kPathSearches): their owner, + kPathSearchesLeft u16 how many are not done yet.
+// kPathSearchStop(owner) stops them, waits until the thread is idle and empties the list; the stage step begins with it (0x1279440) and
+// starts the thread again at its end, so the game deletes its players while nothing searches.
+constexpr uint64_t kPathSearches = V300(0x36e3c68, 0), kPathSearchesLeft = V300(0x4ca, 0), kPathSearchStop = V300(0x79818, 0);
 // Actor draw/visibility fields (render handle, occlusion-dither fade, and model/draw/transform gate bytes; verified runtime):
 constexpr uint64_t kActorModelFlag = V300(0x198full, 0x186full), kActorXformFlag = V300(0x22ecull, 0x21acull), kActorRenderHandle = V300(0x2514ull, 0x23d4ull);
 constexpr uint64_t kActorDrawAlpha = V300(0x2520ull, 0x23e0ull), kActorDrawFlag = V300(0x25dbull, 0x2431ull);
