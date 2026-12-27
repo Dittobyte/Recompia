@@ -212,6 +212,11 @@ constexpr uint64_t kPlayerCarried = V300(0x2300ull, 0x21c0ull);
 constexpr uint64_t kCarriedKind = 0x1ac, kCarriedBlock = 0x1ae, kCarriedPart = 0x1b0, kCarriedItem = 0x1b2, kCarriedItemExtra = 0x1b4;
 constexpr uint64_t kCarriedView = 0x1e1;   // u8 x 5
 constexpr uint16_t kCarriedBlocks = 2048, kCarriedParts = 4096, kCarriedItems = V300(0x1770u, 0x11f8u);   // numbers 1 .. below each are valid
+// The part of a player that runs the air bubble around its head under water: u8 +kWaterIn, the player is in water (its own game works it
+// out each frame), u8 +kWaterBubble, the bubble's state (0 none, 1 appearing, 2 there, 3 popping). kPlayerBubbleStep(part, s0 = dt) is the
+// state's per-frame step; it reads +kWaterIn.
+constexpr uint64_t kPlayerWater = V300(0x55f0ull, 0ull), kWaterBubble = 0x62, kWaterIn = 0x66;
+constexpr uint64_t kPlayerBubbleStep = V300(0x4622b0ull, 0ull);
 // Another player's form: the game's own online record only sets the wanted form and "change at once" through two
 // player virtuals; the player's per-frame step then asks for the form (kFormRequestWrite), rebuilds the body (kFormRebuild(player)) and, once
 // the model is there, ends the request and fades the body in (kFormSettle(player, requested form)) (verified static).

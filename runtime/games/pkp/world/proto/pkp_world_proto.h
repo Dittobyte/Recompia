@@ -252,6 +252,7 @@ enum class EntityKind : uint8_t { Player = 1, Resident = 2, Item = 3 };
 enum class Motion : uint8_t { Idle = 0, Walk = 1 };   // the server's own moved / still test (logs; the pose comes from Anim)
 inline constexpr uint8_t kEntityVisible = 1, kEntityAirborne = 2;   // EntityRow::flags (airborne: players, from their Position)
 inline constexpr uint8_t kEntityCarries = 4;   // the row ends with its Carried (set by the encoder)
+inline constexpr uint8_t kEntityInWater = 8;   // Anim::water (set by the encoder)
 // An actor's animation state as the game keeps it (world/shared/pkp_world_anim.h); 0 = unknown / none. form: a player's character number
 // (+0x5a44: a transformation); motion: the index of the motion its movement component plays (walk, run, jump, glide, swim); action: its
 // action id ([+0x18b8]+0x984). Before these, a transformation showed only on its own client and every remote body slid in an idle pose.
@@ -267,6 +268,7 @@ struct Carried {
 struct Anim {
     uint16_t form = 0, motion = 0, action = 0;
     Carried carried;      // players and residents
+    uint8_t water = 0;    // players: 1, in water, as its own client's game has it (the air bubble)
     bool operator==(const Anim&) const = default;
 };
 // What a creature is doing, as the game's record of it says: its activity (0: not in this world) and its mode (3: it follows a player).
@@ -326,7 +328,7 @@ inline constexpr uint8_t kPosCarries = 16;   // a Carried follows the anim (set 
 inline constexpr uint8_t kPosHolds = 64;     // a u16 follows them, hand_item (set by the encoder)
 // kPosChoosing = the sender is new and has still to confirm its look: it stands in the world, but the story does not count it yet.
 inline constexpr uint8_t kPosChoosing = 128;
-struct Position {        // client -> server, unreliable: u32 seq, 3 x f32 pos, f32 heading, u8 flags, anim, [optional Carried], [optional u16 hand_item], [optional cam_pos[3] + cam_dir[3]]
+struct Position {        // client -> server, unreliable: u32 seq, 3 x f32 pos, f32 heading, u8 flags, anim, u8 water, [optional Carried], [optional u16 hand_item], [optional cam_pos[3] + cam_dir[3]]
     uint32_t seq = 0;
     float pos[3] = {};
     float heading = 0;

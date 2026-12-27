@@ -13,6 +13,7 @@
 - The server now sends carried items for residents. The client retries their animations when their models load (#1593).
 - Conversations and choices now appear in each player's own language instead of the server's (#1513). The server and all players need to update.
 - Return Home to another area now uses the game's own arrival to bring you to your home there, including a home inside a building (#1517).
+- Other players' air bubble under water is now shown (#1524).
 
 ## 0.28.2 (build F: Faun Hotfix a2)
 
