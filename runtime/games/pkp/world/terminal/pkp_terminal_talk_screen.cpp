@@ -51,10 +51,11 @@ struct Screen {
     bool playing = false;   // it works only while its event plays, and this game's runner is idle
     void (*let_go)(::Ctx*) = nullptr;   // like after, for what one call of the game cannot tell
     bool once = false;   // only the step it came at: the server runs the others
+    bool figure = false;   // it shows a figure too: the game takes that away with a call of its own after `abort`
 };
 constexpr Screen kScreens[] = {
     {0x05, true, false, L::kTipPopupClose, 0, "a tip"},
-    {0x25, true, false, L::kInfoCardClose, 0, "a card"},
+    {0x25, true, false, L::kInfoCardClose, 0, "a card", false, nullptr, false, true},
     {0x26, true, false, 0, 0, "a card"},
     {0x2a, true, false, 0, 0, "a card"},
     {0x39, true, false, L::kInfoCardClose, 0, "a card"},
@@ -74,7 +75,7 @@ constexpr Screen kScreens[] = {
     {proto::kPointsAt, true, false, 0, 0, "the card of what a creature points at"},
     {0x8a, false, false, 0, L::kMaterialsDropClose, "the materials panel"},
     {0x97, true, false, 0, 0, "a card"},
-    {0xca, true, false, L::kInfoCardClose, 0, "a card"},
+    {0xca, true, false, L::kInfoCardClose, 0, "a card", false, nullptr, false, true},
     {0xcf, true, true, 0, 0, "the number picker"},
     {0xd1, true, false, 0, 0, "a list to pick from"},   // from here on 3.0.0 only
     {0xd2, true, false, 0, 0, "a page"},
@@ -234,6 +235,17 @@ bool target_found(::Ctx* c, uint64_t track, int32_t code, uint64_t sp, uint16_t*
     if (!pm || !found || !guest::call_n<2>(c, g_base + L::kActorFind, {pm, id}, sp)) return false;
     if (actor) *actor = found;
     return true;
+}
+
+// Closes the running command's screen before its own end, with the calls its handler makes when a scene is cancelled. A figure left behind
+// would still be stepped while the next area loads, over ground that is not there yet: the game crashes.
+void close_screen(::Ctx* c) {
+    const Screen& s = *g_run->screen;
+    if (s.abort) guest::call(c, g_base + s.abort, 0);
+    if (!s.figure) return;
+    const uint64_t shown = guest::deref(g_base + L::kPreviewModelMgr);
+    if (shown) guest::call(c, g_base + L::kPreviewModelUnload, shown);
+    NXLOG_I(kTag, "talk screen: command 0x%x (%u): the figure of %s %s", g_run->p.command, g_run->p.seq, s.what, shown ? "is asked to go" : "has no owner here");
 }
 
 // The runner as it was. The player is held by the talk itself (pkp_terminal_talk.cpp), so nothing of the body is kept here.
@@ -553,7 +565,7 @@ void step(::Ctx* c) {
         NXLOG_W(kTag, "talk screen: command 0x%x (%u), %s, is not done after %.0f s: given up", p.command, p.seq, g_run->screen->what, limit);
         proto::Answer a = answer_to(c, p);
         if (p.command == proto::kOpensStorage) hand_over_storage(c, r, &a);
-        if (g_run->screen->abort) guest::call(c, g_base + g_run->screen->abort, 0);
+        close_screen(c);
         put_back();
         answer(a);
         return;
@@ -907,7 +919,7 @@ void over(::Ctx* c, bool stage_up, const char* why) {
     if (g_run) {
         const Screen& s = *g_run->screen;
         NXLOG_I(kTag, "talk screen: the talk ended (%s) under command 0x%x: %s closed", why, g_run->p.command, s.what);
-        if (s.abort) guest::call(c, g_base + s.abort, 0);
+        close_screen(c);
         put_back();
     }
     unsee_talk(c, stage_up, why);

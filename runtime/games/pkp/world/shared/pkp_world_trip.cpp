@@ -52,6 +52,14 @@ uint32_t visited_word(uint64_t base) {
     return r ? guest::rd<uint32_t>(r + L::kVisitedBits) : 0;
 }
 
+// The figure of a card or of the look editor must be gone before the old area is: while the next one loads, its ground is not there yet.
+void log_left_figures() {
+    const uint64_t pm = guest::deref(g_base + L::kPlayerManager);
+    for (unsigned i = 0; pm && i < L::kManagerKind3Count; ++i)
+        if (const uint64_t a = guest::rd<uint64_t>(pm + L::kManagerKind3 + uint64_t{i} * 8))
+            NXLOG_I(kTag, "%s trip: a screen's figure is still here as the old area is unloaded (place %u, actor 0x%x)", g_who, i, guest::rd<uint16_t>(a + L::kPlayerActorId));
+}
+
 int on_leave_step(::Ctx* c, uint64_t, void*) {
     const uint64_t seq = c->x[0];
     if (!g_base || !guest::ok(seq + L::kStepState, 4)) return 0;
@@ -64,6 +72,7 @@ int on_leave_step(::Ctx* c, uint64_t, void*) {
     if (g_unload_waits) NXLOG_I(kTag, "%s trip: the unload goes on", g_who);
     g_unload_waits = false;
     if (s == g_leave_state && seq == g_leave_seq) return 0;
+    if (s == L::kLeaveUnload) log_left_figures();
     const double t = now_s();
     NXLOG_I(kTag, "%s trip: leave sequence 0x%llx state %u -> %u (%.2f s in the last; stage %d, record phase 0x%x, load kind %u)", g_who,
             static_cast<unsigned long long>(seq), g_leave_state, s, g_leave_since ? t - g_leave_since : 0.0, stage(g_base), phase(g_base),
