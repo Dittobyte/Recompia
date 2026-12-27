@@ -3615,7 +3615,7 @@ constexpr uint32_t kShopUi = 0x10f, kShopEntryMax = 0x7ff;
 // The ordinary world's daily lineup. Quest 24 grants the flag when it closes. See SHOP-DAILY-1577-300.md.
 constexpr uint32_t kShopDailyQuest = 24, kShopDailyFlag = 127;
 constexpr uint64_t kShopDailySlots = V300(0x6cc9cc, 0x6b77bc), kShopDailyDay = V300(0x6cca80, 0x6b7870);
-constexpr uint32_t kShopDailyCount = 15, kShopDailyStride = 12;
+constexpr uint32_t kShopDailyCount = 15, kShopDailyStride = 12, kShopDailyCondition = 4;   // a slot: u16 entry, u32 + 4 its condition row
 constexpr uint64_t kShopPurchases = V300(0x6c3918, 0x6ae708);
 constexpr uint32_t kShopPurchaseStride = 8, kShopListedBit = 4;
 constexpr uint64_t kShopUiEntry = 0xa8;                            // u16 the entry the screen is open for
@@ -3640,6 +3640,7 @@ constexpr uint64_t kShopHintHabitat = V300(0xf7f6dc, 0xe89e5c);    // (entry) ->
 constexpr uint64_t kItemCategory = V300(0xba1a90, 0xabbd90);       // (item id) -> its category
 constexpr uint32_t kItemCategoryHint = 0xe, kItemCategoryPiece = 0xd, kItemCategoryAnyHint = 0x10;   // any: the game picks an unknown habitat
 constexpr uint64_t kShopVisitorMay = V300(0xf82e80, 0xe8d428);     // (entry or 0) -> bit 0: a visitor may use the shop. Only the PC menu's button asks, with 0
+constexpr uint64_t kShopRowShown = V300(0xf7bd14, 0xe86494);       // (entry, page or 0 for any) -> bit 0: the shop's list has the entry
 constexpr uint64_t kShopSoloOnly = M(0xf7cae0);       // (entry) -> bit 0: the lists leave it out while the game is online
 constexpr uint64_t kItemScene = V300(0x4b6940, 0x4676c0);          // (slot, event): queues the scene a bought upgrade or building kit starts
 // What a buy or a claim can change besides the bag and the money: from the stock and the challenges to the histories and the lists'
