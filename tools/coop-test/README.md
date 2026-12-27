@@ -16,6 +16,7 @@ python tools\coop-test\coop_run.py --players 2 --console "status" --scenario my_
 | `--players` | 1 by default. The players are ones the seed already knows by name. About 5 GiB of RAM for the server and 4.5 for each player |
 | `--scenario` | A Python file with `run(run)`. Without it: every player joins, walks and uses an ability, and the server must see it |
 | `--console` | A console command before the scenario; repeat it for more |
+| `--area` | The area the world goes to before anybody joins (the numbers of the console's `travel`) |
 | `--quick` | Ends the server without its last save. Not for a test of saving or of a clean end |
 | `--out`, `--keep` | Where the logs and `result.json` go (`work/coop-run`); keep the copied world |
 
@@ -38,13 +39,13 @@ Bringing the world to a situation, with `run.server.call(method, ...)`. The serv
 | `quest.get`, `quest=15` | One quest: state, met, and the list it waits in |
 | `quest.met`, `quest=15` | Its condition holds. The game moves it on within a moment, with effects and follow-ups |
 | `quest.start`, `quest=26, state=3` | Opens a quest that no list has (2: as a timed one) |
-| `quest.state`, `quest=29, state=4` | Writes the record alone, with no effects. The lists follow at the next area load |
+| `quest.state`, `quest=29, state=4` | Writes the record alone: no effects, and the lists keep what they had |
 | `save.read`, `offset=0, count=16` | Bytes of the live save, as hex |
 | `tp`, `slot=1, x=, y=, z=` | Moves a player |
 | `bag.give`, `slot=1, item=, count=` | Puts an item in a player's bag |
 | `time.freeze`, `hour=6.5`; `weather`, `id=1` | Time of day; weather |
 
-`quest.list`, `quest.get` and `save.read` also work on a player (`run.players[0].call`): compare them to see what a player was not told. Areas, abilities and the calendar are console commands: `travel`, `abilities`, `clock` (`help` lists all).
+`quest.list`, `quest.get` and `save.read` also work on a player (`run.players[0].call`): compare `state` and `met` to see what a player was not told (give a change two seconds to arrive; a player's lists are not kept up). A player's slot is `status()["member"]`; slot 0 is the server's own body. Areas, abilities and the calendar are console commands: `travel`, `abilities`, `clock` (`help` lists all).
 
 ## Edits of the game's code
 

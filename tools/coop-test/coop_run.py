@@ -186,10 +186,10 @@ class CoopRun:
     """with CoopRun(game, seed) as run: run.server and run.players are up; the end is clean or a Failure."""
 
     def __init__(self, game: str, seed: str, players: int = 1, out: str | None = None, runtimes: str | None = None, max_seconds: int = 1800,
-                 join: bool = True, keep: bool = False, quick: bool = False) -> None:
+                 join: bool = True, keep: bool = False, quick: bool = False, area: int = 0) -> None:
         self.game, self.seed, self.wanted, self.join_now, self.keep = os.path.abspath(game), os.path.abspath(seed), players, join, keep
         self.out = os.path.abspath(out or os.path.join(REPO, "work", "coop-run"))
-        self.runtimes, self.max_seconds, self.quick = runtimes, max_seconds, quick
+        self.runtimes, self.max_seconds, self.quick, self.area = runtimes, max_seconds, quick, area
         self.memory: dict[str, float] = {}
         self.players: list[Companion] = []
         self.server: Server | None = None
@@ -248,8 +248,15 @@ class CoopRun:
         self.known = world_players(world)
         self.server = Server(self.game, world, port, free_port(), self.max_seconds)
         self._timed("server up", lambda: self.server.wait_up(120))
+        if self.area:   # with nobody in the world yet
+            self.server.console(f"travel {self.area}", "travel")
+            self._timed("area", lambda: wait_for(f"area {self.area} to come up", 60, self._in_area))
         if self.join_now:
             self._timed("players in", lambda: self.join_all(self.wanted))
+
+    def _in_area(self) -> bool:
+        s = self.server.call("status")
+        return s["stage_up"] and s["area"] == self.area
 
     def join_all(self, count: int) -> None:
         """Together: each start is mostly waiting."""
@@ -377,6 +384,7 @@ def main() -> None:
     ap.add_argument("--scenario", help="a Python file with run(run); default: the smoke test")
     ap.add_argument("--console", action="append", default=[], help="a console command before the scenario (more than one: repeat)")
     ap.add_argument("--out", help="folder for the logs and result.json, replaced by each run (default: work/coop-run)")
+    ap.add_argument("--area", type=int, default=0, help="the area the world goes to before anybody joins (the numbers of the console's travel)")
     ap.add_argument("--quick", action="store_true", help="end the server without its last save (the world is thrown away anyway); says nothing about a clean end")
     ap.add_argument("--keep", action="store_true", help="keep the copied world")
     a = ap.parse_args()
@@ -389,7 +397,7 @@ def main() -> None:
         spec.loader.exec_module(module)
         act = module.run
     t0, result = time.time(), {"ok": False}
-    run = CoopRun(a.game, a.seed, a.players, a.out, a.runtimes, keep=a.keep, quick=a.quick)
+    run = CoopRun(a.game, a.seed, a.players, a.out, a.runtimes, keep=a.keep, quick=a.quick, area=a.area)
     try:
         with run:
             for command in a.console:
