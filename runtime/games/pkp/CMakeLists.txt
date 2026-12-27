@@ -425,7 +425,6 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_box.cpp"
         "${_pkp}/world/terminal/pkp_terminal_bubble_log.cpp"
         "${_pkp}/world/terminal/pkp_terminal_bubbles.cpp"
-        "${_pkp}/world/terminal/pkp_terminal_build_bubble.cpp"
         "${_pkp}/world/terminal/pkp_terminal_challenge_flags.cpp"
         "${_pkp}/world/terminal/pkp_terminal_character.cpp"
         "${_pkp}/world/terminal/pkp_terminal_carry.cpp"

@@ -289,7 +289,7 @@ struct EntityRow {
     Activity activity;    // creatures
     uint8_t photo_pose = 0;   // creatures: the photo subject its pose makes, 0 none
     uint16_t photo_partner = 0;   // with a pose: the actor id of whom it does it with, as the server's game has it
-    uint16_t thought = 0;         // creatures: the talk its thought bubble offers ("Wait... Could it be?!"), 0 none
+    uint16_t thought = 0;         // creatures: the talk its thought bubble offers ("Wait... Could it be?!", a finished building), 0 none
 };
 // EntityState (unreliable): u32 seq, u32 server tick, u8 part, u8 parts, u8 rows, rows of 34 bytes (u8 kind, u16 key, 3 x f32 pos,
 // f32 heading, u8 motion, u8 flags, u16 form, u16 motion index, u16 action, 2 x u8 activity, u8 photo pose, u16 photo partner, u16 thought, and 12 bytes Carried with kEntityCarries).

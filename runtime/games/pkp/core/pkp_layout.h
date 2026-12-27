@@ -2164,13 +2164,11 @@ constexpr uint64_t kBuildRecordWorker = 0x08, kBuildRecordStep = 0x19, kBuildRec
 constexpr uint64_t kBuildRecordMarks = 0x1b;
 constexpr uint8_t kBuildUnopened = 1;
 constexpr uint64_t kBuildCheckMarks = V300(0x913ffc, 0x85a0f0);   // updates bit 3 of + kBuildRecordMarks while a kit screen is open
-// A building in state 9 waits for the talk with its worker: the worker's own step 0x356d9c puts this bubble over it.
-// kTalkPartOf(&actor id) -> the creature's talk part: + kTalkPartActor u16 its actor id, + kTalkBubbles u32 how many bubbles of this sort,
+// A creature's talk part: + kTalkPartActor u16 its actor id, + kTalkBubbles u32 how many bubbles of this sort,
 // then entries of kTalkBubbleSize from + kTalkBubbles + 4 (+2 u16 the scene). kTalkBubbleAdd(x0 part, w1 scene, w2 callback, w3 kind,
 // w4 also send, x5 &sender id, x6 target or 0): one scene once, at most 5. kTalkBubbleRemove(x0 part, w1 scene, w2 0, w3 0).
-constexpr int8_t kBuildWaitsForTalk = 9;
-constexpr uint32_t kBuildDoneScene = 0xe20, kBuildDoneCallback = 0x78, kTalkBubbleMax = 5;
-constexpr uint64_t kTalkPartOf = V300(0x2eee50, 0x2c4894), kTalkBubbleAdd = V300(0x3d70e0, 0x3a0180), kTalkBubbleRemove = V300(0x3e88e0, 0x3ace20);
+constexpr uint32_t kTalkBubbleMax = 5;
+constexpr uint64_t kTalkBubbleAdd = V300(0x3d70e0, 0x3a0180), kTalkBubbleRemove = V300(0x3e88e0, 0x3ace20);
 constexpr uint64_t kTalkPartActor = 8, kTalkBubbles = V300(0xb8ull, 0x98ull), kTalkBubbleSize = 0x14;
 // An entry's u8 + kTalkBubbleShared: not 0 when it was added with "also send". In the game's online play its host sends the visitors those.
 constexpr uint64_t kTalkBubbleShared = 0x10;

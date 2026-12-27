@@ -67,7 +67,7 @@ uint64_t photo_partner(uint64_t pose);
 // Creature `actor`'s talk part (layout::kTalkPart), or 0 when it has none (yet).
 uint64_t talk_part(::Ctx* c, uint64_t actor);
 // The talk the creature's thought bubble offers: the first entry of the part's list of talks that the game shares with visitors, 0 none.
-// A finished building's bubble is not one: the shared building records carry it.
+// The bubble of a creature that has finished a building is one of them. The game keeps the list by weight, so the first is the one it shows.
 uint16_t thought(uint64_t part);
 // Whether the part's list of talks has this one, shared or not.
 bool offers_talk(uint64_t part, uint16_t talk);

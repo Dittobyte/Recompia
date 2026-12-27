@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Client: the thought bubbles of the creatures ("Wait... Could it be?!"), as the server's creatures have them.
+// Client: the thought bubbles of the creatures ("Wait... Could it be?!", a building is finished), as the server's creatures have them.
 #pragma once
 
 #include <cstdint>

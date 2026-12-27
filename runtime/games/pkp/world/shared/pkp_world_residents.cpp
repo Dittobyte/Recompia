@@ -310,7 +310,7 @@ uint16_t thought(uint64_t part) {
     for (uint32_t i = 0; i < n; ++i) {
         const uint64_t entry = part + L::kTalkBubbles + 4 + i * L::kTalkBubbleSize;
         const uint16_t talk = guest::rd<uint16_t>(entry + 2);
-        if (talk && talk != L::kBuildDoneScene && guest::rd<uint8_t>(entry + L::kTalkBubbleShared)) return talk;
+        if (talk && guest::rd<uint8_t>(entry + L::kTalkBubbleShared)) return talk;
     }
     return 0;
 }
