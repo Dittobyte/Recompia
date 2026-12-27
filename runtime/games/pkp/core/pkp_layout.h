@@ -2641,6 +2641,7 @@ constexpr uint64_t kActorVisStep = M(0x28ce80);             // (actor + 0x21c0)
 constexpr uint64_t kActorWornStep = V300(0x28e480, 0);                   // (actor + 0x2528), new in 3.0.0: loads and draws the accessories a body wears
 constexpr uint64_t kActorDitherQuery = M(0xf70a8);         // (target_actor) -> bit 0 occluded
 constexpr uint64_t kActorRenderSubmit = M(0x117be4);        // (render_mgr, render_handle, alpha)
+constexpr uint32_t kResidentWaitFade = 16;   // hidden while waiting to appear, controlled by resident AI
 constexpr uint32_t kActorTimerFade = V300(14, 13), kActorEdgeFade = V300(15, 14);
 constexpr uint64_t kActorFadeSet = M(0x24effc);             // (actor, mode, val, fade_sec)
 constexpr uint64_t kActorFlagSync = M(0x28ed90);            // (actor, kind, val)
