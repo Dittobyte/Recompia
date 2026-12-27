@@ -34,6 +34,7 @@ PROGRAMS = {'recompia-server': 'librecompia_server_rt.so', 'recompia-world': 'li
     'recompia-server': 'recompia_server_rt.lib', 'recompia-world': 'recompia_world_rt.lib'}
 EDITS = {
     'recompia-server': ['server_ability_use_201.py', 'server_strength_201.py', 'server_challenge_players_201.py',
+                        'server_town_name_300.py',
                         'server_event_visitor_300.py', 'server_bag_owner_300.py', 'server_talk_storage_300.py', 'server_why_300.py',
                         'server_story_warp_300.py', 'server_story_camera_300.py',
                         'server_dig_find_300.py'],
