@@ -130,7 +130,7 @@ void add_changes(::Ctx* c, const std::set<uint32_t>& raised, std::vector<items_s
             static std::array<unsigned, 256> lines{};   // game thread
             if (const unsigned n = ++lines[m.event]; n <= 20 || n % 50 == 0)
                 NXLOG_I(kTag, "state: change %u of %s row %u: %s, to %u players", n, hb::name(m.event), unsigned(m.row),
-                        state_events::text(m.data).c_str(), to);
+                        state_events::text(m.event, m.data).c_str(), to);
             continue;
         }
         if (++g_changes <= 60 || g_changes % 20 == 0 || m.event == L::kGameEventTram)

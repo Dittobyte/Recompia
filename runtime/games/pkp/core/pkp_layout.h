@@ -1999,7 +1999,12 @@ inline constexpr SharedRegion kSharedRegions[] = {
 #if PKP_GAME_BUILD == 300
     {kStoryFlags, kStoryFlagsEnd, "story flags set by quests", true},   // a creature's story accessory hangs on one
 #endif
-    {V300(0xa310e0u, 0xa0ee20u), kHabitatRecords, "gimmicks, growth, placement"},   // the habitat records between come with the game's own event
+#if PKP_GAME_BUILD == 300
+    {0xa310e0u, 0xa54360u, "gimmicks, growth"},   // the players' home between comes with the game's own event
+    {0xa54368u, kHabitatRecords, "placement"},   // the habitat records after it too
+#else
+    {0xa0ee20u, kHabitatRecords, "gimmicks, growth, placement"},   // the habitat records between come with the game's own event
+#endif
     {kHabitatRecords + kHabitatRecordCount * kHabitatRecordSize, V300(0xa70618u, 0xa516a8u), "rooms, buildings, buried items (to kRelicSaveEnd: the last two' cells)"},
     {kFlowerHoney, kFlowerHoneyEnd, "honey flowers taken today (one count for all)", true},
     {V300(0x1400af8u, 0x13d3630u), V300(0x1400afcu, 0x13d3634u), "stage flags (weather lock, Pokemon Center machine)"},
@@ -2028,6 +2033,8 @@ inline constexpr NotShared kFromEvents[] = {
     {0x1400b14, 0x1400b18, "party time"},
     {0x16f4ce4, 0x16f4ce5, "offering of the day, where a visitor's game reads it"},
     {0x16f4ce6, 0x16f4cf0, "honey, where a visitor's game reads it"},
+    {0xa54360, 0xa54368, "the players' home (kHomeRecord)"},
+    {0x16f4c70, 0x16f4ca0, "the players' home, where a visitor's game reads it"},
 };
 constexpr uint64_t kFriendGain = M(0x3dfb74);    // (comp, s16 amount, w2 flag): every friendship gain; comp +0xc = u32 chara
 constexpr uint64_t kFriendGainChara = 0xc;
@@ -3931,6 +3938,13 @@ constexpr uint64_t kPartyTime = V300(0x30f5ca, 0), kPartyTimeWrite = V300(0xa46e
 constexpr uint64_t kBrightness = V300(0x30f560, 0), kBrightnessWrite = V300(0xa4664c, 0), kBrightnessRead = V300(0xa46674, 0);
 constexpr uint64_t kHumidity = V300(0xac128, 0), kHumidityWrite = V300(0xa43d5c, 0), kHumidityRead = V300(0xa43dac, 0);
 constexpr uint64_t kPolished = V300(0x467930, 0), kPolishedWrite = V300(0xa84604, 0), kPolishedRead = V300(0xa846b8, 0);
+// The players' home, the house with the Ditto flag: its place (the writer works it out from kHomeRecord) and how comfortable it is. The list
+// of the area's creatures puts the players under "No home" until the second one says otherwise. It takes no row, and from byte
+// kHomeComfortShown on it names a player.
+constexpr uint8_t kGameEventHome = 0x1a, kGameEventHomeComfort = 0x1e;
+constexpr uint64_t kHomeEventWrite = V300(0x5e76f8, 0), kHomeEventRead = V300(0x5e65a0, 0);
+constexpr uint64_t kHomeComfort = V300(0x30ef30, 0), kHomeComfortWrite = V300(0xa53680, 0), kHomeComfortRead = V300(0xa537ac, 0);
+constexpr uint8_t kHomeComfortShown = 8;
 constexpr uint64_t kCampaignCenter = V300(0xa0ec20, 0), kCampaignCenterDone = 160, kCampaignCenterReady = 200;
 
 // Non-follow interactive cameras (3.0.0): room camera (mode 4) and look-around/zoom cameras (modes 5 and 6) right-stick X/Y midhook sites.

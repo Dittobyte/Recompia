@@ -188,7 +188,7 @@ void log_state(const proto::GameEvent& m) {
     static std::array<unsigned, 256> lines{};   // game thread
     if (const unsigned n = ++lines[m.event]; n <= 20 || n % 50 == 0)
         NXLOG_I(kTag, "state: change %u of %s row %u: %s -> %s", n, hb::name(m.event), unsigned(m.row),
-                last.empty() ? "none" : state_events::text(last).c_str(), state_events::text(m.data).c_str());
+                last.empty() ? "none" : state_events::text(m.event, last).c_str(), state_events::text(m.event, m.data).c_str());
     last = m.data;
 }
 

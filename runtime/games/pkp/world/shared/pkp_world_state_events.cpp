@@ -18,6 +18,8 @@ struct Kind {
     uint64_t root, owner;    // *(main + root) + owner is the functions' first argument
     uint64_t write, read;    // write 0: the game has no function for it, see write_event
     uint8_t parts = 1;       // every part the game's writer knows. The host raises them one by one; here all go out together
+    bool takes_row = true;
+    uint8_t shown = 0xff;    // bytes for the log
 };
 // The kinds with one row first, then the polished objects.
 constexpr Kind kKinds[] = {
@@ -27,6 +29,9 @@ constexpr Kind kKinds[] = {
     {L::kGameEventPartyTime, "party time", L::kFieldMgr, L::kPartyTime, L::kPartyTimeWrite, L::kPartyTimeRead},
     {L::kGameEventBrightness, "brightness", L::kFieldMgr, L::kBrightness, L::kBrightnessWrite, L::kBrightnessRead},
     {L::kGameEventHumidity, "humidity", L::kFieldMgr, L::kHumidity, L::kHumidityWrite, L::kHumidityRead},
+    {L::kGameEventHome, "players' home", L::kSaveRoot, 0, L::kHomeEventWrite, L::kHomeEventRead},   // the functions find the save themselves
+    {L::kGameEventHomeComfort, "comfort of the players' home", L::kFieldMgr, L::kHomeComfort, L::kHomeComfortWrite, L::kHomeComfortRead, 1, false,
+     L::kHomeComfortShown},
     {L::kGameEventPolished, "polished object", L::kFieldMgr, L::kPolished, L::kPolishedWrite, L::kPolishedRead},
 };
 static_assert(std::size(kKinds) == kSingles + 1);
@@ -64,7 +69,7 @@ bool write_event(::Ctx* c, uint64_t base, uint8_t event, uint16_t row, std::vect
     const Kind* k = kind(event);
     const uint64_t list = k && row < rows(event) ? owner(base, *k) : 0;
     if (!list) return false;
-    if (k->write) return game_event::write(c, base, {{k->write, list}}, row, k->parts, out);
+    if (k->write) return game_event::write(c, base, {{k->write, list, k->takes_row}}, row, k->parts, out);
     // The offering's writer is a few lines inside the game's event switch and cannot be called: it sends this byte.
     if (!guest::ok(list + L::kSaveOffering, 1)) return false;
     out->assign(1, guest::rd<uint8_t>(list + L::kSaveOffering));
@@ -74,13 +79,16 @@ bool write_event(::Ctx* c, uint64_t base, uint8_t event, uint16_t row, std::vect
 bool read_event(::Ctx* c, uint64_t base, uint8_t event, uint16_t row, const std::vector<uint8_t>& bytes) {
     const Kind* k = kind(event);
     const uint64_t list = k && row < rows(event) ? owner(base, *k) : 0;
-    return list && game_event::read(c, base, {{k->read, list}}, row, k->parts, bytes);
+    return list && game_event::read(c, base, {{k->read, list, k->takes_row}}, row, k->parts, bytes);
 }
 
-std::string text(const std::vector<uint8_t>& bytes) {
+std::string text(uint8_t event, const std::vector<uint8_t>& bytes) {
+    const Kind* k = kind(event);
     constexpr char kHex[] = "0123456789abcdef";
     std::string s;
+    size_t left = k ? k->shown : 0;
     for (const uint8_t b : bytes) {
+        if (!left--) break;
         if (!s.empty()) s += ' ';
         s += kHex[b >> 4];
         s += kHex[b & 15];

@@ -155,6 +155,7 @@ int on_depart_follower2(::Ctx* c, uint64_t, void*) { return depart(c->x[2]); }
 
 // Return Home list & selectability: a visitor normally seeds only the current stage and uses the current-stage-only live check.
 // In co-op every player shares the world's m_stageHistoryVer2 (in kSharedRegions), so use the host path to list all areas with homes.
+// The home in this area itself is no bridge any more: the game's own event tells it (pkp_world_state_events).
 int on_home_list_visitor(::Ctx* c, uint64_t, void*) {
     if (!tunnel_session::active()) return 0;
     c->x[0] = 0;
