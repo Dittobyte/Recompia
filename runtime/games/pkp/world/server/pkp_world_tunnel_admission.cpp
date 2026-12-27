@@ -184,7 +184,10 @@ void TerrainTarget::finish(uint64_t base, unsigned slot, const proto::NativeTunn
     }
     uint16_t after = 0;
     uint8_t upper = 0;
-    if (!cells::read(cells::world(base), cell.x(), cell.y(), cell.z(), &after, &upper)) return;
+    if (!cells::read(cells::world(base), cell.x(), cell.y(), cell.z(), &after, &upper)) {
+        if (by_water) count_water(slot, pkt, false, "the cell cannot be read after the request");
+        return;
+    }
     const auto record = placing::part_at(base, cell.x(), cell.y(), cell.z(), true);
     const auto anchor = placing::part_id(record);
     const bool active = record && (guest::rd<uint32_t>(record + L::kPartActivationWord) >> 31);

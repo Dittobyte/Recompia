@@ -651,8 +651,12 @@ extern "C" bool pkp_probe_water(const ::Ctx* c) {
 }
 
 extern "C" void pkp_capture_activation(const ::Ctx* c, uint64_t msg) {
-    if (!pkp_probe_water(c) || !guest::ok(msg, L::kActivateSize)) return;
+    if (!pkp_probe_water(c)) return;
     ++edit.asked;
+    if (!guest::ok(msg, L::kActivateSize)) {
+        edit_refused("message unreadable");
+        return;
+    }
     if (input::water_cast(edit.actor) != edit.cast) {
         edit_refused("cast no longer current");
         return;
