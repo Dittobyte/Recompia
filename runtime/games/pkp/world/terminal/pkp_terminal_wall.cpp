@@ -503,6 +503,7 @@ struct MaterialEdit {
     uint64_t writer_fp = 0, writer_lr = 0, descriptor = 0;
     uint16_t desired = 0;
     bool online = false, visitor = false, till = false;
+    bool spray = false;   // opened by the water step itself (pkp_begin_spray)
     bool relic = false;          // the request at hand breaks a loosened relic
     unsigned relic_sent = 0, relic_refused = 0;   // the counts below when it began
     uint32_t asked = 0, sent = 0, refused = 0;   // the edits the game asked for here, for the line a Water Gun cast ends with
@@ -633,6 +634,20 @@ extern "C" bool pkp_begin_water(const ::Ctx* c) {
     return true;
 }
 
+// The water step runs without the Water Gun's action around it. Only water that carries the own player's number is asked of the server; the
+// game's creatures, objects and tools give none.
+extern "C" bool pkp_begin_spray(const ::Ctx* c) {
+    if (g_owner_depth || edit.ctx || impact.ctx || !st().base) return false;
+    const uint64_t own = players::in_slot(st().base, 0);
+    const uint16_t thrower = uint16_t(c->x[4]);
+    if (!thrower || !own || !guest::ok(own + L::kPlayerActorId, 2) || guest::rd<uint16_t>(own + L::kPlayerActorId) != thrower) return false;
+    const uint32_t cast = input::begin_spray(own);
+    if (!cast) return false;
+    edit = {c, own, cast};
+    edit.spray = true;
+    return true;
+}
+
 extern "C" bool pkp_begin_till(const ::Ctx* c, uint64_t actor, uint32_t cast) {
     if (g_owner_depth || edit.ctx || impact.ctx || c->x[30] != st().base + L::kPendingEditReturn ||
         c->x[19] != actor || !guest::ok(c->x[1], 1) || guest::rd<uint8_t>(c->x[1]) != 3 || c->x[3] ||
@@ -731,6 +746,7 @@ extern "C" void pkp_end_edit(const ::Ctx* c) {
         NXLOG_I(kTag, "water gun: cast %u ended: %u edits, %u sent, %u refused here (last: %s), %u the game did not send", edit.cast, edit.asked,
                 edit.sent, edit.refused, edit.why ? edit.why : "none",
                 edit.asked > edit.sent + edit.refused ? edit.asked - edit.sent - edit.refused : 0u);
+    if (edit.spray) input::end_spray();
     edit = {};
 }
 

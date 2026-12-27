@@ -3,6 +3,7 @@
 # here fails the link of recompia-world; one the library no longer has fails the library's own link.
 pkp_begin_impact
 pkp_begin_till
+pkp_begin_spray
 pkp_begin_water
 pkp_break_leaf
 pkp_break_scratch

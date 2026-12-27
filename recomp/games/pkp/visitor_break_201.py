@@ -98,6 +98,7 @@ extern "C" void pkp_leaf_end();
 extern "C" bool pkp_leaf_writer(const Ctx*);
 extern "C" bool pkp_leaf_result(const Ctx*, uint64_t, const char*);
 extern "C" bool pkp_begin_water(const Ctx*);
+extern "C" bool pkp_begin_spray(const Ctx*);
 extern "C" bool pkp_pending_edit(uint64_t, uint64_t, uint32_t, bool);
 extern "C" bool pkp_take_edit(const Ctx*, uint32_t*, uint64_t*);
 extern "C" bool pkp_begin_till(const Ctx*, uint64_t, uint32_t);
@@ -276,8 +277,14 @@ lift.change(0x608700, entry, entry + """
     ~WaterEnd() { pkp_end_edit(ctx); }
   } water_end{c};""")
 lift.change(0x608700, "f_710039dd20(c);", "f_710039dd20(c); goto L_71006087e8;")
-for function in (0x39dd20, 0x190680):
-    lift.enter(function, "\n  const bool water = pkp_in_water(c);")
+# Water of the own body that no Water Gun action throws (as a Pokemon) opens its scope here, for this one step.
+lift.enter(0x39dd20, """
+  struct SprayEnd {
+    const Ctx* ctx;
+    ~SprayEnd() { if (ctx) pkp_end_edit(ctx); }
+  } spray_end{pkp_begin_spray(c) ? c : nullptr};
+  const bool water = pkp_in_water(c);""")
+lift.enter(0x190680, "\n  const bool water = pkp_in_water(c);")
 
 # Only admit callbacks whose activation goes through the visitor sender below.
 call = "x30 = 0x710039e194ULL;"

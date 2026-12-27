@@ -87,6 +87,7 @@ struct State {
         uint64_t body = 0;
         uint32_t cast = 0, selection = 0;
     } contact;
+    Contact spray;   // the same for water without a Water Gun cast
     uint32_t contacts = 0;
     bool paused = false, closed = false;
     // A close the next valid stream reopens (a travel mismatch). The end of the session (leave_stream, stop) is never recoverable.
@@ -487,9 +488,10 @@ bool route_terrain(const ::Ctx* c, uint64_t message, uint32_t cast, uint8_t move
     {
         std::lock_guard<std::mutex> lk(s.mu);
         const auto actor = s.selection.body;
-        const bool contact = brick && cast && cast == s.contact.cast;
-        if (contact && tunnel::active() && L::kSendToHost && !contact_refusal_locked(s, s.contact.body)) {
-            selection = s.contact.selection;
+        const State::Contact own = brick ? s.contact : move == L::kWaterGunAbility ? s.spray : State::Contact{};
+        const bool contact = cast && cast == own.cast;
+        if (contact && tunnel::active() && L::kSendToHost && !contact_refusal_locked(s, own.body)) {
+            selection = own.selection;
         } else if (!contact && tunnel::active() && L::kSendToHost && cast && cast == s.cast_serial && s.ready() &&
             (brick || s.terrain_ready()) &&
             s.cast_ability == move && s.selection.seq == s.cast_selection && actor &&
@@ -815,7 +817,29 @@ uint32_t leaf_cast(uint64_t actor) {
 uint32_t water_cast(uint64_t actor) {
     State& s = st();
     std::lock_guard<std::mutex> lk(s.mu);
+    if (s.spray.cast) return s.spray.body == actor && !contact_refusal_locked(s, actor) ? s.spray.cast : 0;
     return material_cast_locked(s, actor, L::kWaterGunAbility);
+}
+
+uint32_t begin_spray(uint64_t actor) {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    const char* why = s.terrain_enabled ? contact_refusal_locked(s, actor) : "terrain edits are not enabled";
+    if (!why) {
+        s.contacts = (s.contacts + 1) & 0x7fffffffu;
+        s.spray = {actor, 0x80000000u | s.contacts, s.selection.seq};
+    }
+    static uint32_t count = 0;
+    if (const uint32_t n = ++count; n <= 40 || n % 25 == 0)
+        NXLOG_I(kTag, "water gun: the own body sprays without a cast, number %u, action %u, cast %u%s%s", n, unsigned(anim::action(actor)),
+                why ? 0u : s.spray.cast, why ? ", refused: " : "", why ? why : "");
+    return why ? 0 : s.spray.cast;
+}
+
+void end_spray() {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    s.spray = {};
 }
 
 uint32_t rototiller_cast(uint64_t actor) {
