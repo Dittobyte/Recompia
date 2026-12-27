@@ -3745,6 +3745,8 @@ constexpr uint64_t kPlacedHabitatWrite = V300(0xa7e8d8, 0x9b3538), kPlacedHabita
 constexpr uint64_t kHabitatWrite = V300(0xa23fd4, 0x959c14), kHabitatRead = V300(0xa240c0, 0x959d00);
 constexpr uint32_t kArrivalRows = 20, kHabitatRows = 0x400;
 constexpr uint64_t kArrivalFirst = 0x2e0, kArrivalSize = V300(0x70, 0x60), kArrivalCreature = V300(0x30, 0x24);   // u16 the creature that waits, 0: no arrival
+// For the log: the row's world position (3 floats) and three byte marks its reader acts on. 0: not read on this version.
+constexpr uint64_t kArrivalAt = V300(0x10, 0), kArrivalMarkA = V300(0x32, 0), kArrivalMarkB = V300(0x64, 0), kArrivalMarkC = V300(0x65, 0);
 // Meeting the creature that waits there. A visitor asks (row, member, u8 1 take / 0 give back), the host's receiver gives the row to the first
 // who asks: kArrivalClaim(manager, row, &u8 member, take) -> bit 0. Row + kArrivalHolder u8: who has it, 0xff nobody. Then
 // kArrivalMeet(manager, row, 1, lane) queues the scene. A visitor's receiver calls it on a yes and unlocks the player whatever it returns.

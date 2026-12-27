@@ -17,6 +17,7 @@
 - The PC shop now shows the daily rotation row to every player in co-op (#1577). Press **Update co-op** once.
 - Added server logs to help find out why no Pokémon sells at the Pokémon Center counter. The cause is still under investigation (#1531).
 - A Pokémon's comfort details on your game are now kept as the server sends them when the game takes over that Pokémon for you (#1539).
+- Added logs for shaking grass and controller rumble, to find out why some players feel no rumble when grass shakes for a new Pokémon (#1595).
 
 ## 0.28.2 (build F: Faun Hotfix a2)
 
