@@ -91,14 +91,14 @@ void form_settle(::Ctx* c, uint64_t base, uint64_t actor, uint16_t asked) {
 void puppet_pre_step(::Ctx* c, uint64_t base, uint64_t pm, uint64_t gm, uint64_t actor, float dt, bool creature) {
     if (!actor || !guest::ok(actor + L::kActorOffExtraTimer + 4, 4)) return;
 
-    // 1. Fade-out timer countdown (actor + 0x2438)
+    // 1. The timer clears the arrival fade. A warp owns its own fade on 3.0.0.
     float fade_t = guest::rd<float>(actor + L::kActorOffFadeTimer);
     if (fade_t > 0.0f) {
         fade_t -= dt;
         guest::wr<float>(actor + L::kActorOffFadeTimer, fade_t);
         if (fade_t <= 0.0f) {
             set_s0(c, 0.25f);
-            guest::call(c, base + L::kActorFadeSet, actor, 0xd, 0);
+            guest::call(c, base + L::kActorFadeSet, actor, L::kActorTimerFade, 0);
             guest::wr<float>(actor + L::kActorOffFadeTimer, 0.0f);
         }
     }
@@ -156,7 +156,7 @@ void puppet_pre_step(::Ctx* c, uint64_t base, uint64_t pm, uint64_t gm, uint64_t
     const uint32_t b5 = (fl >> 5) & 1u;
     if (b4 != b5) {
         set_s0(c, 0.25f);
-        guest::call(c, base + L::kActorFadeSet, actor, 0xe, b4);
+        guest::call(c, base + L::kActorFadeSet, actor, L::kActorEdgeFade, b4);
         fl = guest::rd<uint32_t>(actor + L::kActorOffEdgeFlags);
         const uint32_t b4_now = (fl >> 4) & 1u;
         const uint8_t vb = guest::rd<uint8_t>(actor + L::kActorOffVisBit);

@@ -1474,7 +1474,10 @@ extern "C" void pkp_client_talk_avail_log(uint64_t resident, uint32_t slot, uint
                                   : 0u;
     const char* label = result == 0u ? "ok" : result == 2u ? "busy/blocked" : result == 3u ? "non-talkable-state" : "other";
     const auto byte = [&](uint64_t off) { return resident && guest::ok(resident + off, 1) ? guest::rd<uint8_t>(resident + off) : 0u; };
-    NXLOG_I(kTag, "client talk-avail: resident=%u actor=0x%x slot=%u -> %u (%s); action %u, mode %u, own talk line %s%s",
+    const uint32_t fades = resident && L::kBodyFades && guest::ok(resident + L::kBodyFades, 4)
+                               ? guest::rd<uint32_t>(resident + L::kBodyFades) & 0x7ffffu : 0u;
+    NXLOG_I(kTag, "client talk-avail: resident=%u actor=0x%x slot=%u -> %u (%s); action %u, mode %u, fades 0x%05x, draw %u, model %u, own talk line %s%s",
             chara, static_cast<unsigned>(actor_id), slot, result, label, resident ? world::anim::action(resident) : 0u,
-            static_cast<unsigned>(byte(L::kActorRemovedStateOff)), pkp_client_talk_line_busy() ? "taken" : "free", changed ? "" : " (periodic)");
+            byte(L::kActorRemovedStateOff), fades, byte(L::kActorDrawFlag), byte(L::kActorModelFlag),
+            pkp_client_talk_line_busy() ? "taken" : "free", changed ? "" : " (periodic)");
 }
