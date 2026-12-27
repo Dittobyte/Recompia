@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Graphics
-- Fixed Tinkaton's hammer and its shadow flashing on Macs (#1370). Other surfaces named in the report, such as glass doors, windows, vending machines and Smeargle's eyes, have not been checked yet.
+- Fixed Tinkaton's hammer, its shadow and windows flashing on Macs (#1370). Glass doors, vending machines and Smeargle's eyes, also named in the report, have not been specifically checked yet.
 
 ## 0.28.3 (build F: Faun Hotfix a3)
 
