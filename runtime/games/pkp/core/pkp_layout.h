@@ -1704,6 +1704,8 @@ constexpr uint64_t kQueueStep = V300(0x4cb440, 0x4791c0);
 // kQueueAskLook(Q, player): that request itself, lock 0x14 and the mark kQueueStep answers. An arrival event (0x243230, 0x244020) takes the
 // lock without the mark, because the end of the event gives it back (0x47a580): who drops such an event asks for a look instead.
 constexpr uint64_t kQueueAskLook = V300(0x4cccf8, 0x47aaf8);
+// Native pending event cleanup. Dispose a root with its records and children, then remove its index from the pending list.
+constexpr uint64_t kQueueDisposeRoot = V300(0x4cc9e0, 0), kQueueRemovePending = V300(0x4ccbc0, 0);
 constexpr unsigned kTalkLanes = 2;
 // The script dispatcher kScriptDispatch(track, &command {u32 id, args}) (track + kTrackRunner = its runner); before commands in its
 // close sets (ids <= 0x29 in kCloseMaskLow, 0x79 + i for bit i of kCloseMaskHigh; on 3.0.0 also 0xd1, 0xd2, 0xda, 0xe1) it closes the lane's open message window.

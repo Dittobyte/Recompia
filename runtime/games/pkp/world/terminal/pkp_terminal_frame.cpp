@@ -216,6 +216,33 @@ void part_effects(uint64_t frame) {
     }
 }
 
+// Discard the visitor's stale stage-entry events before the first queue step. The game checks every allocated
+// record for duplicates, even outside the pending list. Clearing only the count blocked a later Return Home (#1591).
+void discard_arrival_events(::Ctx* c) {
+    const uint64_t queue = guest::deref(guest::deref(g_base + L::kGotEventQueueMgr));
+    uint32_t count = 0;
+    if (!queue || !guest::read(queue + L::kQueuePending, count) || !count || count > L::kQueuePendingMax) return;
+    if constexpr (L::kQueueDisposeRoot && L::kQueueRemovePending) {
+        // Removing entries backwards preserves the next index. Leave any started event to its runner.
+        for (uint32_t i = count; i-- > 0;) {
+            const uint64_t node = guest::deref(queue + L::kQueuePendingList + i * sizeof(uint64_t));
+            const uint64_t offset = node - (queue + L::kQueueNodes);
+            if (offset >= L::kQueueRecords * L::kQueueNodeSize || offset % L::kQueueNodeSize ||
+                guest::rd<uint8_t>(node + L::kQueueNodeStarted) || node == guest::deref(queue + L::kQueueChain)) continue;
+            const uint64_t record = guest::deref(node + L::kQueueNodeRec);
+            const unsigned event = record ? guest::rd<uint16_t>(record + L::kQueueRecId) : 0;
+            guest::call(c, g_base + L::kQueueDisposeRoot, node);
+            guest::call(c, g_base + L::kQueueRemovePending, queue + L::kQueuePending, i);
+            NXLOG_I(kTag, "zero-up frame: discarded arrival event %u, record now %u, pending %u", event,
+                    record ? unsigned(guest::rd<uint16_t>(record + L::kQueueRecId)) : 0u, guest::rd<uint32_t>(queue + L::kQueuePending));
+        }
+    } else {
+        guest::wr<uint32_t>(queue + L::kQueuePending, 0);
+    }
+    // Ask the game's queue step to release the hold once the lane is empty.
+    if constexpr (L::kQueueAskLook != 0) guest::call(c, g_base + L::kQueueAskLook, queue, 0);
+}
+
 // Which home the player stands in and whose it is: the game's name window and the button that lights up a home ask both. The host's part
 // of the habitat step asks the session, as the world step does.
 void home_steps(::Ctx* c, float dt) {
@@ -428,19 +455,7 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
                 if (f & L::kInputLockBit) guest::wr<uint8_t>(own + L::kInputLock, static_cast<uint8_t>(f & ~L::kInputLockBit));
             }
         }
-        // Clear any stale local stage-entry event queued on slot 0 ONCE on frame 1 (stage entry);
-        // server-forwarded presentation moments (RecipeLearned, DexRegistered) run via the slot-0 runner below.
-        if (n == 1) {
-            if (const uint64_t evq = guest::deref(guest::deref(g_base + L::kGotEventQueueMgr))) {
-                if (guest::ok(evq + L::kEventQueueSlot0Count, 4) && guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count) != 0) {
-                    const uint32_t dropped = guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count);
-                    guest::wr<uint32_t>(evq + L::kEventQueueSlot0Count, 0);
-                    // The dropped event held the player and would have let go at its end; the queue step below does it now.
-                    if constexpr (L::kQueueAskLook != 0) guest::call(c, g_base + L::kQueueAskLook, evq, 0);
-                    NXLOG_I(kTag, "zero-up frame: cleared %u stale stage-entry event-queue entries on slot 0", dropped);
-                }
-            }
-        }
+        if (n == 1) discard_arrival_events(c);
     }
     // 12. A1: The game's event queue step, every frame as in the game: it starts a waiting moment (e.g. RecipeLearned, DexRegistered) and
     // lets go the player whom leaving a room holds until the queue has been looked at, also when nothing waits. The slot-0 runner is
