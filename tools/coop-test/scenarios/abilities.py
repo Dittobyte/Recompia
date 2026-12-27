@@ -1,7 +1,7 @@
 """One player's abilities against blocks the game's cell writer put there: points once, credit once, one swing one block."""
 import time
 
-from common import around, block, check, choose, lay, settle, slot_of, stand, strike, swing
+from common import around, block, check, choose, lay, settle, slot_of, stand, strike, swing, wait
 
 LEAFAGE, ROCK_SMASH, CUT = 1, 4, 5
 BREAKABLE = 20   # a block that takes two Rock Smash hits
