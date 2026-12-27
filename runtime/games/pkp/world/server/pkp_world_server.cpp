@@ -558,6 +558,7 @@ void Server::on_message(const wl::Event& e) {
             NXLOG_W(kTag, "server: AbilityPP from %s seq=%u pp=%d refused: %s (correction queued)",
                     who.c_str(), msg.seq, msg.pp, why.c_str());
         }
+        if (!msg.meal.empty()) player_data::update_meal(slot, std::move(msg.meal));
         return;
     }
     if (k->kind == proto::Kind::AbilityCredit && s) {

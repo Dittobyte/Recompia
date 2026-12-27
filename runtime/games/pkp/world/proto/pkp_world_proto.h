@@ -680,6 +680,7 @@ struct FieldDelta {
 // PlayerData (server -> client, reliable): what belongs to the character and not to the world. Body: u16 ability points (0 is a balance).
 struct PlayerData {
     uint16_t pp = 0;
+    std::vector<uint8_t> meal;   // at a join or travel only: the stored meal block, else empty
 };
 std::vector<uint8_t> encode(const FieldDelta& d);
 bool decode(const uint8_t* body, size_t n, FieldDelta* d, std::string* why);
@@ -832,10 +833,19 @@ struct RawInput {
     uint16_t arg = 0;
 };
 
+// The player's own meal strength as the game keeps it (layout::kSkillMeal): carried whole, never read by the server.
+inline constexpr size_t kMealBytes = 0x3d0, kMealOn = 0x2dc, kMealOnBytes = 0x7a;   // kMealOn: the "enhanced" flags of both sets
+inline unsigned meal_moves_on(const std::vector<uint8_t>& meal) {   // for the log lines
+    unsigned on = 0;
+    for (size_t i = kMealOn; meal.size() == kMealBytes && i < kMealOn + kMealOnBytes; ++i) on += meal[i] != 0;
+    return on;
+}
+
 // Client -> server, reliable: sequenced absolute primary PP balance. Signed on the wire so negative values are explicitly refused.
 struct AbilityPP {
     uint32_t seq = 0;
     int32_t pp = 0;
+    std::vector<uint8_t> meal;   // the meal block if it changed (kMealBytes), else empty
 };
 
 // Client -> server, reliable: sequenced ability-use credit reported by the client's ability-use writer.

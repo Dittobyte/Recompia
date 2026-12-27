@@ -29,6 +29,7 @@ std::mutex g_mu;
 std::deque<std::pair<uint64_t, proto::FieldDelta>> g_fields_in;   // with their place among the server's messages
 std::optional<uint16_t> g_rejected_pp;   // do not replay a failed value on later PlayerData updates
 std::optional<uint16_t> g_pending_pp;   // wait for the terminal's own body to be remade and placed
+std::vector<uint8_t> g_pending_meal;    // the stored meal block of a join or travel: written with the points
 // game thread
 bool g_was_up = false;
 uint32_t g_last_field_seq = 0;
@@ -198,6 +199,7 @@ void stop() {
     g_fields_in.clear();
     g_pending_pp.reset();
     g_rejected_pp.reset();
+    g_pending_meal.clear();
     g_base = 0;
 }
 
@@ -228,10 +230,12 @@ void on_player_data(proto::PlayerData p) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (p.pp != g_rejected_pp) g_rejected_pp.reset();
     g_pending_pp = g_rejected_pp ? std::nullopt : std::optional(p.pp);
+    if (!p.meal.empty()) g_pending_meal = std::move(p.meal);
 }
 
 void on_travel() {
     std::lock_guard<std::mutex> lk(g_mu);
+    g_pending_meal.clear();
     g_pending_pp.reset();
     g_rejected_pp.reset();
 }
@@ -258,9 +262,16 @@ void game_frame(::Ctx* c, bool stage_up, int member, ApplyPP& apply_pp) {
     if (pp && member >= 0 && static_cast<unsigned>(member) < players::kSlots && own_player::placed()) {
         const auto own = players::in_slot(g_base, 0);
         if (!own || players::member_index(own) != static_cast<unsigned>(member)) return;
+        std::vector<uint8_t> meal;
         {
             std::lock_guard<std::mutex> lk(g_mu);
             if (g_pending_pp != pp) return;   // superseded or retired by travel meanwhile
+            meal.swap(g_pending_meal);
+        }
+        // Before the points: the report of changes starts once they are applied, and takes this block as its baseline.
+        if (meal.size() == L::kSkillMealBytes) {
+            write_save(root, static_cast<uint32_t>(L::kSaveSkills + L::kSkillMeal), meal.data(), meal.size());
+            NXLOG_I(kTag, "shared: own meal strength restored (%u on)", proto::meal_moves_on(meal));
         }
         const auto live = apply_pp(c, own, *pp);
         if (!live) return;   // no setter ran

@@ -455,6 +455,8 @@ constexpr uint64_t kSkillUses = 0x4, kSkillUsesOther = 0xf8;             // 0xf4
 constexpr uint64_t kSkillUsesMax = 0x1ec, kSkillUsesMaxOther = 0x266;    // 0x7a bytes m_EnhancedNumMax_v2 (u16 per move, likely)
 constexpr uint64_t kSkillOn = 0x2e0, kSkillOnOther = 0x31d;              // u8[0x3d] m_IsEnhanced
 constexpr uint64_t kSkillSuper = 0x35a, kSkillSuperOther = 0x397;        // u8[0x3d] m_isSuperEnhanced
+// What a meal writes: every field from kSkillUses to the record's end, both of the game's sets. Carried as one block over a rejoin.
+constexpr uint64_t kSkillMeal = kSkillUses, kSkillMealBytes = kSkillSize - kSkillMeal;
 // ---- Life Coins and challenges (town goals; modding-docs coop-v2/MONEY-RE.md) ----
 constexpr uint64_t kSaveMoney = V300(0x75f794u, 0x7416acu);        // save root: u32 Life Coins (CMNDAT; getter 0x645ee8, setter 0x645ebc caps it)
 constexpr uint32_t kMoneyMax = 999999;
