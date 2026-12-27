@@ -802,6 +802,7 @@ enum class MomentType : uint8_t {
     // 3 was the habitat scene. A visitor's own game shows it from the habitat's event.
     ItemScene = 4,       // a = event -> client queues the scene of the item it bought (layout::kItemScene) on its own lane
     Heart = 5,           // to everybody: creature a (actor id) shows the heart of a friendship that grew
+    Looks = 6,           // to everybody: creature a (chara) now has on what the world's record says it wears
 };
 const char* moment_type_name(MomentType t);
 struct Moment {

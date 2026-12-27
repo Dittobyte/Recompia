@@ -8,6 +8,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
+#include "world/client/pkp_world_worn.h"
 #include "world/shared/pkp_world_bubbles.h"
 #include "world/shared/pkp_world_residents.h"
 
@@ -89,6 +90,7 @@ void play_one(::Ctx* c, uint64_t base, const proto::Moment& m) {
             NXLOG_I(kTag, "moments: Heart seq %u of creature 0x%x %s", m.seq, m.a, view ? "given to the game" : "not shown: it is not here");
             break;
         }
+        case proto::MomentType::Looks: worn::on_server(m.a); break;
     }
 }
 

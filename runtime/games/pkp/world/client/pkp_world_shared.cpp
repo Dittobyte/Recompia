@@ -12,6 +12,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "world/client/pkp_world_own_player.h"
+#include "world/client/pkp_world_worn.h"
 #include "world/shared/pkp_world_domains.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
@@ -74,17 +75,6 @@ void fill_host_copies(uint64_t root) {
         if (!same) write_root(root, h.copy, own, h.to - h.from);
         NXLOG_I(kTag, "shared: the world is up: %s (%u bytes) %s where this visitor's game reads the host's", h.name, h.to - h.from,
                 same ? "already stands" : "written");
-    }
-}
-
-// The run [at, at + n) was written: creatures whose worn things lie in it are drawn again.
-void draw_worn(uint32_t at, size_t n) {
-    if constexpr (L::kWornSize != 0) {
-        const uint32_t from = std::max(at, L::kWorn), to = std::min(at + static_cast<uint32_t>(n), L::kWorn + L::kCharaCount * L::kWornSize);
-        if (from >= to) return;
-        const uint32_t first = (from - L::kWorn) / L::kWornSize, end = (to - L::kWorn + L::kWornSize - 1) / L::kWornSize;
-        const size_t marked = residents::redraw_worn(g_base, first, end);
-        NXLOG_I(kTag, "shared: what creatures %u..%u wear changed: %zu standing here are drawn again", first, end - 1, marked);
     }
 }
 
@@ -174,7 +164,7 @@ void apply_fields(::Ctx* c, uint64_t root, const proto::FieldDelta& d) {
         }
         write_host_copy(root, r.at, r.bytes.data(), r.bytes.size());
         if (g_write_observer) g_write_observer(r.at, r.bytes.size());
-        draw_worn(r.at, r.bytes.size());
+        worn::written(r.at, r.bytes.size(), (d.flags & proto::kFieldCatchUp) != 0);
         draw_story_hat(c, root, r.at, r.bytes.size(), story_was);
         bytes += r.bytes.size();
     }
@@ -195,6 +185,7 @@ void apply_fields(::Ctx* c, uint64_t root, const proto::FieldDelta& d) {
 
 void start(uint64_t base) {
     g_base = base;
+    worn::start(base);
     g_was_up = false;
     NXLOG_I(kTag, "shared: on (%zu shared regions, %zu of them also where a visitor's game reads its host's)", std::size(L::kSharedRegions), std::size(L::kHostCopies));
     domains::log_tables("shared");
@@ -204,6 +195,7 @@ void set_write_observer(WriteObserver fn) { g_write_observer = fn; }
 void set_save_writer(SaveWriter fn) { g_save_writer = fn; }
 
 void stop() {
+    worn::stop();
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_base)
         NXLOG_I(kTag, "shared: off: %llu field deltas (%llu runs, %llu bytes) written, %llu runs refused", static_cast<unsigned long long>(g_deltas),
@@ -267,11 +259,12 @@ void game_frame(::Ctx* c, bool stage_up, int member, ApplyPP& apply_pp) {
     }
     if (!g_was_up) {
         fill_host_copies(root);
-        draw_worn(L::kWorn, L::kCharaCount * L::kWornSize);   // creatures made before their host's copy stood
+        worn::world_up();   // also for creatures made before their host's copy stood
         if (L::kStoryFlags != 0) NXLOG_I(kTag, "shared: the world is up: story flags are 0x%x", guest::rd<uint8_t>(root + L::kStoryFlags));
         if (L::kStoryFlags != 0) NXLOG_I(kTag, "shared: the world is up: the story lets players move %s", movable_text(story_movable(root)).c_str());
     }
     g_was_up = true;
+    worn::game_frame();
     if (pp && member >= 0 && static_cast<unsigned>(member) < players::kSlots && own_player::placed()) {
         const auto own = players::in_slot(g_base, 0);
         if (!own || players::member_index(own) != static_cast<unsigned>(member)) return;

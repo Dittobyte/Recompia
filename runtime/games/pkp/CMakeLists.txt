@@ -488,6 +488,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/client/pkp_world_shared.cpp"
         "${_pkp}/world/client/pkp_world_state_check.cpp"
         "${_pkp}/world/client/pkp_world_thoughts.cpp"
+        "${_pkp}/world/client/pkp_world_worn.cpp"
         "${_pkp}/ui/pkp_screens.cpp"
         "${_pkp}/core/pkp_load_failures.cpp"
         "${_pkp}/core/pkp_room_wait.cpp"

@@ -10,7 +10,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lift_edit import Lift          # noqa: E402
 
-HEARD = (0x42ceec,)                 # a mark on a creature's bubble: the heart (layout::kBubbleMark)
+HEARD = (0x42ceec,                  # a mark on a creature's bubble: the heart (layout::kBubbleMark)
+         0x2cbae0)                  # a creature puts on what its row says (layout::kLooksRefresh)
 lift = Lift(__file__, sys.argv[1], [(f, f, None) for f in HEARD])
 if lift.version == 300:
     for f in HEARD:

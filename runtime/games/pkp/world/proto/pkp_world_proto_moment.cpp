@@ -10,6 +10,7 @@ const char* moment_type_name(MomentType t) {
         case MomentType::RecipeLearned: return "RecipeLearned";
         case MomentType::ItemScene: return "ItemScene";
         case MomentType::Heart: return "Heart";
+        case MomentType::Looks: return "Looks";
     }
     return "Moment(?)";
 }
@@ -32,7 +33,8 @@ bool decode(const uint8_t* body, size_t n, Moment* m, std::string* why) {
     if (ty != static_cast<uint8_t>(MomentType::DexRegistered) &&
         ty != static_cast<uint8_t>(MomentType::RecipeLearned) &&
         ty != static_cast<uint8_t>(MomentType::ItemScene) &&
-        ty != static_cast<uint8_t>(MomentType::Heart)) {
+        ty != static_cast<uint8_t>(MomentType::Heart) &&
+        ty != static_cast<uint8_t>(MomentType::Looks)) {
         *why = "Moment has unknown type " + std::to_string(ty);
         return false;
     }
