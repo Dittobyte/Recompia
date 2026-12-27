@@ -30,9 +30,10 @@ struct State {
     bool ran = false;
     double since_s = 0, ready_s = 0;        // ready_s 0: the own body is not ready yet
     double free_s = 0;                      // Late: since when no window of the event has been up
-    bool entry_settled = false;             // the session is open and what this arrival entered without it has been told, or there was nothing
-    uint32_t entry_refused = 0;             // times it was not taken
-    uint32_t entry_room = 0;                // the room asked for, until its answer
+    enum class Entry : uint8_t { Unknown, ToTell, Told, Done } entry = Entry::Unknown;   // what this arrival entered without the session
+    bool entry_running = false;             // its sequence has not ended yet
+    uint32_t entry_room = 0;
+    tunnel::Sent entry_sent;                // Told: the request
     double entry_s = 0;
     unsigned scan_steps = 0, scans = 0;     // the bridge below: steps taken, scans finished
     std::string last;                       // watch(): the last line without its running numbers
@@ -88,7 +89,7 @@ void log_place(uint64_t base, const char* what) {
 }  // namespace
 
 void reset() {
-    if (g.entry_room) NXLOG_W(kTag, "return home: the area is left before the server answered the entry into room %u", g.entry_room);
+    if (g.entry == State::Entry::Told) NXLOG_W(kTag, "return home: the area is left before the server answered the entry into room %u", g.entry_room);
     g = {};
 }
 
@@ -208,56 +209,68 @@ void watch(::Ctx* c, uint64_t base) {
 // The bridge, and why: a visitor's game asks its host when it enters a room. This arrival can enter one before the session is there, and then the
 // game takes itself for a solo game and counts the player in its own memory only. Leaving asks the host, which takes one off without a check.
 // The game's enter function cannot be called again: it would enter a second time. So its request alone goes out, through its own sender.
-// The answer does nothing to a player who is inside: the setter ignores it once the sequence is idle.
+// Its answer goes to the game only while that same entry still runs, which then waits for it like any other.
 void tell_entry(::Ctx* c, uint64_t base) {
     if constexpr (L::kRoomCounts != 0) {
+        using Entry = State::Entry;
+        if (g.entry == Entry::Done || g.since_s == 0) return;   // told, nothing to tell, or no return home brought the player here
         const double t = qpc::seconds();
-        if (g.entry_room && t - g.entry_s > kAnswerSeconds) {
-            NXLOG_W(kTag, "return home: NO ANSWER to the entry into room %u for %.0f s: the server may not count this player there", g.entry_room,
-                    t - g.entry_s);
-            g.entry_room = 0;
-        }
-        // No return home brought the player here, or the tunnel takes nothing yet: then a leaving does not go out either, and the next frame
-        // asks again. Once settled, the game itself asks for every entry.
-        if (g.entry_settled || g.since_s == 0 || !tunnel::can_send()) return;
-        const uint64_t world = guest::deref(base + L::kWorld), home = guest::deref(base + L::kHomeManager);
+        const uint64_t world = guest::deref(base + L::kWorld), rooms = guest::deref(base + L::kRoomMgr);
         const uint32_t step = room_step(base), inside = peek<uint32_t>(world ? world + L::kRoomInside : 0);
         const bool entering = step < L::kRoomSeqLeaving, leaving = !entering && step < L::kRoomSeqIdle;
-        const uint32_t room = entering ? peek<uint32_t>(home ? home + L::kHomeRoom : 0) : leaving ? 0 : inside;
-        if (!room || room > L::kRoomCountRooms) {
-            g.entry_settled = true;
-            NXLOG_I(kTag, "return home: no entry to tell the server (room %u, step %d)", inside, int(step));
+        if (g.entry == Entry::Unknown) {   // the first frame of the session: an entry that runs now began without it
+            g.entry_room = leaving ? 0 : entering ? peek<uint32_t>(rooms + L::kRoomSeq + L::kRoomSeqRoom) + 1 : inside;
+            g.entry_running = entering;
+            const bool any = g.entry_room && g.entry_room <= L::kRoomCountRooms;
+            g.entry = any ? Entry::ToTell : Entry::Done;
+            if (!any) NXLOG_I(kTag, "return home: no entry to tell the server (room %u, step %d)", inside, int(step));
+        }
+        g.entry_running = g.entry_running && entering;
+        if (g.entry == Entry::Told && t - g.entry_s > kAnswerSeconds) {
+            NXLOG_W(kTag, "return home: NO ANSWER to the entry into room %u for %.0f s: the server may not count this player there", g.entry_room,
+                    t - g.entry_s);
+            g.entry = Entry::Done;
+        }
+        if (g.entry != Entry::ToTell || !tunnel::can_send()) return;   // while nothing goes out, a leaving does not either
+        if (!g.entry_running && inside != g.entry_room) {
+            g.entry = Entry::Done;
+            NXLOG_W(kTag, "return home: the player is out of room %u again (now %u, step %d) before the entry could be told to the server", g.entry_room,
+                    inside, int(step));
             return;
         }
         net_codec::Message ask(c, base, L::kMsgHashReqRoom);
         if (!ask) {
-            g.entry_settled = true;
-            NXLOG_W(kTag, "return home: the entry into room %u could not be told to the server: no such message", room);
+            g.entry = Entry::Done;
+            NXLOG_W(kTag, "return home: the entry into room %u could not be told to the server: no such message", g.entry_room);
             return;
         }
-        ask.enter_room(room, tunnel_session::member());
-        const uint32_t before = tunnel::last_sent();
+        ask.enter_room(g.entry_room, tunnel_session::member());
+        const uint64_t before = tunnel::last_sent().total;
         guest::call(c, base + L::kSendToHost, ask.ptr(), 0, 0, 0, 0, guest::scratch(c, 0x400));
-        const uint32_t seq = tunnel::last_sent();
-        if (seq == before) {
-            if (g.entry_refused++ == 0)
-                NXLOG_W(kTag, "return home: the entry into room %u did not go out, asked again with the next frame", room);
-            return;
-        }
-        g.entry_settled = true;
-        g.entry_room = room;
+        g.entry_sent = tunnel::last_sent();
+        if (g.entry_sent.total == before) return;   // the stream changed this moment (the tunnel logs it): the next frame asks again
+        g.entry = Entry::Told;
         g.entry_s = t;
-        NXLOG_I(kTag, "return home: the entry into room %u was made before the session: told to the server now (request %u, seat %u, step %d, %u tries "
-                      "before)", room, seq, unsigned(tunnel_session::member()), int(step), g.entry_refused);
+        NXLOG_I(kTag, "return home: the entry into room %u was made before the session: told to the server now (request %u, seat %u, step %d)",
+                g.entry_room, g.entry_sent.seq, unsigned(tunnel_session::member()), int(step));
     }
 }
 
-void entry_answered(uint32_t room, bool granted, bool others) {
-    if (!g.entry_room || room != g.entry_room) return;
+bool entry_answered(uint64_t base, uint64_t epoch, uint32_t seq, EntryAnswer answer) {
+    // Never sent, and the entry still runs: the game asks for no room meanwhile, so it was the one told here, which is asked again.
+    if (g.entry != State::Entry::Done && !seq && g.entry_running && room_step(base) < L::kRoomSeqLeaving) return true;
+    if (g.entry != State::Entry::Told || !seq || seq != g.entry_sent.seq || epoch != g.entry_sent.epoch) return false;
+    g.entry = State::Entry::Done;
+    const uint32_t step = room_step(base);
+    const bool to_game = g.entry_running && step < L::kRoomSeqLeaving;
     const double waited = qpc::seconds() - g.entry_s;
-    g.entry_room = 0;
-    if (granted) NXLOG_I(kTag, "return home: the server counts this player in room %u, after %.2f s (others inside: %d)", room, waited, int(others));
-    else NXLOG_W(kTag, "return home: the server REFUSED the entry into room %u, after %.2f s: it does not count this player there", room, waited);
+    const char* where = to_game ? "the entry still runs and gets the answer" : "the entry is over, the game does not get the answer";
+    if (answer == EntryAnswer::Granted)
+        NXLOG_I(kTag, "return home: the server counts this player in room %u, after %.2f s (%s, step %d)", g.entry_room, waited, where, int(step));
+    else
+        NXLOG_W(kTag, "return home: %s the entry into room %u, after %.2f s (%s, step %d)",
+                answer == EntryAnswer::Refused ? "the server REFUSED" : "NO ANSWER of the server to", g.entry_room, waited, where, int(step));
+    return !to_game;
 }
 
 }  // namespace nxrt::games::pkp::world::terminal::return_home

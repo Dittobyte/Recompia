@@ -16,6 +16,7 @@ inline constexpr double kStartSeconds = 15.0;   // from the ready body until the
 inline constexpr double kEndSeconds = 60.0;     // from the area's first frame until the session no longer waits for its end
 // An event that runs on after that keeps its hold on the player, and its own end lets go. Most of what it can wait for comes with the session,
 // and a window it shows ends with a press. With no window up for this long after kEndSeconds it counts as stuck, and the hold is taken away.
+// An open window starts this time again, without an end of its own: taking the hold away under it could drop the player out of the window.
 inline constexpr double kStuckSeconds = 120.0;
 inline constexpr double kAnswerSeconds = 12.0;  // for the server's answer to the entry; the game's own refusal comes after 10
 
@@ -32,6 +33,9 @@ Turn turn(::Ctx* c, uint64_t base, uint64_t queue, uint64_t runner);
 void watch(::Ctx* c, uint64_t base);   // log only: what the event waits for, on each change and every few seconds
 // Each frame while the visitor session is open, before anything of this frame can ask to leave a room.
 void tell_entry(::Ctx* c, uint64_t base);
-void entry_answered(uint32_t room, bool granted, bool others);   // the server's answer to an entry of this player
+// What became of request `seq` of stream `epoch`; None: the client gave up on it. True: it was the entry told here, and the game has no use for
+// the answer: whatever sequence of a room runs now is another one, and would take it for its own.
+enum class EntryAnswer : uint8_t { Granted, Refused, None };
+bool entry_answered(uint64_t base, uint64_t epoch, uint32_t seq, EntryAnswer answer);
 
 }  // namespace nxrt::games::pkp::world::terminal::return_home

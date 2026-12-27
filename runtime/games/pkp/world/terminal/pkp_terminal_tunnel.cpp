@@ -73,6 +73,7 @@ struct State {
     uint64_t epoch = 0;
     uint64_t last_epoch = 0;
     uint32_t tx_seq = 0;
+    Sent last;   // game thread
     uint32_t rx_seq = 0;
     net_codec::StrengthPickup strength;
     // The queued Strength request's own deadline, kept apart from `strength` (reply matching), which stream renewals and
@@ -311,6 +312,7 @@ int on_reliable_send(::Ctx* c, uint64_t, void*) {
     if (item) item_requests::on_queued(hash, msg, sub, epoch_sent, seq_sent);
     else reply_wait::sent(c, hash, msg, epoch_sent, seq_sent);
     const uint64_t tx_n = ++s.tx_total;
+    s.last = {tx_n, epoch_sent, seq_sent};
     if (tx_n <= 40 || tx_n % 25 == 0) {
         NXLOG_I(kTag, "terminal tunnel: TX #%llu seq=%u %s (0x%08x, sub=0x%x, sel=%u, cast=%u, %zu B, mode=%u, target=%u)",
                 static_cast<unsigned long long>(tx_n), seq_sent, net_codec::type_name(hash), hash, sub,
@@ -443,25 +445,16 @@ struct DispatchGuard {
     ~DispatchGuard() { g_dispatching = prev; }
 };
 
-// The answer to an entry says nothing about a leaving that began since, but the game's receiver would take it for the leaving's own. A game that
-// waits for the answer to its entry cannot leave meanwhile, so this is only the entry return_home told the server. 0: nothing to do for it.
-std::optional<uint32_t> entry_answer_too_late(uint32_t type, uint64_t msg) {
-    if (type != L::kMsgHashRespRoom || guest::rd<uint8_t>(msg + L::kRoomRespKind) != L::kRoomKindEnter) return std::nullopt;
-    const uint64_t rooms = guest::deref(st().base + L::kRoomMgr);
-    uint32_t step = ~0u;
-    if (!rooms || !guest::read(rooms + L::kRoomSeq + L::kRoomSeqState, step) || step < L::kRoomSeqLeaving || step >= L::kRoomSeqIdle)
-        return std::nullopt;
-    NXLOG_I(kTag, "terminal tunnel: the answer to the entry into room %u comes while the player leaves (step %u): not given to the game",
-            guest::rd<uint32_t>(msg + L::kRoomRespRoom), step);
-    return 0;
-}
-
 // A refusal this client built itself (pkp_terminal_reply_wait): the same receiver, no stream sequence.
-bool deliver_refusal(::Ctx* c, uint32_t type, const std::vector<uint8_t>& payload, std::string* why) {
+bool deliver_refusal(::Ctx* c, uint32_t type, const std::vector<uint8_t>& payload, uint64_t epoch, uint32_t seq, std::string* why) {
     const DispatchGuard guard;
     wall::TunnelResponseScope resp_scope;
     return net_codec::dispatch(c, st().base, type, payload, nullptr, nullptr, why, nullptr,
-                               [type](uint64_t msg) { return entry_answer_too_late(type, msg); });
+                               [&](uint64_t) -> std::optional<uint32_t> {
+                                   if (type == L::kMsgHashRespRoom && return_home::entry_answered(st().base, epoch, seq, return_home::EntryAnswer::None))
+                                       return 0;
+                                   return std::nullopt;
+                               });
 }
 
 // The host reserved an object for a request this game already gave up on. Nobody here will use it, so it goes straight back.
@@ -566,9 +559,6 @@ bool dispatch_one(::Ctx* c, const proto::NativeTunnel& pkt) {
             story_drop::granted(object);
             grant.emplace(object.cell);
         }
-        if (pkt.type_hash == L::kMsgHashRespRoom && guest::rd<uint8_t>(msg + L::kRoomRespKind) == L::kRoomKindEnter)
-            return_home::entry_answered(guest::rd<uint32_t>(msg + L::kRoomRespRoom), accepted.value_or(false),
-                                        guest::rd<uint8_t>(msg + L::kRoomRespOthers) != 0);
         if (pkt.type_hash == L::kStrengthResponse) {
             std::lock_guard lock(s.mu);
             if (s.strength_wait.expired) {
@@ -617,7 +607,14 @@ bool dispatch_one(::Ctx* c, const proto::NativeTunnel& pkt) {
         // immediately on entry and exit. own_bag_only says which receivers that is enough for.
         wall::TunnelResponseScope resp_scope;
         ok = net_codec::dispatch(c, s.base, pkt.type_hash, pkt.payload, before_recv, &res, &why, nullptr,
-                                 [&](uint64_t msg) { return entry_answer_too_late(pkt.type_hash, msg); });
+                                 [&](uint64_t) -> std::optional<uint32_t> {
+                                     using return_home::EntryAnswer;
+                                     if (pkt.type_hash == L::kMsgHashRespRoom &&
+                                         return_home::entry_answered(s.base, pkt.epoch, pkt.reply_to,
+                                                                     accepted.value_or(false) ? EntryAnswer::Granted : EntryAnswer::Refused))
+                                         return 0;
+                                     return std::nullopt;
+                                 });
         if (ok && item_reply) guest::call(c, s.base + L::kItemBarRefresh, 0, 0, 0, 0, 0, guest::scratch(c, 0x200));
         if (!comfort.bytes.empty()) {
             const client::shared::ComfortChange d = client::shared::put_back_comfort(comfort);
@@ -919,11 +916,7 @@ bool can_send() {
     std::lock_guard<std::mutex> lk(s.mu);
     return s.may_send_locked() && s.out.size() < kMaxOutgoing;
 }
-uint32_t last_sent() {
-    State& s = st();
-    std::lock_guard<std::mutex> lk(s.mu);
-    return s.tx_seq;
-}
+Sent last_sent() { return st().last; }
 bool dispatching() { return g_dispatching; }
 
 }  // namespace nxrt::games::pkp::world::terminal::tunnel

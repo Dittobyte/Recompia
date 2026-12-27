@@ -851,6 +851,9 @@ constexpr float kRoomBandX = 76800.0f, kRoomBandZ = 89600.0f;
 constexpr uint64_t kRoomEnter = M(0x83fa80), kRoomLeave = M(0x841180), kRoomAskHost = M(0x5b2844), kRoomAnswer = M(0x5b2b0c), kRoomAnswerSet = M(0xa274e0);
 // Steps 10..19 of a sequence leave a room. The answer setter takes any answer while a sequence is not idle, whichever request it is for.
 constexpr uint32_t kRoomSeqLeaving = 10;
+// Sequence + kRoomSeqRoom: u32 room number - 1. Only the answer writes it for an entry the host was asked about (0 until then); an entry the
+// game began alone has it from the start.
+constexpr uint64_t kRoomSeqRoom = 0x4c;
 // How many are in each room, on the host: room manager + kRoomCounts + (room - 1) * kRoomCountSize: u8 how many, then one u8 per member that
 // is 1 while that member counts. Rooms 1..kRoomCountRooms. The enter handler adds one, the leave handler takes one without a check.
 constexpr uint64_t kRoomCounts = V300(0x4910, 0), kRoomCountSize = 5;
