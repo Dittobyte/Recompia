@@ -136,19 +136,22 @@ bool still_rests(::Ctx* c, uint64_t own, double t) {
 
 // The server's Place, once per session: warp on the ground, check the frame after, give up after kPlaceTries (logged).
 void apply_place(::Ctx* c, uint64_t own, double t, HomeArrival home) {
-    const bool event_running = home == HomeArrival::Running;
+    const bool event_running = home == HomeArrival::Running || home == HomeArrival::Late;
     proto::Place p;
     {
         std::lock_guard<std::mutex> l(g_mu);
         if (!g_have_place) return;
         p = g_place;
     }
-    if (!g_checking && still_rests(c, own, t)) return;
+    // The arrival event moves the player and owns the player's motion: nothing is asked of the body under it. pkp_terminal_return_home.h bounds
+    // the wait without a place, kEventWaitSeconds the one with a place.
+    if (!p.has && home == HomeArrival::Running) return;
+    if (p.has && event_running && !g_checking && still_waits(g_event_wait, own, t)) return;
+    if (!g_checking && !(event_running && !p.has) && still_rests(c, own, t)) return;
     float at[4] = {};
     players::position(own, at);
     if (!p.has) {   // a first join, or the arrival in another area: everyone starts from the area's one arrival spot
-        if (event_running) return;   // it moves the player; pkp_terminal_return_home.h bounds the wait
-        if (home == HomeArrival::Over) {
+        if (home == HomeArrival::Over || home == HomeArrival::Late) {
             g_placed = true;
             NXLOG_I(kTag, "own player: returned home: the player stays where the game's own arrival event left it, %.1f %.1f %.1f; placed", at[0], at[1],
                     at[2]);
@@ -188,8 +191,7 @@ void apply_place(::Ctx* c, uint64_t own, double t, HomeArrival home) {
         }
         return;
     }
-    // The stage-entry event moves the player to the spawn point, and a jump keeps its arc: warp after them, but not later than their limits.
-    if (event_running && still_waits(g_event_wait, own, t)) return;
+    // A jump keeps its arc: warp after it, but not later than its limit.
     if (players::airborne(own) && still_waits(g_landing_wait, own, t)) return;
     ++g_tries;
     players::warp_to(c, g_base, own, p.pos);

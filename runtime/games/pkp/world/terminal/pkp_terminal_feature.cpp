@@ -251,6 +251,7 @@ void game_frame(::Ctx* c) {
     // Pages released by OwnerScope are re-armed at the next frame boundary (matching HEAD);
     // TunnelResponseScope temporarily re-arms them during response dispatch and restores them on exit.
     world::terminal::tunnel::sync_state(c, ready, member);
+    if (world::terminal::tunnel::active()) world::terminal::return_home::tell_entry(c, s.base);
     if (ported(Part::Travel)) world::terminal::travel::game_frame(c, ready);
     wc::apply::set_online_bag(world::terminal::tunnel::active());
     wc::apply::handle_stage_down(up);

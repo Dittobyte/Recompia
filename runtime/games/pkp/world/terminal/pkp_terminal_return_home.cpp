@@ -10,8 +10,10 @@
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
 #include "world/proto/pkp_world_proto.h"
+#include "world/shared/pkp_world_net_codec.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/terminal/pkp_terminal_activity.h"
+#include "world/terminal/pkp_terminal_tunnel_session.h"
 
 namespace nxrt::games::pkp::world::terminal::return_home {
 namespace {
@@ -26,6 +28,10 @@ struct State {
     HomeArrival arrival = HomeArrival::None;
     bool ran = false;
     double since_s = 0, ready_s = 0;        // ready_s 0: the own body is not ready yet
+    double free_s = 0;                      // Late: since when no window of the event has been up
+    bool entry_settled = false;             // the session is open and what this arrival entered without it has been told, or there was nothing
+    uint32_t entry_room = 0;                // the room asked for, until its answer
+    double entry_s = 0;
     unsigned scan_steps = 0, scans = 0;     // the bridge below: steps taken, scans finished
     std::string last;                       // watch(): the last line without its running numbers
     double next_s = 0;
@@ -60,6 +66,13 @@ unsigned session(uint64_t base) {
     return gm ? peek<uint8_t>(gm + L::kStateSession) : 0u;
 }
 
+bool runs_on() { return g.arrival == HomeArrival::Running || g.arrival == HomeArrival::Late; }
+
+uint32_t room_step(uint64_t base) {
+    const uint64_t rooms = guest::deref(base + L::kRoomMgr);
+    return peek<uint32_t>(rooms ? rooms + L::kRoomSeq + L::kRoomSeqState : 0, ~0u);
+}
+
 void log_place(uint64_t base, const char* what) {
     float at[4] = {}, to[3] = {};
     if (const uint64_t own = players::in_slot(base, 0)) players::position(own, at);
@@ -72,7 +85,10 @@ void log_place(uint64_t base, const char* what) {
 
 }  // namespace
 
-void reset() { g = {}; }
+void reset() {
+    if (g.entry_room) NXLOG_W(kTag, "return home: the area is left before the server answered the entry into room %u", g.entry_room);
+    g = {};
+}
 
 HomeArrival arrival() { return g.arrival; }
 
@@ -103,7 +119,7 @@ void first_frame(uint64_t base) {
 // waits until the player is inside the building, and the entry waits for this scan. So the same function of the game is called here alone.
 void scan_step(::Ctx* c, uint64_t base) {
     if constexpr (L::kRoomScanStep != 0) {
-        if (g.arrival != HomeArrival::Running) return;
+        if (!runs_on()) return;
         const uint64_t field = guest::deref(base + L::kFieldMgr);
         if (!field || !guest::ok(field + L::kRoomScan, L::kRoomScanSize)) return;
         guest::call(c, base + L::kRoomScanStep, field + L::kRoomScan);   // local player 0; w1 and w2 are 0 as in the world step
@@ -112,8 +128,8 @@ void scan_step(::Ctx* c, uint64_t base) {
     }
 }
 
-Turn turn(uint64_t base, uint64_t queue, uint64_t runner) {
-    if (g.arrival != HomeArrival::Running) return Turn::Go;
+Turn turn(::Ctx* c, uint64_t base, uint64_t queue, uint64_t runner) {
+    if (!runs_on()) return Turn::Go;
     const double t = qpc::seconds();
     const bool late = t - g.since_s > kEndSeconds;
     if (!g.ready_s && !late) {   // the body must not be made again under a running event
@@ -128,6 +144,17 @@ Turn turn(uint64_t base, uint64_t queue, uint64_t runner) {
     if (runs && !g.ran) log_place(base, "the arrival event runs");
     g.ran = g.ran || runs;
     const bool waits = waiting(queue) != 0;
+    if (g.arrival == HomeArrival::Late) {   // the hold is the event's until it ends
+        if (guest::call(c, base + L::kWinUp, 0) & 1) g.free_s = t;
+        const bool stuck = (runs || waits) && t - g.free_s > kStuckSeconds;
+        if ((runs || waits) && !stuck) return Turn::Go;
+        g.arrival = HomeArrival::Over;
+        if (stuck)
+            NXLOG_W(kTag, "return home: THE ARRIVAL EVENT IS STUCK, no window up for %.0f s (runner state %u asked %u event %u): the hold on the player is "
+                          "taken away; last seen: %s", t - g.free_s, now, next, event, g.last.c_str());
+        log_place(base, stuck ? "the hold is taken away" : "the late arrival event is over, the hold goes with it");
+        return Turn::Ended;
+    }
     const bool no_start = !g.ran && (late || !waits || t - g.ready_s > kStartSeconds);
     if (!no_start && !late && (runs || waits)) return Turn::Go;
     if (no_start) {
@@ -136,17 +163,22 @@ Turn turn(uint64_t base, uint64_t queue, uint64_t runner) {
         g.arrival = HomeArrival::None;
         return Turn::GaveUp;
     }
-    g.arrival = HomeArrival::Over;
-    if (runs || waits)
+    if (runs || waits) {
+        g.arrival = HomeArrival::Late;
+        g.free_s = t;
         NXLOG_W(kTag, "return home: THE ARRIVAL EVENT STILL RUNS after %.0f s (runner state %u asked %u event %u): the player counts as placed, so that the "
-                      "session opens; last seen: %s", kEndSeconds, now, next, event, g.last.c_str());
-    log_place(base, runs || waits ? "not waited for any longer" : "the arrival event is over");
+                      "session opens, and stays held until the event ends; last seen: %s", kEndSeconds, now, next, event, g.last.c_str());
+        log_place(base, "not waited for any longer");
+        return Turn::Go;
+    }
+    g.arrival = HomeArrival::Over;
+    log_place(base, "the arrival event is over");
     return Turn::Ended;
 }
 
 void watch(::Ctx* c, uint64_t base) {
     if constexpr (L::kRoomScanStep != 0) {
-        if (g.arrival != HomeArrival::Running) return;
+        if (!runs_on()) return;
         const uint64_t rooms = guest::deref(base + L::kRoomMgr), field = guest::deref(base + L::kFieldMgr);
         const uint64_t home = guest::deref(base + L::kHomeManager), own = players::in_slot(base, 0);
         const uint64_t ground = guest::deref(guest::deref(base + L::kGotChunkMesh));
@@ -169,6 +201,50 @@ void watch(::Ctx* c, uint64_t base) {
                 same ? ", STILL" : "", line.c_str(), field ? peek<uint32_t>(field + L::kRoomScan + L::kRoomScanState) : 0u, g.scan_steps, g.scans,
                 field ? peek<uint32_t>(field + L::kIslandPhase) : 0u, mesh);
     }
+}
+
+// The bridge, and why: a visitor's game asks its host when it enters a room. This arrival can enter one before the session is there, and then the
+// game takes itself for a solo game and counts the player in its own memory only. Leaving asks the host, which takes one off without a check.
+// The game's enter function cannot be called again: it would enter a second time. So its request alone goes out, through its own sender.
+// The answer does nothing to a player who is inside: the setter ignores it once the sequence is idle.
+void tell_entry(::Ctx* c, uint64_t base) {
+    if constexpr (L::kRoomCounts != 0) {
+        const double t = qpc::seconds();
+        if (g.entry_room && t - g.entry_s > kAnswerSeconds) {
+            NXLOG_W(kTag, "return home: NO ANSWER to the entry into room %u for %.0f s: the server may not count this player there", g.entry_room,
+                    t - g.entry_s);
+            g.entry_room = 0;
+        }
+        if (g.entry_settled || g.since_s == 0) return;   // no return home brought the player here
+        g.entry_settled = true;                          // entries from this frame on are asked for by the game itself
+        const uint64_t world = guest::deref(base + L::kWorld), home = guest::deref(base + L::kHomeManager);
+        const uint32_t step = room_step(base), inside = peek<uint32_t>(world ? world + L::kRoomInside : 0);
+        const bool entering = step < L::kRoomSeqLeaving, leaving = !entering && step < L::kRoomSeqIdle;
+        const uint32_t room = entering ? peek<uint32_t>(home ? home + L::kHomeRoom : 0) : leaving ? 0 : inside;
+        if (!room || room > L::kRoomCountRooms) {
+            NXLOG_I(kTag, "return home: no entry to tell the server (room %u, step %d)", inside, int(step));
+            return;
+        }
+        net_codec::Message ask(c, base, L::kMsgHashReqRoom);
+        if (!ask) {
+            NXLOG_W(kTag, "return home: the entry into room %u could not be told to the server: no such message", room);
+            return;
+        }
+        ask.enter_room(room, tunnel_session::member());
+        g.entry_room = room;
+        g.entry_s = t;
+        NXLOG_I(kTag, "return home: the entry into room %u was made before the session: told to the server now (seat %u, step %d)", room,
+                unsigned(tunnel_session::member()), int(step));
+        guest::call(c, base + L::kSendToHost, ask.ptr(), 0, 0, 0, 0, guest::scratch(c, 0x400));
+    }
+}
+
+void entry_answered(uint32_t room, bool granted, bool others) {
+    if (!g.entry_room || room != g.entry_room) return;
+    const double waited = qpc::seconds() - g.entry_s;
+    g.entry_room = 0;
+    if (granted) NXLOG_I(kTag, "return home: the server counts this player in room %u, after %.2f s (others inside: %d)", room, waited, int(others));
+    else NXLOG_W(kTag, "return home: the server REFUSED the entry into room %u, after %.2f s: it does not count this player there", room, waited);
 }
 
 }  // namespace nxrt::games::pkp::world::terminal::return_home

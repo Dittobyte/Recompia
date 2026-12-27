@@ -41,6 +41,7 @@ std::atomic<uint64_t> g_ai_skipped{0};   // turns of the creatures' AI skipped s
 uint32_t g_frame_loads = 0;   // trip::area_loads() of the area being counted
 uint16_t g_home_event = 0;
 bool g_fade_lifted = false;
+bool g_free_input = false;   // the arrival's hold on the own player's input is still to be let go
 bool g_fade_wait_logged = false;
 bool g_drops_logged = false;
 
@@ -302,6 +303,7 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
         g_frame_loads = loads;
         g_home_event = 0;
         return_home::reset();
+        g_free_input = false;
         g_zero_frames.store(0, std::memory_order_relaxed);
     }
     const uint64_t n = g_zero_frames.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -438,7 +440,8 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
     if (n == 1 && arriving) return_home::first_frame(g_base);
     else if (n == 1) NXLOG_W(kTag, "zero-up frame: the arrival's own events are left as they are (picture lifted %d, travel phase %u)", g_fade_lifted ? 1 : 0,
                              world::trip::phase(g_base));
-    // A return home keeps the picture black and the player held, as in the game's own loader: its event, or the end of it, lets go of both.
+    // A return home keeps the picture black and the player held, as in the game's own loader: its event, or the end of it, lets go of both. An
+    // event that runs on after its time keeps the hold only.
     if (arriving && return_home::arrival() != HomeArrival::Running) {
         const bool sbu_ready = !sbu || !guest::ok(sbu + L::kSbuFlagsOff + 4, 4) ||
                                ((guest::rd<uint32_t>(sbu + L::kSbuFlagsOff) & 1u) != 0);
@@ -462,6 +465,10 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
         } else if (!out) {
             g_fade_lifted = true;
         }
+        g_free_input = true;
+    }
+    if (g_free_input && return_home::arrival() != HomeArrival::Late) {
+        g_free_input = false;
         if (const uint64_t own = world::players::in_slot(g_base, 0)) {
             if (guest::ok(own + L::kInputLock, 1)) {
                 const uint8_t f = guest::rd<uint8_t>(own + L::kInputLock);
@@ -478,7 +485,7 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
         const uint64_t r0 = guest::deref(g_base + L::kEventRunners);
         using return_home::Turn;
         const bool there = evq && r0 && guest::ok(evq + L::kEventQueueSlot0Count, 4) && guest::ok(r0 + L::kRunnerEvent, 2);
-        const Turn turn = there ? return_home::turn(g_base, evq, r0) : Turn::Wait;
+        const Turn turn = there ? return_home::turn(c, g_base, evq, r0) : Turn::Wait;
         if (turn == Turn::GaveUp) discard_arrival_events(c, true);
         // An event dropped with the arrival may have held the player as well: the queue step of this frame lets go.
         if constexpr (L::kQueueAskLook != 0)
@@ -593,6 +600,7 @@ void install(HookSet& hooks, uint64_t base) {
     return_home::reset();
     g_zero_frames.store(0, std::memory_order_relaxed);
     g_fade_lifted = false;
+    g_free_input = false;
     g_fade_wait_logged = false;
     g_drops_logged = false;
     hooks.add_entry(base + L::kFrameInWorld, &on_zero_up_frame);
@@ -617,6 +625,7 @@ void remove() {
     g_base = 0;
     return_home::reset();
     g_fade_lifted = false;
+    g_free_input = false;
     g_fade_wait_logged = false;
     g_drops_logged = false;
 }

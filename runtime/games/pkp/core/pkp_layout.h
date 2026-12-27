@@ -849,6 +849,12 @@ constexpr float kRoomBandX = 76800.0f, kRoomBandZ = 89600.0f;
 // +0x38 u32 room, +0x40 u8 kind 0 enter / 1 leave / 2) and a member's AccessRoom_Response apply 0x54e0ac(msg: +0x34 u32 room,
 // +0x38 u8 result, +0x39 u8, +0x3a u8 granted); the answer setter 0x95d120(seq, w1, w2).
 constexpr uint64_t kRoomEnter = M(0x83fa80), kRoomLeave = M(0x841180), kRoomAskHost = M(0x5b2844), kRoomAnswer = M(0x5b2b0c), kRoomAnswerSet = M(0xa274e0);
+// Steps 10..19 of a sequence leave a room. The answer setter takes any answer while a sequence is not idle, whichever request it is for.
+constexpr uint32_t kRoomSeqLeaving = 10;
+// How many are in each room, on the host: room manager + kRoomCounts + (room - 1) * kRoomCountSize: u8 how many, then one u8 per member that
+// is 1 while that member counts. Rooms 1..kRoomCountRooms. The enter handler adds one, the leave handler takes one without a check.
+constexpr uint64_t kRoomCounts = V300(0x4910, 0), kRoomCountSize = 5;
+constexpr uint32_t kRoomCountRooms = 50;
 // What else the cleanup releases for its slot (RE: CAMERA-HOLD-RE). The slot hold table T = *(main + kSlotHolds), row = T + slot * kSlotHoldRow:
 // kSlotHoldCount entries of {u8 flag at row + kSlotHoldFlag + 8 i, u32 kind at row + kSlotHoldKind + 8 i}, u8 row + kSlotHoldTop the entry
 // 0x10a2c4 picked as the top one. A script command sets one (0x43b0e0 -> 0xc8b68, kind 6); kSlotHoldRelease(slot, s0 -1.0) clears the
@@ -3298,6 +3304,10 @@ constexpr uint64_t kGimmickReplyBlock = 0xb0, kGimmickReplyLargeBlock = 0x30, kG
 constexpr uint64_t kGimmickOwnerCell = 0x34, kGimmickOwnerType = 0x38, kGimmickOwnerMember = 0x9e, kGimmickOwnerIndex = 0x9f, kGimmickOwnerTake = 0xa0;
 constexpr uint32_t kMsgHashReqRoom = 0x22e55441u, kMsgHashRespRoom = 0x1ee62f9fu, kMsgHashReqCollider = 0x3a077380u, kMsgHashRespCollider = 0x23c671aau;
 constexpr uint64_t kRoomReqMember = 0x34, kColliderReqMember = 0x36;
+// AccessRoom_Request: u32 room, u32 the room left (kind 2 only, else 0), u8 kind. Its answer: u32 room, u8 kind, u8 others were inside, u8 granted.
+constexpr uint64_t kRoomReqRoom = 0x38, kRoomReqLeft = 0x3c, kRoomReqKind = 0x40;
+constexpr uint64_t kRoomRespRoom = 0x34, kRoomRespKind = 0x38, kRoomRespOthers = 0x39, kRoomRespGranted = 0x3a;
+constexpr uint8_t kRoomKindEnter = 0, kRoomKindLeave = 1, kRoomKindChange = 2;
 // What the game's own member departure runs for rooms and for the things one player at a time can use: (manager, member), host only.
 constexpr uint64_t kRoomMemberLeave = V300(0xa310c0, 0x966c60);
 constexpr uint64_t kColliderRoot = M(0x36e3e48), kColliderTable = V300(0x3429e0, 0x327760), kColliderMemberLeave = V300(0xa5e7cc, 0x993d0c);

@@ -32,6 +32,7 @@
 #include "world/terminal/pkp_terminal_input.h"
 #include "world/terminal/pkp_terminal_item_requests.h"
 #include "world/terminal/pkp_terminal_reply_wait.h"
+#include "world/terminal/pkp_terminal_return_home.h"
 #include "world/terminal/pkp_terminal_story_drop.h"
 #include "world/terminal/pkp_terminal_story_notices.h"
 #include "world/terminal/pkp_terminal_tunnel_session.h"
@@ -442,11 +443,25 @@ struct DispatchGuard {
     ~DispatchGuard() { g_dispatching = prev; }
 };
 
+// The answer to an entry says nothing about a leaving that began since, but the game's receiver would take it for the leaving's own. A game that
+// waits for the answer to its entry cannot leave meanwhile, so this is only the entry return_home told the server. 0: nothing to do for it.
+std::optional<uint32_t> entry_answer_too_late(uint32_t type, uint64_t msg) {
+    if (type != L::kMsgHashRespRoom || guest::rd<uint8_t>(msg + L::kRoomRespKind) != L::kRoomKindEnter) return std::nullopt;
+    const uint64_t rooms = guest::deref(st().base + L::kRoomMgr);
+    uint32_t step = ~0u;
+    if (!rooms || !guest::read(rooms + L::kRoomSeq + L::kRoomSeqState, step) || step < L::kRoomSeqLeaving || step >= L::kRoomSeqIdle)
+        return std::nullopt;
+    NXLOG_I(kTag, "terminal tunnel: the answer to the entry into room %u comes while the player leaves (step %u): not given to the game",
+            guest::rd<uint32_t>(msg + L::kRoomRespRoom), step);
+    return 0;
+}
+
 // A refusal this client built itself (pkp_terminal_reply_wait): the same receiver, no stream sequence.
 bool deliver_refusal(::Ctx* c, uint32_t type, const std::vector<uint8_t>& payload, std::string* why) {
     const DispatchGuard guard;
     wall::TunnelResponseScope resp_scope;
-    return net_codec::dispatch(c, st().base, type, payload, nullptr, nullptr, why);
+    return net_codec::dispatch(c, st().base, type, payload, nullptr, nullptr, why, nullptr,
+                               [type](uint64_t msg) { return entry_answer_too_late(type, msg); });
 }
 
 // The host reserved an object for a request this game already gave up on. Nobody here will use it, so it goes straight back.
@@ -549,6 +564,9 @@ bool dispatch_one(::Ctx* c, const proto::NativeTunnel& pkt) {
             story_drop::granted(object);
             grant.emplace(object.cell);
         }
+        if (pkt.type_hash == L::kMsgHashRespRoom && guest::rd<uint8_t>(msg + L::kRoomRespKind) == L::kRoomKindEnter)
+            return_home::entry_answered(guest::rd<uint32_t>(msg + L::kRoomRespRoom), accepted.value_or(false),
+                                        guest::rd<uint8_t>(msg + L::kRoomRespOthers) != 0);
         if (pkt.type_hash == L::kStrengthResponse) {
             std::lock_guard lock(s.mu);
             if (s.strength_wait.expired) {
@@ -596,7 +614,8 @@ bool dispatch_one(::Ctx* c, const proto::NativeTunnel& pkt) {
         // Narrow TunnelResponseScope: allows ONLY the client-owned online working bag + hotbar cursor, re-arms all pages
         // immediately on entry and exit. own_bag_only says which receivers that is enough for.
         wall::TunnelResponseScope resp_scope;
-        ok = net_codec::dispatch(c, s.base, pkt.type_hash, pkt.payload, before_recv, &res, &why);
+        ok = net_codec::dispatch(c, s.base, pkt.type_hash, pkt.payload, before_recv, &res, &why, nullptr,
+                                 [&](uint64_t msg) { return entry_answer_too_late(pkt.type_hash, msg); });
         if (ok && item_reply) guest::call(c, s.base + L::kItemBarRefresh, 0, 0, 0, 0, 0, guest::scratch(c, 0x200));
         if (!comfort.bytes.empty()) {
             const client::shared::ComfortChange d = client::shared::comfort_changed(comfort, true);

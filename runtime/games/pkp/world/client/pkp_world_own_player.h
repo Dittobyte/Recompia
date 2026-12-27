@@ -53,7 +53,8 @@ bool hazard_active();
 void end_rest(::Ctx* c, uint64_t base, uint64_t own, uint8_t mode);
 // True from the frame after this area's own body got its member index, pad and look: an event may use it from then on.
 bool body_ready();
-enum class HomeArrival : uint8_t { None, Running, Over };   // the game's own return home in this area: it, and not the line-up, places the player
+// The game's own return home in this area: it, and not the line-up, places the player. Late: its event still runs, but is not waited for.
+enum class HomeArrival : uint8_t { None, Running, Late, Over };
 void game_frame(::Ctx* c, bool stage_up, int member, HomeArrival home);   // member: the welcome's slot, -1 before the welcome
 
 }  // namespace nxrt::games::pkp::world::client::own_player
