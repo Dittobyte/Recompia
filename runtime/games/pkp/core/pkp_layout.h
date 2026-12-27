@@ -3291,8 +3291,10 @@ constexpr uint64_t kRowCallbackList = 8, kRowListCount = 8;   // the row callabl
 // (member) -> u32: the 4-byte portrait icon (skin colour index, hair colour index, hair style, hat); the player list skips a player without one.
 constexpr uint64_t kMemberPicture = V300(0x596f5c, 0x532920);
 constexpr uint32_t kMemberPictureFirst = 0x01010101;
-// () -> u32: packs that 4-byte portrait icon from save look slot 0 (kLookRecords + kLookPayload).
+// () -> u32: packs that 4-byte portrait icon from save look slot 0 (kLookRecords + kLookPayload). A colour never chosen (0 in the look) becomes
+// index 0, with which the list draws its default head; that head has kPictureDefaultColor for both colours.
 constexpr uint64_t kMakeMemberPicture = V300(0x59d4e0, 0);
+constexpr uint32_t kPictureDefaultColor = 1;
 constexpr uint64_t kWriterEnd = V300(0x18d0424, 0x178a184);
 constexpr uint64_t kWriterFree = V300(0x18d03d0, 0x178a130);
 // The game's own message registry: a tree of {left +0, right +8, type hash +0x18, factory +0x28}, larger hashes to the right. The factory returns
