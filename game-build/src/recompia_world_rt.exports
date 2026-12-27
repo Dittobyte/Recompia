@@ -10,6 +10,9 @@ pkp_break_shown
 pkp_break_stop
 pkp_break_writer
 pkp_capture_activation
+pkp_cell_asked
+pkp_cell_reason
+pkp_cell_verdict
 pkp_client_ability_credit
 pkp_client_cast_unavailable
 pkp_client_cursor_store

@@ -466,6 +466,7 @@ if(TARGET nxrt_gfx)
         "${_pkp}/world/terminal/pkp_terminal_wall.cpp"
         "${_pkp}/world/terminal/pkp_terminal_weather.cpp"
         "${_pkp}/world/terminal/pkp_terminal_writer_log.cpp"
+        "${_pkp}/world/terminal/pkp_terminal_cell_log.cpp"
         # kept display/apply modules
         "${_pkp}/world/client/pkp_world_apply.cpp"
         "${_pkp}/world/client/pkp_world_logs_reply.cpp"

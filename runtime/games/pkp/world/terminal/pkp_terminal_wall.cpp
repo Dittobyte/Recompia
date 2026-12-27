@@ -22,6 +22,7 @@
 #include "world/terminal/pkp_terminal_activity.h"
 #include "world/terminal/pkp_terminal_album.h"
 #include "world/terminal/pkp_terminal_box.h"
+#include "world/terminal/pkp_terminal_cell_log.h"
 #include "world/terminal/pkp_terminal_challenge_flags.h"
 #include "world/terminal/pkp_terminal_character.h"
 #include "world/terminal/pkp_terminal_daily_finds.h"
@@ -298,6 +299,7 @@ int on_contents_notice(::Ctx* c, uint64_t, void*) {
 
 int on_cell_hit(::Ctx* c, uint64_t, void*) {
     story_notices::cell_hit(c);
+    cell_log::hit(c);
     return 0;
 }
 
@@ -1303,6 +1305,7 @@ void install(HookSet& hooks, uint64_t base, Mode mode) {
     s.mode = mode;
     liquid::install(base);
     writer_log::install(base);
+    cell_log::install(base);
     s.violations.store(0, std::memory_order_relaxed);
     s.logic_violations.store(0, std::memory_order_relaxed);
     s.habitat_tick_skips.store(0, std::memory_order_relaxed);

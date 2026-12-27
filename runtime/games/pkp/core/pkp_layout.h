@@ -2952,6 +2952,8 @@ constexpr uint64_t kTalkGateByteA = V300(0x8bdff48ull, 0x8bba738ull), kTalkGateB
 // kTerrainCandidate(manager, &hit, ...) handles one hit on a cell: hit + 0 is the u16 actor id of who hit. For a hit by any player it posts
 // kAbilityHitObjectNotice and kAbilityHitBlockNotice with the move this machine's own player has selected.
 constexpr uint64_t kTerrainCandidate = V300(0x474d34, 0x4296b4), kTerrainImpact = V300(0x476708, 0x42b188);
+// The rest of a hit, for the log: u8 tool, u16 power, u8 sub kind, u8 kind (HitMove), u8 level.
+constexpr uint64_t kDamageTool = 26, kDamagePower = 28, kDamageSub = 30, kDamageKind = 40, kDamageLevel = 41, kDamageRecordSize = 0x2c;
 constexpr uint16_t kNoVolume = 0xffff;
 // Delayed terrain commands with a validated target in the action slot (201 only).
 constexpr uint64_t kWaterExecution = V300(0x608700, 0x5a1100);

@@ -80,6 +80,9 @@ if lift.version == 300:
     # The feather's Water Gun callback has only been traced in 3.0.0.
     lift.moved.append((0x852018, 0x8521d8, 0x852018))
     EDITED += (0x852018,)
+    # The game's test whether a hit cell can break, for the log only.
+    lift.moved.append((0x452468, 0x452b9c, 0x452468))
+    EDITED += (0x452468,)
 
 # The static terminal target supplies these functions. Never use this archive
 # for the dedicated server, solo executable, or a shared runtime DLL.
@@ -119,6 +122,9 @@ extern "C" void pkp_send_break(const Ctx*);
 extern "C" bool pkp_liquid_begin(const Ctx*);
 extern "C" void pkp_liquid_end(const Ctx*);
 extern "C" bool pkp_break_shown(const Ctx*);
+extern "C" void pkp_cell_asked(const Ctx*);
+extern "C" void pkp_cell_reason(const char*, unsigned);
+extern "C" void pkp_cell_verdict(bool);
 """)
 
 lift.after(0x471900, "x30 = 0x7100471e10ULL;", """
@@ -430,5 +436,19 @@ lift.change(0x229b20, send, """if (leaf) {
     goto L_7100229ff4;
   }
   """ + send)
+
+# Log only: each test the game's question asks, by name, and its answer. A refused hit never becomes a request, so nothing else shows it.
+if lift.version == 300:
+    ask = 0x452468
+    lift.enter(ask, "\n  pkp_cell_asked(c);")
+    lift.after(ask, "x30 = 0x7100452514ULL;", ' if (x0 & 1) pkp_cell_reason("the area is closed", 0);')
+    lift.after(ask, "goto L_7100452638;", ' pkp_cell_reason("the block never breaks", (uint32_t)x8);')
+    lift.after(ask, "goto L_7100452658;", ' pkp_cell_reason("the hit is too weak for the level", (uint32_t)x8);')
+    # The game names why it keeps a cell in a byte of its own.
+    for lr in ("452920", "452ad4", "452954"):
+        lift.after(ask, f"x30 = 0x7100{lr}ULL;", ' if ((uint32_t)x0) pkp_cell_reason("the cell is kept", rd8(x29 - 8));')
+    lift.after(ask, "x30 = 0x7100452b8cULL;", ' if (x0 & 1) pkp_cell_reason("a body is in the cell", 0);')
+    label = "L_7100452b9c:"
+    lift.change(ask, label, label + " pkp_cell_verdict((uint32_t)x25 != 0);\n ")
 
 lift.save()
