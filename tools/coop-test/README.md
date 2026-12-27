@@ -46,6 +46,16 @@ python tools\coop-test\playtest.py --cases '[{"name":"world","kind":"world","are
 | `--out`, `--json`, `--quick` | Save logs, `report.txt`, and `result.json` to a fresh subfolder; print only JSON to stdout; end servers without a final save |
 | `--min-phys-gib`, `--join-timeout`, `--max-seconds` | Preflight free-RAM floor (default `8.0` GiB), bot join timeout (`45` s), and per-server limit (`600` s) |
 
+### Compare two saved runs
+
+Use the same build, seed and case list for both runs. Save one with `--players 1` and another with `--players 2`, each in a fresh output folder. Compare the files offline from the checkout root.
+
+```powershell
+python tools/coop-test/compare_playtests.py work/solo/result.json work/shared/result.json
+```
+
+The report shows time, throughput and peak server memory. It withholds differences when the cases or timing settings differ, a case was retried or a result is incomplete. Matching results alone cannot prove both runs used the same starting world. A single player can run multiple cases in sequence on one server, so this comparison measures overlap when both runs use one area.
+
 ### Prerequisites
 
 - **Game installation & dev runtimes:** An installation with co-op set up (`recompia-server.exe`, `recompia-world.exe`) and developer runtime DLLs built with `NXRT_TESTTOOLS=ON`, `PKP_RT_DLL=ON`, and `PKP_RELEASE=OFF` (install updated DLLs into `--game` via `coop_run.py --runtimes <build folder>` when needed).
