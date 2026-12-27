@@ -217,6 +217,7 @@ constexpr uint16_t kCarriedBlocks = 2048, kCarriedParts = 4096, kCarriedItems = 
 // the model is there, ends the request and fades the body in (kFormSettle(player, requested form)) (verified static).
 constexpr uint64_t kPlayerVtWantedForm = V300(0x378, 0x360), kPlayerVtSetWantedForm = V300(0x380, 0x368), kPlayerVtFormAtOnce = V300(0x388, 0x370), kPlayerVtSetFormAtOnce = V300(0x390, 0x378);
 constexpr uint64_t kFormRebuild = V300(0x320f20, 0x2f2058), kFormSettle = V300(0x321a40, 0x2f2b20);
+constexpr uint64_t kFormRequestWaits = 0x16;   // u8 in the request block: a request is not done yet
 constexpr uint64_t kFormRequestForm = 0x10, kFormRequestMotion = 0x12;   // u16 in the request block (player + kFormRequest)
 constexpr uint64_t kPlayerCharaRef = V300(0x19d0, 0x18b0);                             // -> the character the body plays; 0 while there is none
 constexpr uint64_t kPlayerFormMotion = V300(0x2624ull, 0x2474ull);                           // u16: the change's motion, copied here after the rebuild
@@ -824,6 +825,12 @@ constexpr uint64_t kMinigame = M(0x36e3c28), kMinigameHalves = M(0xe2118), kMini
 constexpr uint64_t kRoomMgr = M(0x36fb930), kRoomSeq = 0x4810, kRoomSeqSize = 0x80;
 constexpr uint64_t kRoomSeqState = 0x60, kRoomSeqAnswer = 0x64, kRoomSeqKey = 0x44, kRoomSeqTimer = 0x6c;
 constexpr uint32_t kRoomSeqIdle = 0x14;
+constexpr uint64_t kRoomSeqSign = 0x70;   // u8: the wait took long, so the loading sign is up; step 6 then waits until it can be taken away
+// Step 6 of an entry waits for a new scan of what stands around the player: kRoomScanStep(scan, w1 0, w2 0) does one step, scan =
+// *(main + kFieldMgr) + kRoomScan + p * kRoomScanSize, u32 + kRoomScanState 0..3, 3 for one frame only, then from 0 again (about 28 steps).
+// In play only the world step calls it. It writes its own scan and nothing else (0xa57d20 and all it calls read, verified static).
+constexpr uint64_t kRoomScanStep = V300(0xa57d20, 0), kRoomScan = V300(0x341710, 0), kRoomScanSize = 0x8c, kRoomScanState = 0x10;
+constexpr uint32_t kRoomScanDone = 3;
 // State 4 of room enter (0xa249c8 in 3.0.0 / 0x95a608 in 2.0.1a; #1297) waits on chunk ready in **(main + kGotChunkMesh) and four
 // load-gate bytes in *(main + kMotionPackMgr) (bytes 0..2 outside 1..32, byte 3 > 4).
 constexpr uint64_t kChunkTableOff = 0x6000030, kChunkReadyOff = 0x600d070, kChunkSlotStride = 0xc040;
@@ -2389,6 +2396,11 @@ constexpr uint64_t kDreamReturnStage = V300(0x75f7c2ull, 0x7416daull);
 // When 0, 0xb3480 uses normal area entrance / 0x6ffb90 safe arrival and 0x24316c skips event 0xeb2.
 constexpr uint64_t kStateArriveHome = V300(0x52ull, 0x38ull);
 constexpr uint64_t kHomeRecord = V300(0xa54360ull, 0xa316a0ull);
+// Without a session 0x25fd40 queues event 0x1070 when the record's u16 +0 is set, else 0xeb2: no home, or one known by its building (+4) only.
+// The home manager *(main + kHomeManager): the stage arrival only works out the place (f32 x, y, z at + kHomePlace); a command in the script
+// of either event (0x4910dc) moves the player there: into the building (u8 + kHomeInBuilding, its room number at + kHomeRoom) or by a warp.
+// The command then waits for the room sequence, for u8 + kHomeRoomsWait == 0, for the ground's mesh and for the player's form request.
+constexpr uint64_t kHomeManager = M(0x36e8020), kHomePlace = 0x50, kHomeRoom = 0x90, kHomeInBuilding = 0x94, kHomeRoomsWait = 0x47;
 // ---- World server H14: crafting result replay (world/client/pkp_world_craft.*, world/server/pkp_world_craft.*) ----
 // kCraftExecute(x0 workbench, w1 recipe_id 1..1499, w2 count, w3 consume, w4 skip_online): runs local craft, updates
 // craft count (R+kCraftCountSave), challenge progress (kChallengeCraft), and reports (kCraftReport).

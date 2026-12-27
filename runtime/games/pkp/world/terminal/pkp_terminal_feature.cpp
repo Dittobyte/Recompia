@@ -62,6 +62,7 @@
 #include "world/terminal/pkp_terminal_item_search.h"
 #include "world/terminal/pkp_terminal_roster.h"
 #include "world/terminal/pkp_terminal_pp.h"
+#include "world/terminal/pkp_terminal_return_home.h"
 #include "world/terminal/pkp_terminal_story_drop.h"
 #include "world/terminal/pkp_terminal_talk.h"
 #include "world/terminal/pkp_terminal_talk_screen.h"
@@ -239,7 +240,7 @@ void game_frame(::Ctx* c) {
     {
         world::terminal::wall::OwnerScope own_scope;
         world::title::game_frame(up);
-        wc::own_player::game_frame(c, up, member, false);
+        wc::own_player::game_frame(c, up, member, world::terminal::return_home::arrival());
         wc::replica::game_frame(c, up, true, member);
         if (ported(Part::Talks)) wc::moments::game_frame(c, up);
         wc::shared::game_frame(c, up, member, world::terminal::wall::apply_pp);

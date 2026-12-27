@@ -21,12 +21,14 @@
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_trip.h"
 #include "world/terminal/pkp_terminal_puppets.h"
+#include "world/terminal/pkp_terminal_return_home.h"
 #include "world/terminal/pkp_terminal_wall.h"
 
 namespace nxrt::games::pkp::world::terminal::frame {
 namespace {
 
 namespace L = layout;
+using client::own_player::HomeArrival;
 using proto::kTag;
 
 constexpr uint64_t kFadeFallbackFrames = 600;   // 10 s safety fallback if StageBringUp bit 0 never sets
@@ -192,6 +194,7 @@ void world_step(::Ctx* c, float dt) {
             waited = run ? 0 : 1;
         }
         if (run) call_f(c, L::kWorldStep, guest::deref(g_base + L::kFieldMgr), dt);
+        else return_home::scan_step(c, g_base);   // a home inside a building needs this one part before the session is there
     }
 }
 
@@ -218,7 +221,8 @@ void part_effects(uint64_t frame) {
 
 // Discard the visitor's stale stage-entry events before the first queue step. The game checks every allocated
 // record for duplicates, even outside the pending list. Clearing only the count blocked a later Return Home (#1591).
-void discard_arrival_events(::Ctx* c) {
+// A return home that ends here keeps its own event (#1517). only_home: that event alone, given up.
+void discard_arrival_events(::Ctx* c, bool only_home = false) {
     const uint64_t queue = guest::deref(guest::deref(g_base + L::kGotEventQueueMgr));
     uint32_t count = 0;
     if (!queue || !guest::read(queue + L::kQueuePending, count) || !count || count > L::kQueuePendingMax) return;
@@ -231,6 +235,8 @@ void discard_arrival_events(::Ctx* c) {
                 guest::rd<uint8_t>(node + L::kQueueNodeStarted) || node == guest::deref(queue + L::kQueueChain)) continue;
             const uint64_t record = guest::deref(node + L::kQueueNodeRec);
             const unsigned event = record ? guest::rd<uint16_t>(record + L::kQueueRecId) : 0;
+            const bool home = return_home::is_event(event);
+            if (only_home ? !home : home && return_home::arrival() == HomeArrival::Running) continue;
             guest::call(c, g_base + L::kQueueDisposeRoot, node);
             guest::call(c, g_base + L::kQueueRemovePending, queue + L::kQueuePending, i);
             NXLOG_I(kTag, "zero-up frame: discarded arrival event %u, record now %u, pending %u", event,
@@ -239,6 +245,7 @@ void discard_arrival_events(::Ctx* c) {
     } else {
         guest::wr<uint32_t>(queue + L::kQueuePending, 0);
     }
+    if (only_home || return_home::arrival() == HomeArrival::Running) return;   // the kept event holds the player until it is over
     // Ask the game's queue step to release the hold once the lane is empty.
     if constexpr (L::kQueueAskLook != 0) guest::call(c, g_base + L::kQueueAskLook, queue, 0);
 }
@@ -294,6 +301,7 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
     if (const uint32_t loads = world::trip::area_loads(); loads != g_frame_loads) {   // each area starts its own count
         g_frame_loads = loads;
         g_home_event = 0;
+        return_home::reset();
         g_zero_frames.store(0, std::memory_order_relaxed);
     }
     const uint64_t n = g_zero_frames.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -426,7 +434,12 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
     call_f(c, L::kRoomManagerTick, guest::deref(g_base + L::kRoomManager), dt);
     // 11. A1: Lift black fade curtain ONCE after StageBringUp (0xb93fc) finishes sky/env init (flags bit 0), avoiding white-void exposure.
     // Never re-lift after g_fade_lifted is true so intentional cutscene / gate / home / travel fade-outs are not aborted.
-    if (!g_fade_lifted && world::trip::phase(g_base) >= L::kTripRecordReady) {
+    const bool arriving = !g_fade_lifted && world::trip::phase(g_base) >= L::kTripRecordReady;
+    if (n == 1 && arriving) return_home::first_frame(g_base);
+    else if (n == 1) NXLOG_W(kTag, "zero-up frame: the arrival's own events are left as they are (picture lifted %d, travel phase %u)", g_fade_lifted ? 1 : 0,
+                             world::trip::phase(g_base));
+    // A return home keeps the picture black and the player held, as in the game's own loader: its event, or the end of it, lets go of both.
+    if (arriving && return_home::arrival() != HomeArrival::Running) {
         const bool sbu_ready = !sbu || !guest::ok(sbu + L::kSbuFlagsOff + 4, 4) ||
                                ((guest::rd<uint32_t>(sbu + L::kSbuFlagsOff) & 1u) != 0);
         const bool out = guest::call(c, g_base + L::kFadeIsOut, 0) != 0;
@@ -455,15 +468,22 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
                 if (f & L::kInputLockBit) guest::wr<uint8_t>(own + L::kInputLock, static_cast<uint8_t>(f & ~L::kInputLockBit));
             }
         }
-        if (n == 1) discard_arrival_events(c);
     }
+    if (n == 1 && arriving) discard_arrival_events(c);
     // 12. A1: The game's event queue step, every frame as in the game: it starts a waiting moment (e.g. RecipeLearned, DexRegistered) and
     // lets go the player whom leaving a room holds until the queue has been looked at, also when nothing waits. The slot-0 runner is
     // ticked only while a moment is pending or active, so its native animation + UI popup plays and releases the player cleanly.
     {
         const uint64_t evq = guest::deref(g_base + L::kEventQueue);
         const uint64_t r0 = guest::deref(g_base + L::kEventRunners);
-        if (evq && r0 && guest::ok(evq + L::kEventQueueSlot0Count, 4) && guest::ok(r0 + L::kRunnerNext, 4)) {
+        using return_home::Turn;
+        const bool there = evq && r0 && guest::ok(evq + L::kEventQueueSlot0Count, 4) && guest::ok(r0 + L::kRunnerEvent, 2);
+        const Turn turn = there ? return_home::turn(g_base, evq, r0) : Turn::Wait;
+        if (turn == Turn::GaveUp) discard_arrival_events(c, true);
+        // An event dropped with the arrival may have held the player as well: the queue step of this frame lets go.
+        if constexpr (L::kQueueAskLook != 0)
+            if (turn == Turn::Ended || turn == Turn::GaveUp) guest::call(c, g_base + L::kQueueAskLook, evq, 0);
+        if (turn != Turn::Wait) {
             const uint32_t pending = guest::rd<uint32_t>(evq + L::kEventQueueSlot0Count);
             const uint32_t rnow = guest::rd<uint32_t>(r0 + L::kRunnerNow);
             const uint32_t rnext = guest::rd<uint32_t>(r0 + L::kRunnerNext);
@@ -487,6 +507,7 @@ int on_zero_up_frame(::Ctx* c, uint64_t addr, void*) {
                 g_home_event = home;
             }
         }
+        return_home::watch(c, g_base);
     }
 
     if (addr == g_base + L::kFrameInWorld) tick_script_archive(c, gm, n);
@@ -569,6 +590,7 @@ bool stage_ready(uint64_t base) {
 
 void install(HookSet& hooks, uint64_t base) {
     g_base = base;
+    return_home::reset();
     g_zero_frames.store(0, std::memory_order_relaxed);
     g_fade_lifted = false;
     g_fade_wait_logged = false;
@@ -593,6 +615,7 @@ void remove() {
         NXLOG_I(kTag, "zero-up frame: removed (%llu frames run)",
                 static_cast<unsigned long long>(g_zero_frames.load(std::memory_order_relaxed)));
     g_base = 0;
+    return_home::reset();
     g_fade_lifted = false;
     g_fade_wait_logged = false;
     g_drops_logged = false;
