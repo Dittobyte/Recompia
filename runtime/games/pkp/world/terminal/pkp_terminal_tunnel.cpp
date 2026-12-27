@@ -913,6 +913,17 @@ bool take_session_end(std::string* why) {
 }
 
 bool active() { return tunnel_session::active(); }
+bool can_send() {
+    State& s = st();
+    if (!s.base || !tunnel_session::active()) return false;
+    std::lock_guard<std::mutex> lk(s.mu);
+    return s.may_send_locked() && s.out.size() < kMaxOutgoing;
+}
+uint32_t last_sent() {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    return s.tx_seq;
+}
 bool dispatching() { return g_dispatching; }
 
 }  // namespace nxrt::games::pkp::world::terminal::tunnel

@@ -51,6 +51,9 @@ bool take_session_end(std::string* why);
 
 // True while this client is running in native-visitor tunnel mode.
 bool active();
+// Game thread. Whether a message of the game would be queued now, and the number of the last one that was: the game's own senders do not say.
+bool can_send();
+uint32_t last_sent();
 // True on the game thread only while dispatching an inbound server response.
 bool dispatching();
 

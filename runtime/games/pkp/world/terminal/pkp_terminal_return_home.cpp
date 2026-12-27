@@ -13,6 +13,7 @@
 #include "world/shared/pkp_world_net_codec.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/terminal/pkp_terminal_activity.h"
+#include "world/terminal/pkp_terminal_tunnel.h"
 #include "world/terminal/pkp_terminal_tunnel_session.h"
 
 namespace nxrt::games::pkp::world::terminal::return_home {
@@ -30,6 +31,7 @@ struct State {
     double since_s = 0, ready_s = 0;        // ready_s 0: the own body is not ready yet
     double free_s = 0;                      // Late: since when no window of the event has been up
     bool entry_settled = false;             // the session is open and what this arrival entered without it has been told, or there was nothing
+    uint32_t entry_refused = 0;             // times it was not taken
     uint32_t entry_room = 0;                // the room asked for, until its answer
     double entry_s = 0;
     unsigned scan_steps = 0, scans = 0;     // the bridge below: steps taken, scans finished
@@ -215,27 +217,38 @@ void tell_entry(::Ctx* c, uint64_t base) {
                     t - g.entry_s);
             g.entry_room = 0;
         }
-        if (g.entry_settled || g.since_s == 0) return;   // no return home brought the player here
-        g.entry_settled = true;                          // entries from this frame on are asked for by the game itself
+        // No return home brought the player here, or the tunnel takes nothing yet: then a leaving does not go out either, and the next frame
+        // asks again. Once settled, the game itself asks for every entry.
+        if (g.entry_settled || g.since_s == 0 || !tunnel::can_send()) return;
         const uint64_t world = guest::deref(base + L::kWorld), home = guest::deref(base + L::kHomeManager);
         const uint32_t step = room_step(base), inside = peek<uint32_t>(world ? world + L::kRoomInside : 0);
         const bool entering = step < L::kRoomSeqLeaving, leaving = !entering && step < L::kRoomSeqIdle;
         const uint32_t room = entering ? peek<uint32_t>(home ? home + L::kHomeRoom : 0) : leaving ? 0 : inside;
         if (!room || room > L::kRoomCountRooms) {
+            g.entry_settled = true;
             NXLOG_I(kTag, "return home: no entry to tell the server (room %u, step %d)", inside, int(step));
             return;
         }
         net_codec::Message ask(c, base, L::kMsgHashReqRoom);
         if (!ask) {
+            g.entry_settled = true;
             NXLOG_W(kTag, "return home: the entry into room %u could not be told to the server: no such message", room);
             return;
         }
         ask.enter_room(room, tunnel_session::member());
+        const uint32_t before = tunnel::last_sent();
+        guest::call(c, base + L::kSendToHost, ask.ptr(), 0, 0, 0, 0, guest::scratch(c, 0x400));
+        const uint32_t seq = tunnel::last_sent();
+        if (seq == before) {
+            if (g.entry_refused++ == 0)
+                NXLOG_W(kTag, "return home: the entry into room %u did not go out, asked again with the next frame", room);
+            return;
+        }
+        g.entry_settled = true;
         g.entry_room = room;
         g.entry_s = t;
-        NXLOG_I(kTag, "return home: the entry into room %u was made before the session: told to the server now (seat %u, step %d)", room,
-                unsigned(tunnel_session::member()), int(step));
-        guest::call(c, base + L::kSendToHost, ask.ptr(), 0, 0, 0, 0, guest::scratch(c, 0x400));
+        NXLOG_I(kTag, "return home: the entry into room %u was made before the session: told to the server now (request %u, seat %u, step %d, %u tries "
+                      "before)", room, seq, unsigned(tunnel_session::member()), int(step), g.entry_refused);
     }
 }
 
