@@ -486,7 +486,7 @@ bool own_bag_only(uint32_t type, uint32_t item_kind) {
 }
 
 // The record number of the creature an ownership answer names, found as its receiver finds it (layout::kOwnershipResponse). kCharaCount: none.
-uint32_t answered_chara(::Ctx* c, uint64_t base, uint64_t msg) {
+uint32_t answered_chara(::Ctx* c, uint64_t base, uint64_t msg, uint32_t* second) {
     if constexpr (L::kCreatureDataChara == 0) return L::kCharaCount;
     const uint64_t pm = players::manager(base);
     const uint64_t body = pm ? guest::call(c, base + L::kActorFind, pm, msg + L::kOwnershipCreature, 0, 0, 0, guest::scratch(c)) : 0;
@@ -496,6 +496,7 @@ uint32_t answered_chara(::Ctx* c, uint64_t base, uint64_t msg) {
     const uint64_t data = guest::call(c, get, body, 0, 0, 0, 0, guest::scratch(c));
     uint32_t chara = L::kCharaCount;
     if (!data || !guest::read(data + L::kCreatureDataChara, chara)) return L::kCharaCount;
+    guest::read(data + L::kCreatureDataSecond, *second);
     return std::min(chara, L::kCharaCount);
 }
 
@@ -555,7 +556,8 @@ bool dispatch_one(::Ctx* c, const proto::NativeTunnel& pkt) {
     std::optional<story_notices::Grant> grant;   // the object this player asked for: the receiver may run its use
     std::optional<cells::ReceiveGate> gate;   // as in the game's own receive pump: what a receiver applies is not sent back
     client::shared::ComfortKept comfort;   // the record an ownership answer's receiver rewrites, as the field stream left it
-    uint8_t places[4] = {};                // and the places that answer carries, per comfort list
+    uint32_t second = ~0u;                 // the other number that receiver writes by
+    uint8_t carried[12] = {};              // and how much that answer carries (layout::kOwnershipPlaces)
     auto before_recv = [&](uint64_t msg, std::string* why) -> bool {
         accepted = net_codec::reply_accepted(pkt.type_hash, msg);
         if ((pkt.type_hash == L::kMsgHashRespGimmick || pkt.type_hash == L::kMsgHashRespGimmickLarge) && accepted.value_or(false)) {
@@ -592,14 +594,14 @@ bool dispatch_one(::Ctx* c, const proto::NativeTunnel& pkt) {
             gate.emplace(s.base);
         }
         // Bridge (#1539). The receiver rewrites the named creature's comfort record in the visitor's copy from the answer, which carries at
-        // most ten places in all four lists together. The record comes from the field stream, which never sends unchanged bytes again, so
+        // most ten places of each kind. The record comes from the field stream, which never sends unchanged bytes again, so
         // a shorter or older copy would stay. The receiver also does work this player needs, so it is not skipped: the stream's bytes are
         // kept here and put back after it.
         if (pkt.type_hash == L::kOwnershipResponse) {
-            const uint32_t chara = answered_chara(c, s.base, msg);
+            const uint32_t chara = answered_chara(c, s.base, msg, &second);
             if (chara < L::kCharaCount) {
-                comfort = client::shared::keep_comfort(chara, 1);
-                guest::read(msg + L::kOwnershipPlaces, places, sizeof places);
+                comfort = client::shared::keep_comfort(chara);
+                guest::read(msg + L::kOwnershipPlaces, carried, sizeof carried);
             } else {
                 NXLOG_I(kTag, "terminal tunnel: ownership answer seq=%u names no creature with a record here: nothing kept", pkt.seq);
             }
@@ -618,13 +620,16 @@ bool dispatch_one(::Ctx* c, const proto::NativeTunnel& pkt) {
                                  [&](uint64_t msg) { return entry_answer_too_late(pkt.type_hash, msg); });
         if (ok && item_reply) guest::call(c, s.base + L::kItemBarRefresh, 0, 0, 0, 0, 0, guest::scratch(c, 0x200));
         if (!comfort.bytes.empty()) {
-            const client::shared::ComfortChange d = client::shared::comfort_changed(comfort, true);
+            const client::shared::ComfortChange d = client::shared::put_back_comfort(comfort);
             static uint32_t answers = 0;
             if (const uint32_t n = ++answers; d.bytes || n <= 100 || n % 100 == 0)
-                NXLOG_I(kTag, "terminal tunnel: ownership answer seq=%u creature %u carries %u+%u+%u+%u comfort places: its receiver changed %zu "
-                              "bytes of the visitor's record (first +0x%x)%s, answer %u",
-                        pkt.seq, comfort.first, unsigned(places[0]), unsigned(places[1]), unsigned(places[2]), unsigned(places[3]), d.bytes,
-                        d.offset, d.bytes ? ", the field stream's put back" : "", n);
+                NXLOG_I(kTag, "terminal tunnel: ownership answer seq=%u creature %u (second number %d%s) carries Exist %u+%u+%u+%u, Use %u+%u+%u+%u, "
+                              "third list %u+%u+%u+%u: its receiver changed %zu bytes of creature %u's record in the visitor's copy (first +0x%x)%s, "
+                              "answer %u",
+                        pkt.seq, comfort.chara, int(second), second == comfort.chara ? "" : ", ANOTHER ONE", unsigned(carried[0]),
+                        unsigned(carried[1]), unsigned(carried[2]), unsigned(carried[3]), unsigned(carried[4]), unsigned(carried[5]),
+                        unsigned(carried[6]), unsigned(carried[7]), unsigned(carried[8]), unsigned(carried[9]), unsigned(carried[10]),
+                        unsigned(carried[11]), d.bytes, comfort.chara, d.offset, d.bytes ? ", the field stream's put back" : "", n);
         }
         grant.reset();
         gate.reset();

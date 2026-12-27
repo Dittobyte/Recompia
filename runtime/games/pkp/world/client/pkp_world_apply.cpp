@@ -19,7 +19,6 @@
 #include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_drops.h"
 #include "world/shared/pkp_world_placing.h"
-#include "world/client/pkp_world_shared.h"
 
 namespace nxrt::games::pkp::world::client::apply {
 namespace {
@@ -131,8 +130,6 @@ bool apply_cells(::Ctx* c, const std::vector<proto::CellRow>& rows, bool again =
     const uint64_t w = cells::world(g_base);
     bool taken = true;
     size_t fills = 0;
-    // A cell applied here runs the game's part bookkeeping. Comfort records it changes in the visitor's copy are only logged (#1539).
-    const shared::ComfortKept comfort = shared::keep_comfort(0, L::kCharaCount);
     for (const proto::CellRow& r : rows) {
         if (r.revision < cell_revision(r.word)) continue;
         if (!again) {
@@ -248,13 +245,6 @@ bool apply_cells(::Ctx* c, const std::vector<proto::CellRow>& rows, bool again =
     if (fills)
         NXLOG_I(kTag, "apply: %zu cells of %zu are filled by a part that stands elsewhere and is not here yet: waiting for it (%zu refused parts kept)",
                 fills, rows.size(), g_refused.size());
-    if (const shared::ComfortChange d = shared::comfort_changed(comfort, false); d.bytes) {
-        static uint32_t changes = 0;
-        if (const uint32_t n = ++changes; n <= 40 || n % 100 == 0)
-            NXLOG_W(kTag, "apply: %zu cell rows (first %d,%d,%d) changed %zu comfort bytes of %u creature(s) in the visitor's copy, first creature %u "
-                          "+0x%x, number %u",
-                    rows.size(), rows.front().x(), rows.front().y(), rows.front().z(), d.bytes, d.records, d.chara, d.offset, n);
-    }
     return taken;
 }
 

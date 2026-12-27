@@ -1914,13 +1914,15 @@ constexpr uint32_t kContestRows = V300(0x258f30, 0), kContestRowSize = V300(0x10
 constexpr uint32_t kComfortOwn = 0xa2150u, kComfortSize = 0x610u;
 constexpr uint32_t kComfortEnd = kComfortOwn + kCharaCount * kComfortSize;
 constexpr uint32_t kComfortHostCopy = V300(0x1535028u, 0x1564d58u);
-// RequestCharacterOwnership_Response: + kOwnershipCreature the creature's id, + kOwnershipPlaces u8 the places it carries of each of the four
-// comfort lists. Its receiver rewrites that creature's comfort record in a visitor's copy. The creature's record number: the body the id names
-// (kActorFind), a class whose vt + kActorVtHasCreatureData says so, then u32 + kCreatureDataChara of what vt + kActorVtCreatureData returns.
+// RequestCharacterOwnership_Response: + kOwnershipCreature the creature's id, + kOwnershipPlaces u8[3][4] how much it carries per comfort
+// group: places of the "Exist" list, places of the "Use" list, and entries of a third list of u16 numbers (their meaning is not established).
+// Its receiver rewrites that creature's comfort record in a visitor's copy. The creature's record number: the body the id names (kActorFind),
+// a class whose vt + kActorVtHasCreatureData says so, then u32 + kCreatureDataChara of what vt + kActorVtCreatureData returns. The receiver's
+// last write goes by a second number there, u32 + kCreatureDataSecond.
 constexpr uint32_t kOwnershipResponse = 0x06eea045u;
 constexpr uint64_t kOwnershipCreature = V300(0x44, 0), kOwnershipPlaces = V300(0x112, 0);
 constexpr uint64_t kActorVtHasCreatureData = V300(0x1d8, 0), kActorVtCreatureData = V300(0x420, 0);
-constexpr uint64_t kCreatureDataChara = V300(0x32a8, 0);
+constexpr uint64_t kCreatureDataChara = V300(0x32a8, 0), kCreatureDataSecond = V300(0x3634, 0);
 inline constexpr SharedRegion kSharedRegions[] = {
     {kFriendOwn, kFriendOwn + kFriendCount * kFriendSize, "friendship (one record per creature)", true},
 #if PKP_GAME_BUILD == 300
