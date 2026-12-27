@@ -748,6 +748,8 @@ void start(::Ctx* c, const Ask& ask, bool up) {
             NXLOG_I(kTag, "talks: ask %u is craft-station inspect (param 0x%x)", in.seq, in.swap_items[0] & 0xffffu);
         else if (in.swap == proto::Intent::kTalkWornTake)
             NXLOG_I(kTag, "talks: ask %u is take back worn items", in.seq);
+        else if (in.swap == proto::Intent::kTalkPlateFood)
+            NXLOG_I(kTag, "talks: ask %u is food 0x%x on a plate", in.seq, in.swap_items[0]);
         else if (in.swap)
             NXLOG_I(kTag, "talks: ask %u is swap %u at its stand: item 0x%x x%u for item 0x%x x%u", in.seq, in.swap, in.swap_items[0], in.swap_items[1],
                     in.swap_items[2], in.swap_items[3]);
@@ -772,7 +774,10 @@ void start(::Ctx* c, const Ask& ask, bool up) {
         if (const std::string no = doll_refusal(actor != 0, in.swap_items[0] & 0xffffu); !no.empty()) return refuse(slot, in, no);
     if (in.swap == proto::Intent::kTalkWornTake && !L::kWornTakeStart)
         return refuse(slot, in, "this game version has no worn-item take");
-    if (in.swap && in.swap != proto::Intent::kTalkCraftInspect && in.swap != proto::Intent::kTalkWornTake && !L::kSwapStart)
+    if (in.swap == proto::Intent::kTalkPlateFood && !L::kPlateFoodStart)
+        return refuse(slot, in, "this game version has no food on plates");
+    if (in.swap && in.swap != proto::Intent::kTalkCraftInspect && in.swap != proto::Intent::kTalkWornTake &&
+        in.swap != proto::Intent::kTalkPlateFood && !L::kSwapStart)
         return refuse(slot, in, "this game version has no swaps");
     Talk t;
     t.id = ++g_ids;
@@ -810,6 +815,11 @@ void start(::Ctx* c, const Ask& ask, bool up) {
         }
         if (in.swap == proto::Intent::kTalkWornTake) {   // 3.0.0: take back worn accessories from a creature
             guest::call_n<2>(c, g_base + L::kWornTakeStart, {kLane, sp + 0x10}, sp);
+            said = !g_talk->queued.empty();
+            return;
+        }
+        if (in.swap == proto::Intent::kTalkPlateFood) {   // 3.0.0: the plate's own start; it picks the creature itself
+            guest::call_n<2>(c, g_base + L::kPlateFoodStart, {kLane, in.swap_items[0]}, sp);
             said = !g_talk->queued.empty();
             return;
         }

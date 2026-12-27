@@ -492,6 +492,7 @@ struct Intent {
     uint32_t swap_items[4] = {};         // Talk with swap (1..14): wanted/count/given/count; with kTalkCraftInspect: [0] = doll/item param
     static constexpr uint8_t kTalkWornTake = 0xfe;
     static constexpr uint8_t kTalkCraftInspect = 0xff;
+    static constexpr uint8_t kTalkPlateFood = 0xfd;   // swap: the talk about food on a plate, swap_items[0] = the food
     uint32_t menu[4] = {};               // Buy, Claim, Container: the call's value arguments (see IntentType)
     std::vector<BagSlot> slots;          // Container: the container's slots after the move (at most kMaxContainerSlots)
 };

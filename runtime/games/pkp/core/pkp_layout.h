@@ -1734,6 +1734,10 @@ constexpr uint16_t kDrifloonChara = 0x7f;   // data id 0x7b + kSpawnCharaBias, t
 // queues kWornTakeEvent (0x1575) directly via kEventQueueEnqueue, bypassing kTalkStart.
 constexpr uint64_t kWornTakeStart = V300(0x348b00, 0);
 constexpr uint16_t kWornTakeEvent = V300(0x1575u, 0u);
+// 3.0.0: a creature notices food on a plate. The plate's own step finds its player near and calls kPlateFoodStart(w0 lane, w1 the item),
+// which picks the creature and queues one of kPlateFoodEvents, the item at record +kQueueRecItem. Its end fulfils the creature's request.
+constexpr uint64_t kPlateFoodStart = V300(0x4b2e80, 0), kQueueRecItem = V300(0x1fc, 0);
+constexpr uint16_t kPlateFoodEvents[] = {0xf77, 0x9c1, 0x9bd};
 constexpr uint64_t kTalkStart = M(0x348880), kTalkStartFromPress = M(0x344060), kTalkCtxGot = M(0x35fb140);
 constexpr uint64_t kTalkedNotice = M(0x147c6c), kGameContents = V300(0xf8ull, 0xd8ull);
 // The press handler kPressHandler(component, player) (static, 0x31347c): it returns 0 at once while the player moves (player +

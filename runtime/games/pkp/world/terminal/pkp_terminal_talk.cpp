@@ -812,6 +812,7 @@ struct Inspect {
     double since_s = 0;   // 0: none
 };
 Inspect g_inspect;
+Inspect g_plate;   // the talk about food on a plate, until the talk line is free
 constexpr double kInspectSeconds = 120.0;
 
 void send_ask(uint64_t base, uint16_t actor, proto::Intent in) {
@@ -891,6 +892,14 @@ void ask_worn_take(uint64_t base, uint16_t actor) {
     send_ask(base, actor, in);
 }
 
+void ask_plate_food(uint16_t actor, uint32_t item) {
+    proto::Intent in;
+    in.swap = proto::Intent::kTalkPlateFood;
+    in.swap_items[0] = item;
+    NXLOG_I(kTag, "talk: creature actor 0x%x noticed the food 0x%x on a plate%s", actor, item, g_plate.since_s ? "; it replaces the one that waited" : "");
+    g_plate = {in, actor, now_s()};
+}
+
 void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
     if (!c || !base) return;
     std::string why;
@@ -900,13 +909,21 @@ void game_frame(::Ctx* c, uint64_t base, bool stage_up) {
     }
     if (why.empty() && !stage_up && (g_talk || g_ask_s || g_held_body || g_hud_until)) why = "the area went away";
     if (!why.empty() && (g_talk || g_ask_s || g_window || g_held_body || g_hud_until)) finish(c, base, stage_up, why.c_str());
-    if (!stage_up || !why.empty()) g_inspect = {};
+    if (!stage_up || !why.empty()) g_inspect = g_plate = {};
     if (!stage_up) return;
     if (g_inspect.since_s && now_s() - g_inspect.since_s > kInspectSeconds) {
         NXLOG_W(kTag, "talk: the tutorial before the question at actor 0x%x is open for %.0f s: the question is dropped", g_inspect.actor, kInspectSeconds);
         g_inspect = {};
     } else if (g_inspect.since_s && !lane_busy(base)) {
         const Inspect next = std::exchange(g_inspect, {});
+        send_ask(base, next.actor, next.in);
+    }
+    if (g_plate.since_s && now_s() - g_plate.since_s > kInspectSeconds) {
+        NXLOG_W(kTag, "talk: the talk line was not free for %.0f s: the talk about food 0x%x on a plate is dropped, put the food there again", kInspectSeconds,
+                g_plate.in.swap_items[0]);
+        g_plate = {};
+    } else if (g_plate.since_s && !g_talk && !g_ask_s && !g_line_busy.load(std::memory_order_relaxed) && !lane_busy(base)) {
+        const Inspect next = std::exchange(g_plate, {});
         send_ask(base, next.actor, next.in);
     }
     if (g_ask_s && now_s() - g_ask_s > kAskSeconds) {
