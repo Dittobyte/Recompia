@@ -2860,11 +2860,9 @@ constexpr uint64_t kToolShapeFrame = V300(0x80, 0x80), kVolumeMaskFrame = V300(6
 constexpr uint64_t kDamageFlags = V300(4, 4), kDamageCell = V300(12, 12);
 constexpr uint64_t kToolShapeSite = M(0x75cd50);
 constexpr uint64_t kVolumeEnabled = V300(0x12, 0x12);
-constexpr uint64_t kImpactBlockReturn = V300(0x4773d4, 0x42be54), kImpactDropReturn = V300(0x47795c, 0x42c3dc);
+constexpr uint64_t kImpactDropReturn = V300(0x47795c, 0x42c3dc);
 // The break owner's own part removal (the call of kPartRemove inside 0x17f818's part arm): the removal returns to this address.
 constexpr uint64_t kBreakCorePartRemoveReturn = V300(0x193d3c, 0x17f9d8);
-// The break owner's call of the cell writer returns to the first; the call of the break owner inside kImpactBlockReturn's callee to the second.
-constexpr uint64_t kBreakCoreWriterReturn = V300(0x194148, 0x17fddc), kBreakScratchReturn = V300(0xa99d84, 0x9c0924);
 constexpr uint64_t kCutImpactReturn = V300(0x4772ac, 0x42bd2c), kCutLeafReturn = V300(0x4783cc, 0x42cc0c);
 constexpr uint64_t kCutScratchReturn = V300(0xa9aaf4, 0x9c1694), kRemovePartsOnlineReturn = V300(0x149fc8, 0x137868);
 constexpr uint64_t kRemovePartsMessage = 88, kRemovePartsSize = 0x50;
@@ -2881,8 +2879,7 @@ constexpr uint64_t kChangeBlockHostBefore = V300(0x5ae618, 0x549db8), kChangeBlo
 constexpr uint64_t kChangeBlockMemberResult = V300(0x5aea68, 0x54a208), kChangeBlockMember = V300(0x4a, 0x48);
 constexpr uint64_t kChangeBlockAux = 0x56;
 // The visitor's own native terrain edit from the pending ability worker (201 only). The worker calls the shared terrain edit at
-// kPendingEditCall; that function calls the writer at kTerrainEditWriterCall with its descriptor kTerrainEditDescriptor below its frame
-// and the worker's actor spilled at kTerrainEditActorSave above it. The writer's frame is kChangeBlockWriterFrame below its entry SP,
+// kPendingEditCall; that function calls the writer at kTerrainEditWriterCall. The writer's frame is kChangeBlockWriterFrame below its entry SP,
 // the completed message kChangeBlockMessage below that frame, and the online query inside it returns to kChangeBlockOnlineReturn.
 // The shared terrain edit itself.
 constexpr uint64_t kTerrainEdit = V300(0x190680, 0x17c520);
@@ -2894,11 +2891,8 @@ constexpr uint16_t kTerrainEditWaterFlag = 8;
 constexpr uint64_t kTerrainEditPartReturn = V300(0x190d34, 0x17cb90);
 // Its other arm calls the break owner instead of the writer; that call returns to kTerrainEditBreakReturn.
 constexpr uint64_t kTerrainEditBreakReturn = V300(0x190888, 0x17c838);
-// Water on a relic that a first hit has loosened breaks its block through the break owner, which returns here (3.0.0 only).
-constexpr uint64_t kRelicBreakReturn = V300(0xa4a350, 0);
 constexpr uint64_t kPendingEditCall = V300(0x74d770, 0x6cb5b0), kPendingEditReturn = V300(0x74d774, 0x6cb5b4);
-constexpr uint64_t kTerrainEditWriterCall = V300(0x1908a8, 0x17c858), kTerrainEditWriterReturn = V300(0x1908ac, 0x17c85c);
-constexpr uint64_t kTerrainEditDescriptor = 40, kTerrainEditActorSave = 72;
+constexpr uint64_t kTerrainEditWriterCall = V300(0x1908a8, 0x17c858);
 constexpr uint16_t kTerrainEditFlags = 1;   // descriptor flags of a null-descriptor operation 3 edit
 // The rest of that native default descriptor (the shared terrain edit's null-descriptor build, verified static in the 2.0.1a lift, not yet
 // runtime-observed): f32 delay at +0 is -1.0, +4..+13 and the last bytes are zero, +kEditDescriptorFill u32 and the member byte are 0xff.
@@ -2912,9 +2906,6 @@ static_assert(kEditDescriptorMember == kChangeBlockMember - kChangeBlockDescript
 constexpr uint64_t kChangeBlockWriterFrame = 96, kChangeBlockMessage = 0xa8;
 // The registers the cell writer keeps the descriptor and the block it is asked for in, from its online question to the send.
 constexpr unsigned kWriterDescriptorReg = V300(26u, 27u), kWriterDesiredReg = 24;
-// The break owner's descriptor below its own frame, and the low flag bits it always has.
-constexpr uint64_t kBreakCoreDescriptor = 96;
-constexpr uint16_t kBreakCoreFlagMask = 0xf, kBreakCoreFlags = 0xb;
 // Descriptor flag of a block broken by a player under water: the block asked for is the liquid around it (0: there is none), not empty.
 constexpr uint16_t kBreakUnderWaterFlag = 0x800;
 constexpr uint64_t kChangeBlockSendDone = V300(0x14c180, 0x13995c);
@@ -2961,13 +2952,7 @@ constexpr uint64_t kTimelineTarget = V300(84, 84);
 constexpr uint64_t kWaterObjectLookup = V300(0x39e1f8, 0x369998), kWaterObjectType = V300(0x39e20c, 0x3699ac);
 constexpr uint64_t kWaterObjectGate = V300(0x39e218, 0x3699b8), kWaterObjectCall = V300(0x39e230, 0x3699d0);
 constexpr uint64_t kWaterObjectDone = V300(0x39e234, 0x3699d4), kWaterAnchorStack = 176;
-// Water Gun's execution calls its world worker, which returns to kWaterWorkerReturn. The worker's frame record holds that return at +8 and
-// the execution's actor (its saved x19) at kWaterWorkerActorSave. The worker calls the shared terrain edit (operation 2, its own
-// descriptor) from kWaterEditReturns. The edit's operation-2 tail calls the part activation from kPartActivateTailReturn (201 only).
-constexpr uint64_t kWaterWorkerReturn = V300(0x608790, 0x5a1190), kWaterWorkerActorSave = V300(88, 88);
-constexpr uint64_t kWaterEditReturns[] = {
-    V300(0x39e4cc, 0x369c6c), V300(0x39e5ac, 0x369d4c), V300(0x39e68c, 0x369e2c), V300(0x39e770, 0x369f10), V300(0x39e8e4, 0x36a084), V300(0x39ef64, 0x36a704),
-};
+// The operation-2 tail of the shared terrain edit calls the part activation from kPartActivateTailReturn (201 only).
 constexpr uint64_t kPartActivateTailReturn = V300(0x209314, 0x1f2a14);
 constexpr uint64_t kLeafExecution = V300(0x604ac0, 0x59d4c0);
 constexpr uint64_t kAbilityUseSave = M(0x328880);

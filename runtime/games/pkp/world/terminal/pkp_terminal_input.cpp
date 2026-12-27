@@ -458,10 +458,7 @@ extern "C" void pkp_send_break(const ::Ctx* c) {
     if (shown(built, &n))
         NXLOG_I(kTag, "block edit: the game sends one (time %llu): cell=%08x old=%u desired=%u message %s", static_cast<unsigned long long>(n), cell,
                 readable ? unsigned(guest::rd<uint16_t>(message + L::kChangeBlockOld)) : 0u, unsigned(desired), readable ? "in place" : "NOT WHERE EXPECTED");
-    const char* why = !readable                                                     ? "message not where expected"
-                      : guest::deref(fp + 8) != s.base + L::kBreakCoreWriterReturn ? "not from the break owner"
-                      : !hits::breaks_block(message)                                ? "not a break"
-                                                                                    : nullptr;
+    const char* why = readable ? nullptr : "message not where expected";
     if (!why) {
         const uint32_t cast = wall::visitor_break_cast(c);
         if (route_terrain(c, message, cast, L::kBrickBreakAbility)) {
@@ -913,7 +910,8 @@ uint32_t begin_break_impact(uint64_t record) {
     if (cuts && (!cut || !s.terrain_ready())) return 0;
     if (const char* why = break_refusal_locked(s, owner, cut)) {
         note_refused_locked(s, true, why);
-        return 0;
+        // The game has decided this hit. Without its swing's number it asks for its block by itself, like every other hit of the own player.
+        return s.terrain_enabled && !cut ? begin_contact_locked(s, record, owner, kind) : 0;
     }
     ++s.stats.impacts;
     s.stats.last_event_ns = qpc::now_ns();

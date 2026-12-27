@@ -379,7 +379,11 @@ lift.change(0x190680, resolved, resolved + """
     goto L_7100190768;
   }""")
 label = "L_7100190808:"
-lift.change(0x190680, label, label + " if (till || (water && !x21)) goto L_7100190844;\n ")
+if lift.version == 300:
+    # An edit that leaves nothing goes through the game's break, whose writer asks the host as well.
+    lift.change(0x190680, "f_7100193b78(c);", "c->x[29] = x29; c->x[31] = x31; f_7100193b78(c);")
+else:
+    lift.change(0x190680, label, label + " if (till || (water && !x21)) goto L_7100190844;\n ")
 other = "if (fx_cc_sub32(F, 0)) goto L_7100190cc4;"
 lift.change(0x190680, other, other + "\n  if (water) goto L_7100190844;")
 lift.change(0x190680, "x30 = 0x7100190d34ULL;", "c->x[29] = x29; c->x[31] = x31; x30 = 0x7100190d34ULL;")

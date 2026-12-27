@@ -486,7 +486,7 @@ struct BreakImpact {
     ::Ctx* ctx;
     uint64_t record, actor;
     uint32_t cast;
-    uint64_t writer_fp = 0, descriptor = 0;
+    uint64_t writer_fp = 0, writer_lr = 0, descriptor = 0;
     bool leaf = false, scratch = false, online = false, visitor = false, part = false, sent = false, shown = false, under_water = false;
     uint16_t desired = 0;   // the block that takes the broken one's place
     uint8_t move = 0;
@@ -780,15 +780,7 @@ extern "C" bool pkp_break_shown(const ::Ctx* c) { return impact.shown = impact.c
 extern "C" bool pkp_break_leaf(const ::Ctx* c) {
     if (impact.ctx != c) return false;
     if (!current_impact(c)) return refuse_break(c, "leaf-stale-cast");
-    if (c->x[30] != st().base + L::kImpactBlockReturn) return refuse_break(c, "leaf-lr");
-    if (c->x[25] != impact.record) return refuse_break(c, "leaf-record");
     impact.leaf = true;
-    return true;
-}
-
-static bool leaf_frame(const ::Ctx* c, uint64_t fp) {
-    if (guest::deref(fp + 8) != st().base + L::kImpactBlockReturn) return refuse_break(c, "saved-leaf-lr");
-    if (guest::deref(fp + 40) != impact.record) return refuse_break(c, "saved-leaf-record");
     return true;
 }
 
@@ -860,7 +852,7 @@ extern "C" void pkp_part_replace(const ::Ctx* c, uint64_t msg) {
 }
 
 extern "C" bool pkp_break_scratch(const ::Ctx* c) {
-    if (pkp_in_water(c) && edit.relic) return c->x[30] == st().base + L::kRelicBreakReturn;
+    if (edit.ctx == c) return !g_owner_depth && edit_current();
     if (impact.ctx != c) {
         return false;
     }
@@ -871,8 +863,6 @@ extern "C" bool pkp_break_scratch(const ::Ctx* c) {
         return true;
     }
     if (!current_impact(c)) return refuse_break(c, "scratch-stale-cast");
-    if (c->x[30] != st().base + L::kBreakScratchReturn) return refuse_break(c, "scratch-lr");
-    if (!leaf_frame(c, c->x[29])) return false;
     impact.scratch = true;
     return true;
 }
@@ -882,18 +872,17 @@ static bool current_impact(const ::Ctx* c) {
            guest::ok(impact.record, 2) && input::registered_break(guest::rd<uint16_t>(impact.record)) == impact.cast;
 }
 
-// The break owner's writer for a relic. The descriptor is its own and names no player; the block that takes its place is none.
-static bool relic_writer(const ::Ctx* c) {
-    const auto fp = c->x[29], descriptor = c->x[6];
+// One rule for every cell edit the game makes inside the own player's running action: it goes to the server as the game built it, and the
+// game's own receiver there decides. Which function asked, with which flags, is only logged. Outside such an action nothing is let in,
+// because the many other callers of the writer have effects here that belong to the server.
+static bool edit_writer(const ::Ctx* c) {
     ++edit.asked;
-    const char* why = g_owner_depth || !edit_current()                                      ? "cast no longer current"
-                      : c->x[30] != st().base + L::kBreakCoreWriterReturn ||
-                              guest::deref(fp + 8) != st().base + L::kRelicBreakReturn      ? "relic writer caller"
-                      : descriptor != fp - L::kBreakCoreDescriptor || !guest::ok(descriptor, L::kEditDescriptorSize) ||
-                              (guest::rd<uint16_t>(descriptor + L::kEditDescriptorFlags) & L::kBreakCoreFlagMask) != L::kBreakCoreFlags
-                                                                                            ? "relic descriptor"
-                                                                                            : nullptr;
+    const char* why = g_owner_depth                                           ? "the server's state is being applied"
+                      : !edit_current()                                       ? "cast no longer current"
+                      : !guest::ok(c->x[6], L::kEditDescriptorSize)           ? "descriptor unreadable"
+                                                                              : nullptr;
     if (why) {
+        trace::activity(trace::client, "%s writer refused cast=%u: %s", edit_name(), edit.cast, why);
         edit_refused(why);
         return false;
     }
@@ -901,62 +890,21 @@ static bool relic_writer(const ::Ctx* c) {
     edit.online = edit.visitor = false;
     edit.writer_fp = c->x[31] - L::kChangeBlockWriterFrame;
     edit.writer_lr = c->x[30];
-    edit.descriptor = descriptor;
-    edit.desired = uint16_t(c->x[4]);
-    return true;
-}
-
-static bool edit_writer(const ::Ctx* c) {
-    if (edit.relic) return relic_writer(c);
-    const auto fp = c->x[29], worker = guest::deref(fp), descriptor = c->x[6];
-    const auto lr = guest::deref(fp + 8);
-    bool source = false;
-    ++edit.asked;
-    if (edit.till) {
-        source = !edit.writers && lr == st().base + L::kPendingEditReturn &&
-                 guest::deref(worker + 8) == st().base + L::kPendingWorkerReturn &&
-                 guest::deref(fp + L::kTerrainEditActorSave) == edit.actor;
-    } else {
-        for (auto site : L::kWaterEditReturns) source |= lr == st().base + site;
-        source = source && guest::deref(worker + 8) == st().base + L::kWaterWorkerReturn &&
-                 guest::deref(worker + L::kWaterWorkerActorSave) == edit.actor;
-    }
-    if (g_owner_depth || !source || c->x[30] != st().base + L::kTerrainEditWriterReturn || !edit_current() ||
-        descriptor != fp - L::kTerrainEditDescriptor || !guest::ok(descriptor, L::kEditDescriptorSize) ||
-        (!edit.till && (!guest::ok(edit.actor + L::kPlayerActorId, 2) ||
-                        guest::rd<uint16_t>(descriptor + L::kEditDescriptorActor) != guest::rd<uint16_t>(edit.actor + L::kPlayerActorId))) ||
-        !c->x[4] || c->x[4] >= 2047 || uint32_t(c->x[5]) || uint32_t(c->x[7])) {
-        trace::activity(trace::client, "%s writer refused cast=%u caller=%d desired=%u",
-                        edit_name(), edit.cast, source, unsigned(c->x[4]));
-        edit_refused(!source ? "writer caller" : !edit_current() ? "cast no longer current" : "writer check");
-        return false;
-    }
-    ++edit.writers;
-    edit.online = edit.visitor = false;
-    edit.writer_fp = c->x[31] - L::kChangeBlockWriterFrame;
-    edit.writer_lr = c->x[30];
-    edit.descriptor = descriptor;
+    edit.descriptor = c->x[6];
     edit.desired = uint16_t(c->x[4]);
     return true;
 }
 
 static bool writer_in_scope(const ::Ctx* c) {
     if (edit.ctx == c) return edit_writer(c);
-    const auto fp = c->x[29], descriptor = c->x[6];
     if (impact.ctx != c) return false;
     if (!current_impact(c)) return refuse_break(c, "stale-cast");
-    if (impact.writer_fp) return refuse_break(c, "nested-writer");
-    if (c->x[30] != st().base + L::kBreakCoreWriterReturn) return refuse_break(c, "writer-lr");
-    if (guest::deref(fp + 8) != st().base + L::kBreakScratchReturn) return refuse_break(c, "saved-scratch-lr");
-    if (!leaf_frame(c, guest::deref(fp))) return false;
-    if (descriptor != fp - L::kBreakCoreDescriptor || !guest::ok(descriptor, L::kEditDescriptorSize)) return refuse_break(c, "descriptor-frame");
-    const auto flags = guest::rd<uint16_t>(descriptor + L::kEditDescriptorFlags);
-    if ((flags & L::kBreakCoreFlagMask) != L::kBreakCoreFlags) return refuse_break(c, "descriptor-flags");
-    const bool under_water = flags & L::kBreakUnderWaterFlag;
-    if (uint32_t(c->x[7]) || (!under_water && (uint32_t(c->x[4]) || uint32_t(c->x[5])))) return refuse_break(c, "writer-args");
+    if (!guest::ok(c->x[6], L::kEditDescriptorSize)) return refuse_break(c, "descriptor-unreadable");
+    impact.online = impact.visitor = false;
     impact.writer_fp = c->x[31] - L::kChangeBlockWriterFrame;
-    impact.descriptor = descriptor;
-    impact.under_water = under_water;
+    impact.writer_lr = c->x[30];
+    impact.descriptor = c->x[6];
+    impact.under_water = guest::rd<uint16_t>(c->x[6] + L::kEditDescriptorFlags) & L::kBreakUnderWaterFlag;
     impact.desired = uint16_t(c->x[4]);
     return true;
 }
@@ -971,7 +919,7 @@ extern "C" bool pkp_break_writer(const ::Ctx* c) {
 namespace {
 
 bool writer_frame(const ::Ctx* c, uint64_t fp) {
-    return impact.writer_fp && fp == impact.writer_fp && guest::deref(fp + 8) == st().base + L::kBreakCoreWriterReturn &&
+    return impact.writer_fp && fp == impact.writer_fp && guest::deref(fp + 8) == impact.writer_lr &&
            c->x[L::kWriterDescriptorReg] == impact.descriptor && uint32_t(c->x[L::kWriterDesiredReg]) == impact.desired && current_impact(c);
 }
 
