@@ -35,6 +35,8 @@ struct Seen {
     float pos[3] = {};
     uint16_t actor_id = 0;
     bool walking = false;
+    uint16_t action = 0;
+    proto::Carried carried;
     uint8_t photo_pose = 0;
     uint16_t photo_partner = 0;
     uint16_t thought = 0;
@@ -164,6 +166,15 @@ void row(::Ctx* c, std::vector<proto::EntityRow>* rows, std::map<Key, bool>* now
         if (walking != it->second.walking) ++g_walk_changes;
         it->second.walking = walking;
         std::memcpy(it->second.pos, e.pos, 12);
+    }
+    if (kind == proto::EntityKind::Resident) {
+        Seen& prev = it->second;
+        if (e.anim.carried != prev.carried || (anim::gathering(e.anim.action) && prev.action != e.anim.action)) {
+            NXLOG_I(kTag, "entities: resident %u at %.0f %.0f %.0f action %u motion %u carrying block %u object %u item %u", key,
+                    e.pos[0], e.pos[1], e.pos[2], e.anim.action, e.anim.motion, e.anim.carried.block, e.anim.carried.part, e.anim.carried.item);
+        }
+        prev.action = e.anim.action;
+        prev.carried = e.anim.carried;
     }
     if (e.photo_pose != it->second.photo_pose || e.photo_partner != it->second.photo_partner) {
         static uint32_t changes = 0;   // game thread
