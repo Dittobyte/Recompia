@@ -784,6 +784,8 @@ constexpr uint64_t kStoryToPoint = V300(0x13d3c8, 0x12b108), kStoryPush = V300(0
 // The story's conditions about the player in PM slot 0 (pkp_world_story_players.cpp). kPlayerCell(x0 &cell, three u16) -> bit 0; the
 // instruction after its call in the story's area condition and in the quests' one; kPlayerNearCreature(w0 data id, s0 radius) -> bit 0;
 // two whole conditions (x0 the condition, x8 &u32 the answer); a record's run (x0 the run slot, + 0 its record).
+// The story's test whether its player looks at a target, and the place in it behind the two camera vectors (server_story_camera_300.py).
+constexpr uint64_t kStoryCamera = V300(0x13c7d4, 0), kStoryCameraVectors = V300(0x13c870, 0);
 constexpr uint64_t kPlayerCell = V300(0x1277c4, 0x117838), kStoryAreaCell = V300(0x13c018, 0x129d54), kQuestAreaCell = V300(0x12cb2c, 0x11cdec);
 constexpr uint64_t kPlayerNearCreature = V300(0x11ed94, 0x1106f0), kStoryInYard = V300(0x13a334, 0x1280b4), kStoryThingNear = V300(0x13ad6c, 0x128aa4), kStoryRecordRun = V300(0x143860, 0x131200);
 constexpr uint32_t kCondPlayerInArea = 0xbb8, kCondPlayerNear = 0xc80;

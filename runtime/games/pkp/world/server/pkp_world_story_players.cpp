@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <map>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -52,6 +54,7 @@ struct Whole {
     const char* what;
 };
 constexpr std::array kWholes{
+    Whole{L::kStoryCamera, "looks at the story target"},
     Whole{L::kStoryInYard, "stands in someone's area"},
     Whole{L::kStoryThingNear, "stands near a placed thing"},
     Whole{L::kStoryCreatureNear, "has a creature nearby"},
@@ -74,7 +77,7 @@ uint64_t g_base = 0;
 bool g_asking = false;                    // one of the game's functions is being asked again here
 std::map<Box, int> g_area;                // who was in it at the last look, -1 nobody
 std::map<std::pair<uint32_t, int>, int> g_near;   // creature data id and distance -> who was that near at the last look
-std::array<int, kWholes.size()> g_whole{-1, -1, -1};
+std::array<int, kWholes.size()> g_whole{-1, -1, -1, -1};
 std::map<std::pair<uint32_t, uint32_t>, int> g_doing;       // condition and what it asks for -> who did it at the last look
 std::map<std::string, uint64_t> g_told;    // a question -> when its answer was last told in the log
 std::array<uint64_t, 5> g_count{};        // how often it was asked: the story's areas, the quests' areas, near a creature, the others, what they do
@@ -281,6 +284,22 @@ int on_near(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+struct Ray {
+    float eye[3]{}, dir[3]{};
+    bool valid = false;
+};
+std::mutex g_ray_mu;
+std::array<Ray, players::kSlots> g_rays{};
+const Ray* g_question_ray = nullptr;   // game thread, only during this native question
+
+// After the game subtracts eye from look-at, before it normalizes either vector.
+void on_camera_vectors(::Ctx* c) {
+    if (g_question_ray) {
+        std::copy_n(g_question_ray->eye, 3, c->v[3].f);
+        std::copy_n(g_question_ray->dir, 3, c->v[0].f);
+    }
+}
+
 int on_whole(::Ctx* c, uint64_t, void* user) {
     if (!g_base || g_asking) return 0;
     const auto i = static_cast<size_t>(static_cast<const Whole*>(user) - kWholes.data());
@@ -288,10 +307,25 @@ int on_whole(::Ctx* c, uint64_t, void* user) {
     const uint64_t out = c->x[8];
     std::array<uint64_t, 9> args;
     std::copy_n(c->x, args.size(), args.begin());
-    const int who = first_who([&](unsigned) {
+    const bool camera = kWholes[i].at == L::kStoryCamera;
+    const int actor = acting::current_slot();
+    const int who = first_who([&](unsigned slot) {
+        Ray ray;
+        if (camera) {
+            if (actor >= 0 && slot != static_cast<unsigned>(actor)) return false;
+            {
+                std::lock_guard<std::mutex> lk(g_ray_mu);
+                ray = g_rays[slot];
+            }
+            if (!ray.valid) return false;
+            g_question_ray = &ray;
+        }
         guest::call_n<9>(c, g_base + kWholes[i].at, args);
+        g_question_ray = nullptr;
         return guest::rd<uint32_t>(out) != 0;
     });
+    if (camera && tell(kWholes[i].what))
+        NXLOG_I(kTag, "story: camera question matched slot %d (-1 none), acting slot %d", who, actor);
     note(g_whole[i], who, kWholes[i].what);
     guest::wr<uint32_t>(out, who >= 0);
     return 1;
@@ -469,8 +503,8 @@ void install(HookSet& hooks, uint64_t base) {
         return;
     }
     for (const AreaSite& s : kAreaSites) hooks.add_mid(base + s.at, &on_area, const_cast<AreaSite*>(&s));
-    for (const Whole& w : kWholes)
-        if (w.at) hooks.add_entry(base + w.at, &on_whole, const_cast<Whole*>(&w));
+    for (const Whole& w : kWholes)   // the camera's question comes from the lift edit, not from a hook point
+        if (w.at && w.at != L::kStoryCamera) hooks.add_entry(base + w.at, &on_whole, const_cast<Whole*>(&w));
     for (const Doing& d : kDoings)
         if (d.at && !hooks.add_entry(base + d.at, &on_doing, const_cast<Doing*>(&d)))
             NXLOG_E(kTag, "story: a hook point is missing: the story never notices when a player '%s'", d.what);
@@ -487,6 +521,10 @@ void stop() {
     g_area.clear();
     g_near.clear();
     g_whole.fill(-1);
+    {
+        std::lock_guard<std::mutex> lk(g_ray_mu);
+        g_rays = {};
+    }
     g_doing.clear();
     g_told.clear();
     g_count.fill(0);
@@ -508,7 +546,24 @@ void seat(unsigned slot, bool seated, bool in_world, bool choosing, double now_s
     if (!here) g_since[slot] = 0;
     else if (g_since[slot] == 0) g_since[slot] = now_s;
     g_here[slot] = here && now_s - g_since[slot] >= kSettleSeconds;
-    if (!here) g_hand[slot] = 0;
+    if (!here) {
+        g_hand[slot] = 0;
+        std::lock_guard<std::mutex> lk(g_ray_mu);
+        g_rays[slot] = {};
+    }
+}
+
+void camera(unsigned slot, const float eye[3], const float dir[3], bool present) {
+    if (slot >= players::kSlots) return;
+    Ray ray;
+    ray.valid = present;
+    for (unsigned i = 0; i < 3 && ray.valid; ++i) {
+        ray.eye[i] = eye[i];
+        ray.dir[i] = dir[i];
+        ray.valid = std::isfinite(eye[i]) && std::isfinite(dir[i]);
+    }
+    std::lock_guard<std::mutex> lk(g_ray_mu);
+    g_rays[slot] = ray;
 }
 
 void holds(unsigned slot, uint16_t item) {
@@ -545,3 +600,14 @@ int owner(std::string* how) {
 }
 
 }  // namespace nxrt::games::pkp::world::server::story_players
+
+// The game's test whether its player looks at a target (server_story_camera_300.py): the question itself, true when it was answered here, and
+// the two places it takes the camera from.
+namespace story_players = nxrt::games::pkp::world::server::story_players;
+extern "C" bool pkp_story_camera(::Ctx* c) {
+    static_assert(story_players::kWholes[0].at == nxrt::games::pkp::layout::kStoryCamera);
+    return story_players::on_whole(c, 0, const_cast<story_players::Whole*>(&story_players::kWholes[0])) != 0;
+}
+extern "C" void pkp_story_camera_vectors(::Ctx* c) {
+    story_players::on_camera_vectors(c);
+}

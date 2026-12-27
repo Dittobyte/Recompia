@@ -1156,6 +1156,7 @@ void Server::on_position(Slot& s, const uint8_t* body, size_t n) {
     s.heading = p.heading;
     const bool idle = (p.flags & proto::kPosIdle) != 0;
     entities::report(static_cast<unsigned>(slot), p.anim, (p.flags & proto::kPosAirborne) != 0);   // its rows carry its own client's pose
+    story_players::camera(static_cast<unsigned>(slot), p.cam_pos, p.cam_dir, (p.flags & proto::kPosHasRay) != 0);
     story_players::holds(static_cast<unsigned>(slot), p.hand_item);
     if (!(p.flags & proto::kPosPlaced)) {   // still the boot's spawn point: the record keeps the place the client is about to be put at
         if (++s.unplaced_rx == 1 || s.unplaced_rx % 100 == 0)

@@ -6,6 +6,8 @@ pkp_server_bag_owner
 pkp_server_keep_storage_holder
 pkp_server_syncing_selection
 pkp_server_take_credit
+pkp_story_camera
+pkp_story_camera_vectors
 pkp_story_warp
 pkp_strength_admitted
 pkp_strength_moving
