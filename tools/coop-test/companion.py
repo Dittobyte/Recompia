@@ -170,8 +170,14 @@ class Companion:
         """player: a player the server's world already knows (uuid, name, look); the client makes the rest of its files itself."""
         have = os.path.isdir(os.path.join(self.home, "account"))
         if player:
-            with open(os.path.join(self.home, "world_identity.ini"), "w", encoding="utf-8", newline="\n") as f:
-                f.writelines(f"{k}={player[k]}\n" for k in ("uuid", "name", "look"))
+            path = os.path.join(self.home, "world_identity.ini")
+            keys = ("uuid", "name", "look")
+            kept = []   # what the client wrote there for itself stays, over a rejoin
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8") as f:
+                    kept = [line for line in f.read().splitlines() if line.split("=")[0] not in keys]
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write("".join([f"{k}={player[k]}\n" for k in keys] + [line + "\n" for line in kept]))
             return
         if source is None:
             if not have:

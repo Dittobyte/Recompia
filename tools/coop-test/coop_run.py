@@ -425,6 +425,7 @@ def main() -> None:
         ap.error("--game and --seed are needed")
     act = smoke
     if a.scenario:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(a.scenario)))   # what scenarios share
         spec = importlib.util.spec_from_file_location("scenario", a.scenario)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -436,7 +437,7 @@ def main() -> None:
             for command in a.console:
                 print("\n".join(run.server.console(command)), flush=True)
             result["result"] = run._timed("scenario", lambda: act(run))
-        result["ok"] = True
+        result["ok"] = not any(i.get("result") == "failed" for i in run.items.values())
     except (Failure, BridgeError, OSError) as e:
         result["error"] = str(e)
     except Exception:   # a fault of the scenario itself
