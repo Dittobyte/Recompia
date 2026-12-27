@@ -368,6 +368,8 @@ constexpr uint16_t kVotePromptEvent = 4220;
 // mid: the frame step (0xbfc404) where its frame multiplier is joined (s0 the multiplier, s8 the frame time): the game thread, once a
 // frame. The feature registry's game-frame tick (pkp_game.cpp) and the frame-rate hook (pkp_frame_rate.cpp) sit here, in that order.
 constexpr uint64_t kFrameStep = M(0xcf0a7c);
+// mid: the game's own 60 Hz frame wait ("Sync"), x22 = the frame period in ticks (frequency / 60).
+constexpr uint64_t kSyncPeriod = M(0x958bdc);
 // entry: the main loop's frame boundary that pumps window events and samples input for play mode.
 constexpr uint64_t kFrameUpdate = M(0x2123084);
 

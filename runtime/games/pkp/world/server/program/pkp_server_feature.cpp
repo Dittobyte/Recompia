@@ -169,6 +169,7 @@ void install(const FeatureInstall& in) {
     world::server::world_import::start(in.base, settings::get_str(settings::Key::WorldImportUuid));
     world::server::bodies::start(in.base);
     world::server::entities::start(in.base);
+    world::server::tick::install(in.hooks, in.base);
     world::server::tick::start(in.base);
     world::server::pause::install(in.hooks, in.base, settings::get_bool(settings::Key::WorldPauseWhenEmpty));
     world::server::actions::start(in.base);
