@@ -20,6 +20,7 @@
 #include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_actions.h"
 #include "world/server/pkp_world_arrival.h"
+#include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_event_lane.h"
 #include "world/server/pkp_world_executor.h"
 #include "world/server/pkp_world_scene_limits.h"
@@ -705,7 +706,10 @@ void start(::Ctx* c, const Ask& ask, bool up) {
         NXLOG_I(kTag, "talks: slot %u meets the newcomer of shaking grass row %d (creature %u, held by %u); lane %s, event bus hold %u", slot, ask.row,
                 in.chara, arrival::holder(g_base, ask.row), event_lane::line(r).c_str(), bus_byte());
     } else {
-        NXLOG_I(kTag, "talks: ask %u from slot %u, creature %u (actor 0x%x there); lane %s", in.seq, slot, in.chara, in.actor, event_lane::line(r).c_str());
+        // The form: some creatures have another talk for a player who rolls or surfs (#1613).
+        const entities::ReportedForms form = entities::reported_forms(slot);
+        NXLOG_I(kTag, "talks: ask %u from slot %u in form %u (before that %u), creature %u (actor 0x%x there); lane %s", in.seq, slot, form.current,
+                form.previous, in.chara, in.actor, event_lane::line(r).c_str());
         if (in.swap == proto::Intent::kTalkCraftInspect)
             NXLOG_I(kTag, "talks: ask %u is craft-station inspect (param 0x%x)", in.seq, in.swap_items[0] & 0xffffu);
         else if (in.swap == proto::Intent::kTalkWornTake)
