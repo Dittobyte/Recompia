@@ -25,6 +25,7 @@
 #include "world/shared/pkp_world_item_out.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
+#include "world/shared/pkp_world_search.h"
 #include "world/shared/pkp_world_text_args.h"
 #include "world/terminal/pkp_terminal_input.h"
 #include "world/terminal/pkp_terminal_notice.h"
@@ -627,6 +628,14 @@ bool step(::Ctx* c, uint64_t base, const proto::Present& p) {
         if (!g_talk) own(false);
         return true;
     }
+    if (p.type == T::End && p.search != proto::kSearchKept) {
+        uint16_t before = 0;
+        const uint64_t body = players::in_slot(base, 0);
+        const bool there = search::read(body, &before);
+        if (there) search::write(body, p.search);
+        NXLOG_I(kTag, "talk: talk %u changed this player's search: creature %u -> %u (0: none)%s", p.talk, before, p.search,
+                there ? "" : ", NOT written: no own body here");
+    }
     if (!g_talk || p.talk != g_talk) {
         NXLOG_W(kTag, "talk: %s %u of talk %u dropped: this player is in talk %u", proto::present_name(p.type), p.seq, p.talk, g_talk);
         return true;
@@ -825,11 +834,12 @@ void send_ask(uint64_t base, uint16_t actor, proto::Intent in) {
     in.chara = static_cast<uint16_t>(chara);
     in.actor = actor;
     put_hand(base, &in);
+    search::read(players::in_slot(base, 0), &in.search);   // the server's game cannot know that either
     input::queue_intent(in);
     g_ask_s = now_s();
     own(true);
-    NXLOG_I(kTag, "talk: asked for a talk with creature %u (actor 0x%x); selected bag place %u, item 0x%x, %s", chara, actor, in.bar, in.item,
-            in.count ? "held out" : "not held out");
+    NXLOG_I(kTag, "talk: asked for a talk with creature %u (actor 0x%x); selected bag place %u, item 0x%x, %s; searching for creature %u",
+            chara, actor, in.bar, in.item, in.count ? "held out" : "not held out", in.search);
 }
 }  // namespace
 

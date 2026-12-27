@@ -35,6 +35,7 @@
 #include "world/server/pkp_world_talk_window.h"
 #include "world/shared/pkp_world_players.h"
 #include "world/shared/pkp_world_residents.h"
+#include "world/shared/pkp_world_search.h"
 
 namespace nxrt::games::pkp::world::server::talks {
 namespace {
@@ -114,6 +115,7 @@ struct Talk {
     bool worlds = false;                      // a scene the world's story started
     uint16_t town = 0;                        // which event of the town's introduction it is, 0: none
     item_out::Hand hand;                      // the player's, as the game sees it while this talk runs
+    uint16_t search = 0, search_asked = 0;    // the creature the player searches for: now, and as the ask had it
 };
 
 uint64_t g_base = 0;
@@ -188,9 +190,11 @@ void send_shown(const Talk& t) {
     for (proto::Present& p : talk_screen::take())
         if (!t.let_go) send(t, std::move(p));
 }
-void send_end(unsigned slot, uint16_t chara, uint32_t talk, const std::string& why, uint32_t value = 0) {
+void send_end(unsigned slot, uint16_t chara, uint32_t talk, const std::string& why, uint32_t value = 0,
+              uint16_t search = proto::kSearchKept) {
     proto::Present p;
     p.type = proto::PresentType::End;
+    p.search = search;
     p.talk = talk;
     p.causer = static_cast<uint8_t>(slot);
     p.lane = kLane;
@@ -198,6 +202,12 @@ void send_end(unsigned slot, uint16_t chara, uint32_t talk, const std::string& w
     p.value = value;
     p.why = why;
     emit(static_cast<int>(slot), std::move(p));
+}
+// What the talk did to the player's search: only the server's body of that player has it, and the search goes on in the player's own game.
+uint16_t new_search(const Talk& t) {
+    if (t.search == t.search_asked) return proto::kSearchKept;
+    NXLOG_I(kTag, "talks: talk %u changed the search of slot %u: creature %u -> %u (0: none)", t.id, t.slot, t.search_asked, t.search);
+    return t.search;
 }
 proto::Present line_present(bool on) {
     proto::Present p;
@@ -233,7 +243,7 @@ void force_end(Talk& t, const std::string& why) {
     NXLOG_W(kTag, "talks: forced end after %.1f s, the player is let go (%s): %s; not run yet: %s", t.force_s - t.start_s, why.c_str(), where(t).c_str(),
             scene_limits::rest().c_str());
     send_shown(t);
-    send_end(t.slot, t.chara, t.id, why);
+    send_end(t.slot, t.chara, t.id, why, 0, new_search(t));
     t.let_go = true;   // the event's own way out can take longer
     if (t.worlds) scene_limits::cut(why);   // unrecorded, the story would wait for this scene for ever
 }
@@ -349,6 +359,9 @@ bool scoped(::Ctx* c, Talk& t, F&& fn, std::string* why) {
         item_out::Hand servers;   // the fields as they are outside this talk
         const bool hand = outer && item_out::read(g_base, body, &servers);
         if (hand) item_out::write(g_base, body, t.hand);
+        uint16_t servers_search = 0;
+        const bool search = outer && search::read(body, &servers_search);
+        if (search) search::write(body, t.search);
         std::optional<talk_photo::Guard> photo_guard;
         if (outer) photo_guard.emplace(c, g_base);
         fn();
@@ -356,6 +369,10 @@ bool scoped(::Ctx* c, Talk& t, F&& fn, std::string* why) {
         if (hand) {
             item_out::read(g_base, body, &t.hand);   // the talk's own commands change it too
             item_out::write(g_base, body, servers);
+        }
+        if (search) {
+            search::read(body, &t.search);   // the search talks end or start one
+            search::write(body, servers_search);
         }
         if (outer) talk_window::live(false);
         g_scope = !outer;
@@ -676,7 +693,7 @@ void over(const char* how) {
                   "revision %u; lane %s",
             t.id, t.slot, t.chara, now_s() - t.start_s, how, t.force.empty() ? "" : ", forced: ", t.force.c_str(), t.answers, t.by_default,
             cmds.empty() ? "none" : cmds.c_str(), census.c_str(), actions::record_version(t.slot), event_lane::line(runner()).c_str());
-    if (!t.let_go) send_end(t.slot, t.chara, t.id, how, entered_photo);
+    if (!t.let_go) send_end(t.slot, t.chara, t.id, how, entered_photo, new_search(t));
     story_players::involved(t.slot, "had the last scene");
     if (t.doll) reservations::end_doll_call(g_base, "the doll's talk is over");   // the game keeps it held after a "no"
     if (t.town) story_notices::town_event_over(t.slot, t.town, !t.defaults && t.force.empty());
@@ -771,6 +788,8 @@ void start(::Ctx* c, const Ask& ask, bool up) {
     if (t.actor_id != in.actor)
         NXLOG_W(kTag, "talks: creature %u is actor 0x%x here and 0x%x for slot %u", in.chara, t.actor_id, in.actor, slot);
     t.hand = talk_hand::of(slot, in);
+    t.search = t.search_asked = in.search <= L::kCreatureMax ? in.search : 0;
+    if (t.search) NXLOG_I(kTag, "talks: ask %u: slot %u searches for creature %u, the talk may be about that", in.seq, slot, t.search);
     g_talk = std::move(t);
     talk_window::begin(g_talk->id);
     talk_screen::begin(g_talk->id);

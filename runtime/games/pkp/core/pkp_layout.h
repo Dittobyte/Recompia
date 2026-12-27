@@ -173,6 +173,9 @@ constexpr uint64_t kPlayerMode = V300(0x6864ull, 0x5a34ull), kPlayerModeByte = V
 // u8: the player holds the item of bag place kSelectedSlot out in its hand. The game's talks read both (the offer to work with that item),
 // and command 0xaa sets both. 0 on 3.0.0: not looked up there.
 constexpr uint64_t kPlayerItemOut = V300(0x6927, 0x5af7);
+// u16: the creature this player searches for (the Pokédex's "Would you like to search for ..."), 0: none. Setter 0x327784. The talk selector
+// 0x4c3ec0 and the talk conditions 0x536850, 0x53693c and 0x536a4c read it, the search talks' callbacks 0x4fb3e8, 0x4fb5a0 and 0x50dea0 write it.
+constexpr uint64_t kPlayerSearch = V300(0xb87a, 0);
 // The local class's "who am I" virtuals (lifted bodies, #1267): kIsLocalPlayer vt+0x200 (0x2e3d9c) = 1 if u32 +kPlayerMode (the PM slot
 // 0x28bcb4 stored) is 0, (u8 +kPlayerModeByte == 1) if it is 1, else 0: offline only PM slot 0's body is "this process's own player".
 // kIsLocalPad vt+0x1f8 (0x2e3d5c)(actor, w1 pad) = (+kPlayerModeByte == pad) && vt+0x200: the position / heading getters ask it with

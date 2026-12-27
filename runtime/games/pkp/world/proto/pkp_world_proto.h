@@ -488,6 +488,7 @@ struct Intent {
     uint16_t chara = 0;                  // Talk, Follow: the resident's CharacterStatus index (the same on server and client)
     uint16_t actor = 0;                  // Talk, Follow: the client's own actor id of it (logs)
     uint8_t swap = 0;                    // Talk: 0 ordinary talk, 1..14 item swap at stand, kTalkWornTake take back worn items, kTalkCraftInspect Drifloon doll inspect
+    uint16_t search = 0;                 // Talk: the creature this player searches for (Pokédex), 0: none
     uint32_t swap_items[4] = {};         // Talk with swap (1..14): wanted/count/given/count; with kTalkCraftInspect: [0] = doll/item param
     static constexpr uint8_t kTalkWornTake = 0xfe;
     static constexpr uint8_t kTalkCraftInspect = 0xff;
@@ -614,6 +615,7 @@ inline constexpr uint32_t kPointsAt = 0x88, kPlaceArgs = 3;
 // The command that asks how many times a creature swaps items (3.0.0 only). Every player's bag counts for it and only the server knows them
 // all, so how many all players hold comes the same way: one number in the argument list, which the game leaves empty.
 inline constexpr uint32_t kAsksSwaps = 0xdd, kSwapArgs = 1;
+inline constexpr uint16_t kSearchKept = 0xffff;   // Present::search: the talk left the player's search as it was
 // The command that makes a creature, a newcomer in shaking grass for one. The server runs it, but its step kMakesCreatureLooks only moves the
 // camera to the new creature: that step alone also goes to the player's game (kCommandNoWait), which runs it once with the game's own code.
 inline constexpr uint32_t kMakesCreature = 0x24, kMakesCreatureLooks = 2;
@@ -646,6 +648,7 @@ struct Present {
     std::vector<std::vector<std::string>> choice_arg_strs;  // Choices: per entry UTF-8 copies of kTextArgTypePtr args
     uint8_t choice_tail[kChoiceTail] = {};
     uint32_t value = 0;
+    uint16_t search = kSearchKept;       // End: the creature the player searches for from now on, 0: none
     std::string why;
     std::vector<TextPair> texts;         // Message: its text; Choices: one per entry (fallback + same-language check)
     uint32_t command = 0;                // Command: its id
