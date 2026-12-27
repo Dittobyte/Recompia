@@ -109,6 +109,7 @@ struct Talk {
     uint32_t command = 0, step = 0;
     std::map<uint32_t, unsigned> commands;
     unsigned answers = 0, by_default = 0;
+    bool friend_before = false;               // of a newcomer: somebody had befriended it before this scene
     bool doll = false;                        // Inspect at a Drifloon doll
     bool worlds = false;                      // a scene the world's story started
     uint16_t town = 0;                        // which event of the town's introduction it is, 0: none
@@ -681,7 +682,7 @@ void over(const char* how) {
     if (t.town) story_notices::town_event_over(t.slot, t.town, !t.defaults && t.force.empty());
     if (t.row >= 0) {
         std::lock_guard<std::mutex> lk(g_mu);
-        g_rows.push_back({t.slot, t.row, t.chara});
+        g_rows.push_back({t.slot, t.row, t.chara, t.friend_before});
     }
     g_talk.reset();
     set_line(-1);
@@ -762,6 +763,7 @@ void start(::Ctx* c, const Ask& ask, bool up) {
     t.chara = in.chara;
     t.row = ask.row;
     t.meeting = newcomer;
+    t.friend_before = newcomer && arrival::friend_of_any(c, g_base, in.chara);
     t.doll = doll;
     // A newcomer and a called Drifloon are made by their scene. The doll's start then takes the game's "nobody".
     t.actor_id = newcomer ? 0 : guest::rd<uint16_t>(comes ? g_base + L::kActorIdNone : actor + L::kPlayerActorId);

@@ -12,6 +12,7 @@
 #include "core/pkp_layout.h"
 #include "nxrt/log.h"
 #include "nxrt/qpc.h"
+#include "world/server/pkp_world_arrival.h"
 #include "world/server/pkp_world_tunnel.h"
 #include "world/shared/pkp_world_covers.h"
 #include "world/shared/pkp_world_habitats.h"
@@ -157,8 +158,9 @@ void add_changes(::Ctx* c, const std::set<uint32_t>& raised, std::vector<items_s
         }
         if (m.event != L::kGameEventArrival) continue;
         if (const hb::Arrival a = hb::arrival(g_base, m.row); a.creature)
-            NXLOG_I(kTag, "habitats: creature %u waits in shaking grass row %u, habitat %u at cell %u %u %u", unsigned(a.creature), unsigned(m.row),
-                    a.habitat, unsigned(a.cell[0]), unsigned(a.cell[1]), unsigned(a.cell[2]));
+            NXLOG_I(kTag, "habitats: creature %u waits in shaking grass row %u, habitat %u at cell %u %u %u; befriended %d, %s", unsigned(a.creature), unsigned(m.row),
+                    a.habitat, unsigned(a.cell[0]), unsigned(a.cell[1]), unsigned(a.cell[2]), int(arrival::friend_of_any(c, g_base, a.creature)),
+                    arrival::home_text(g_base, a.creature).c_str());
     }
 }
 

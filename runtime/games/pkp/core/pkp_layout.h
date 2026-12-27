@@ -3843,6 +3843,12 @@ constexpr uint64_t kArrivalAt = V300(0x10, 0), kArrivalMarkA = V300(0x32, 0), kA
 constexpr uint32_t kMsgHashReqArrival = 0x24d48234u, kMsgHashRespArrival = 0x0e1a74eeu;
 constexpr uint64_t kArrivalReqCell = 0x34, kArrivalReqRow = 0x38, kArrivalReqMember = 0x39, kArrivalReqTake = 0x3a;
 constexpr uint64_t kArrivalClaim = V300(0x1e29e8, 0x1cc5d8), kArrivalMeet = V300(0x1e0904, 0x1ca554), kArrivalHolder = V300(0x33, 0x27);
+// kArrivalSettle(manager, u16 creature): the arrival is done. The creature's home becomes the row's habitat, the row is cleared, event
+// kGameEventArrival tells it. Not on a visitor; without a row it takes the home away. The end of a befriending calls it, and on Cloud Island
+// the row's own step for a creature that is a friend already. kFriendOfAny(u16 creature, 0) -> bit 0: somebody befriended it.
+constexpr uint64_t kArrivalSettle = V300(0x1d4240, 0), kFriendOfAny = V300(0x2f74e0, 0);
+constexpr uint32_t kCreatureChara = 4;       // a creature's CharacterStatus index is its data id + this (0x2aa0f4)
+constexpr uint8_t kHomeHabitat = 1;          // of kHomeKind: it lives in a habitat, kHomeHouse says which, 0 none
 constexpr uint64_t kHabitatRecordCell = 8, kHabitatRecordId = 0x1c;                       // 3 x u16; u16, 1..kHabitatMax - 1
 constexpr uint64_t kHabitatSeen = M(0xb7be00);   // (w0 habitat id): the other bit next to kHabitatFound's
 // Daily finds, 2.0.1a: kFindRows rows in the table kColliderRoot + kColliderTable, the first nine of one kind, the rest of the other. One row
