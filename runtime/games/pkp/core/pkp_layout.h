@@ -791,6 +791,9 @@ constexpr uint64_t kStoryToPoint = V300(0x13d3c8, 0x12b108), kStoryPush = V300(0
 // two whole conditions (x0 the condition, x8 &u32 the answer); a record's run (x0 the run slot, + 0 its record).
 // The story's test whether its player looks at a target, and the place in it behind the two camera vectors (server_story_camera_300.py).
 constexpr uint64_t kStoryCamera = V300(0x13c7d4, 0), kStoryCameraVectors = V300(0x13c870, 0);
+// The points the story's records name (test bridge): the groups at *(GM + kStoryPointGroups), then kStoryPoint(group row + kStoryPointGroupRow,
+// w1 point, x2 &x, x3 &y, x4 &z, x5 &u8) -> bit 0 it exists; x, y, z are cells. s16 kStoryPointGroupStage below 0: no such group.
+constexpr uint64_t kStoryPoint = V300(0x17c514, 0), kStoryPointGroups = 0xe0, kStoryPointGroupSize = 0x20, kStoryPointGroupRow = 8, kStoryPointGroupStage = 0x18;
 constexpr uint64_t kPlayerCell = V300(0x1277c4, 0x117838), kStoryAreaCell = V300(0x13c018, 0x129d54), kQuestAreaCell = V300(0x12cb2c, 0x11cdec);
 constexpr uint64_t kPlayerNearCreature = V300(0x11ed94, 0x1106f0), kStoryInYard = V300(0x13a334, 0x1280b4), kStoryThingNear = V300(0x13ad6c, 0x128aa4), kStoryRecordRun = V300(0x143860, 0x131200);
 constexpr uint32_t kCondPlayerInArea = 0xbb8, kCondPlayerNear = 0xc80;
@@ -1593,6 +1596,10 @@ constexpr uint64_t kDigSpotRoot = M(0x36e3e48), kDigSpotManager = V300(0x30e360u
 constexpr uint64_t kRelicSize = 0x28, kRelicCell = 0x12, kRelicGlow = 0x18, kRelicValid = 0x20, kRelicRare = 0x22, kRelicStarted = 0x23;
 constexpr uint32_t kRelicCount = 0x34;
 constexpr uint64_t kRelicSave = V300(0xa70470ull, 0xa51500ull), kRelicSaveCell = 0xa, kRelicSaveEnd = V300(0xa70618u, 0xa516a8u);
+// kBuriedDayStep(RM): the host's step at a new day, only with the unlock kUnlockBuried. While the save has a find it makes list 1 again from the
+// save and raises kGameEventBuried for every entry, else it starts a fresh set. kBuriedRelicSet(save root + kRelicSave, entry, bit): a relic.
+constexpr uint64_t kBuriedDayStep = V300(0xa47e60, 0), kBuriedRelicSet = V300(0x681e8c, 0);
+constexpr uint32_t kUnlockBuried = 0xf;
 constexpr uint64_t kSpots = 0x820, kSpotSize = 10, kSpotGlow = 2, kSpotStage = 4, kSpotKey = 6, kSpotValid = 8;
 constexpr uint32_t kSpotCount = 19;
 constexpr uint64_t kSpotFound = V300(0x75f7b4ull, 0x7416ccull), kSpotCell = M(0xa169fc), kGlowKill = M(0x95c18);

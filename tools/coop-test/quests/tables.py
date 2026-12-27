@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 @dataclass
 class Tables:
-    meals: dict = field(default_factory=lambda: {20: 2645})   # move -> the meal's item (scenarios/meal_move.py)
+    meals: dict = field(default_factory=lambda: {20: 22})   # move -> the meal's item (scenarios/meal_move.py)
     spots: dict = field(default_factory=dict)                 # placed object kind -> [x, y, z, yaw] in the seed world
     mirror: list = field(default_factory=list)                # [{"name", "offset", "count"}] save bytes a player must be told
     talk_scenes: dict = field(default_factory=dict)           # scene -> creatures that hand it out (from the quest data)

@@ -484,6 +484,11 @@ void town_event_over(unsigned slot, uint32_t event, bool whole) {
     g_welcome_pc_waited = false;
 }
 
+#if NXRT_TESTTOOLS
+bool stage_scene(::Ctx* c, uint32_t scene) { return g_base && queue_scene(c, scene, 0, false); }
+bool stage_event(::Ctx* c, uint32_t event, uint32_t callback) { return g_base && queue_event(c, event, callback); }
+#endif
+
 bool scene_waits(uint32_t scene) {
     return std::ranges::any_of(g_waiting, [&](const Notice& n) { return n.kind == StoryNoticeKind::Scene && n.a == scene; });
 }

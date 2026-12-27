@@ -95,7 +95,7 @@ class Play(Base):
         quest = {1: one(s.group(AND, s.leaf(2200, 20)))}
         out = self.play(s.World(quest))
         self.assertEqual((out["verdict"], out["record"], out["kind"]), ("stuck", 10, 2200), out)
-        out = self.play(s.World({1: one(s.group(AND, s.leaf(2200, 20)))}, learns={2645: 20}))
+        out = self.play(s.World({1: one(s.group(AND, s.leaf(2200, 20)))}, learns={22: 20}))
         self.assertEqual(out["verdict"], "finished", out)
 
     def test_staging(self):
@@ -143,7 +143,7 @@ class Play(Base):
         self.assertEqual((passed, why.startswith("says nothing")), (False, True), why)
 
     def test_case_record_must_run(self):
-        p, t, limits = self.rig(s.World({1: one(s.leaf(2200, 20))}, learns={2645: 20}))
+        p, t, limits = self.rig(s.World({1: one(s.leaf(2200, 20))}, learns={22: 20}))
         passed, why = cases.run_case(p, {"name": "n", "quest": 1, "past_record": 10}, t, limits, self.clock.time)
         self.assertTrue(passed, why)
 

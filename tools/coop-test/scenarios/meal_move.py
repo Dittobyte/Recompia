@@ -5,7 +5,7 @@ import time
 from common import bag_count, check, open_quest, settle, slot_of, wait
 from quest_trace import LEARNING, learned_condition
 
-MEAL, MOVE = 2645, 20
+MEAL, MOVE = 22, 20   # the simple salad (2645 is the number of its name)
 
 
 def moves(run):

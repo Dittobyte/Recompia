@@ -104,6 +104,7 @@ void install_all(uint64_t base, play::GameHost* host, const play::Settings& s) {
         return true;
     };
     br.quests = &world::server::why::json;
+    br.server_stage = &test_bridge::server_stage;
     test_bridge::set_role(br);
 #endif
     r.tick.add_mid(base + layout::kFrameStep, &hook_game_frame);

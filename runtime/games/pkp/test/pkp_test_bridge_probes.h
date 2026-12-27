@@ -51,4 +51,11 @@ bool dispatch_probe(::Ctx* c, uint64_t base, const Role& role, const std::string
 bool dispatch_quests(::Ctx* c, uint64_t base, const Role& role, const std::string& method, const std::string& line, bool* ok_out,
                      std::string* reply_out);
 
+// The same for what brings a world to a step: buried.list, buried.put {x, y, z, relic}, camera.get, and on the server story.about {slot},
+// story.scene {slot, scene}, story.event {slot, event, callback}, story.point {group, point}, recipe.learn {slot, recipe} and
+// dream.start {seed, theme} (pkp_test_bridge_staging.cpp).
+bool dispatch_staging(::Ctx* c, uint64_t base, const Role& role, const std::string& method, const std::string& line, bool* ok_out,
+                      std::string* reply_out);
+bool server_stage(::Ctx* c, uint64_t base, const std::string& method, const std::string& line, std::string* out);   // Role::server_stage, in the server only
+
 }  // namespace nxrt::games::pkp::test_bridge

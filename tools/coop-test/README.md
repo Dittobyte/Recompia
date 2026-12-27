@@ -44,8 +44,16 @@ Bringing the world to a situation, with `run.server.call(method, ...)`. The serv
 | `tp`, `slot=1, x=, y=, z=` | Moves a player |
 | `bag.give`, `slot=1, item=, count=` | Puts an item in a player's bag |
 | `time.freeze`, `hour=6.5`; `weather`, `id=1` | Time of day; weather |
+| `story.about`, `slot=1` | The story's next scene, item or warp is this player's. Call it, then `quest.start` |
+| `story.scene`, `slot=1, scene=`; `story.event`, `slot=1, event=, callback=` | Queues a scene, or an event with the callback number the game's own call passes. Refused while a talk runs |
+| `story.point`, `group=, point=` | The cell of a point a record names |
+| `buried.list`; `buried.put`, `x=, y=, z=, relic=True` | The buried finds of the area; puts one into a natural block. Digging it out is the player's part, and one Rock Smash hit loosens a relic. `abilities set 15` when `open` is false |
+| `recipe.learn`, `slot=1, recipe=` | The world learns a recipe |
+| `dream.start`, `seed=1, theme=0` | Everybody travels to a Dream Island. The talk and the vote before it are left out |
 
-`quest.list`, `quest.get` and `save.read` also work on a player (`run.players[0].call`): compare `state` and `met` to see what a player was not told (give a change two seconds to arrive; a player's lists are not kept up). A player's slot is `status()["member"]`; slot 0 is the server's own body. Areas, abilities and the calendar are console commands: `travel`, `abilities`, `clock` (`help` lists all).
+`quest.list`, `quest.get`, `save.read` and `buried.list` also work on a player (`run.players[0].call`): compare `state` and `met` to see what a player was not told (give a change two seconds to arrive; a player's lists are not kept up). A player's slot is `status()["member"]`; slot 0 is the server's own body. Areas, abilities and the calendar are console commands: `travel`, `abilities`, `clock` (`help` lists all).
+
+On a player with a picture, `camera.get` says where the camera stands and looks, and `camera.set` (`yaw`, `pitch`, `dist`) turns it. A player without a picture sends no camera ray, so what the story asks about looking needs a picture.
 
 ## Edits of the game's code
 
