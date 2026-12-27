@@ -53,6 +53,7 @@ constexpr size_t kStoryFlagBytes = 4;
 constexpr uint32_t kStoryFlagMax = 20;
 // The home record per character index (0x20 bytes: +8 u8 its kind 1..3, +0xc u8 its stage); a visitor reads the copy of the host's.
 constexpr uint64_t kSaveHome = 0x8b860, kSaveHomeMirror = V300(0x151e738ull, 0x154e468ull), kHomeSize = 0x20, kHomeKind = 8, kHomeStage = 0xc;
+constexpr uint64_t kHomeArea = 0x16;   // u8: the area it can be called in with a doll (0x5c1360 compares it with kStateStage)
 constexpr uint32_t kHomeCount = 0x41a;
 // A creature's friend record, through its component (a resident's part + 0x2ca0; a talk target with none has the stand-in).
 constexpr uint64_t kNoComponent = M(0x36ead48);     // main + : the stand-in component
@@ -1710,6 +1711,7 @@ constexpr uint64_t kSwapStart = V300(0x4b17e0, 0);
 // 3.0.0: Inspect on a Drifloon doll (trip to Dream Island). kCraftInspectStart(w0 lane, w1 item/doll id,
 // &u16 actor id) queues event 0xf78 on the lane. Its only caller is the doll Inspect press (0x8a2ba0).
 constexpr uint64_t kCraftInspectStart = V300(0x4b3340, 0);
+constexpr uint16_t kDrifloonChara = 0x7f;   // data id 0x7b + kSpawnCharaBias, the creature the doll calls
 // 3.0.0: secondary creature interaction to take back worn accessories. kWornTakeStart(w0 lane, &u16 actor id)
 // queues kWornTakeEvent (0x1575) directly via kEventQueueEnqueue, bypassing kTalkStart.
 constexpr uint64_t kWornTakeStart = V300(0x348b00, 0);

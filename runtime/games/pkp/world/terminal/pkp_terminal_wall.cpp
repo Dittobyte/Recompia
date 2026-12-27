@@ -460,16 +460,12 @@ int on_swap_start(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
-// Inspect on a Drifloon doll (trip to Dream Island) queues event 0xf78 here. On a visitor that runs locally,
-// asks for creature ownership (which the tunnel refuses) and clears a byte in the visitor's host-copy of m_CraftRefine. When a creature is
-// named, send the press to the server so it runs the same event as a talk.
+// Inspect on a Drifloon doll (trip to Dream Island) queues event 0xf78 here. On a visitor that would run locally: it makes a Drifloon only
+// this game has, asks for creature ownership (which the tunnel refuses) and leaves the call reserved on the server. So the press goes to the
+// server, which runs the same event as a talk, whether Drifloon is here already or comes with it.
 int on_craft_inspect_start(::Ctx* c, uint64_t, void*) {
     const uint16_t param = static_cast<uint16_t>(c->x[1] & 0xffffu);
     const uint16_t actor = guest::ok(c->x[2], 2) ? guest::rd<uint16_t>(c->x[2]) : 0x0800u;
-    if (!residents::actor_by_id(st().base, actor)) {
-        NXLOG_I(kTag, "talk: craft-station inspect (param 0x%x, actor 0x%x): no creature named here, left to local game", param, actor);
-        return 0;
-    }
     talk::ask_craft_inspect(st().base, actor, param);
     return 1;
 }

@@ -813,7 +813,9 @@ void send_ask(uint64_t base, uint16_t actor, proto::Intent in) {
     if (g_line_busy.load(std::memory_order_relaxed))
         NXLOG_I(kTag, "talk: press at actor 0x%x: the talk line is taken by somebody else, asked anyway", actor);
     const uint64_t creature = residents::actor_by_id(base, actor);
-    const uint32_t chara = creature ? residents::chara_of(base, creature) : L::kCharaCount;
+    // A doll names nobody while Drifloon is not here: the server's scene makes it.
+    const uint32_t nobody = in.swap == proto::Intent::kTalkCraftInspect ? L::kDrifloonChara : L::kCharaCount;
+    const uint32_t chara = creature ? residents::chara_of(base, creature) : nobody;
     if (chara >= L::kCharaCount) {
         NXLOG_W(kTag, "talk: press at actor 0x%x: no creature has that number here, nothing asked", actor);
         return;

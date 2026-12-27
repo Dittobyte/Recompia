@@ -23,6 +23,7 @@
 #include "world/server/pkp_world_entities.h"
 #include "world/server/pkp_world_event_lane.h"
 #include "world/server/pkp_world_executor.h"
+#include "world/server/pkp_world_reservations.h"
 #include "world/server/pkp_world_scene_limits.h"
 #include "world/server/pkp_world_snapshot.h"
 #include "world/server/pkp_world_story_notices.h"
@@ -108,6 +109,7 @@ struct Talk {
     uint32_t command = 0, step = 0;
     std::map<uint32_t, unsigned> commands;
     unsigned answers = 0, by_default = 0;
+    bool doll = false;                        // Inspect at a Drifloon doll
     bool worlds = false;                      // a scene the world's story started
     uint16_t town = 0;                        // which event of the town's introduction it is, 0: none
     item_out::Hand hand;                      // the player's, as the game sees it while this talk runs
@@ -675,6 +677,7 @@ void over(const char* how) {
             cmds.empty() ? "none" : cmds.c_str(), census.c_str(), actions::record_version(t.slot), event_lane::line(runner()).c_str());
     if (!t.let_go) send_end(t.slot, t.chara, t.id, how, entered_photo);
     story_players::involved(t.slot, "had the last scene");
+    if (t.doll) reservations::end_doll_call(g_base, "the doll's talk is over");   // the game keeps it held after a "no"
     if (t.town) story_notices::town_event_over(t.slot, t.town, !t.defaults && t.force.empty());
     if (t.row >= 0) {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -695,6 +698,19 @@ std::string lane_taken(const Runner& r) {
     if (g_blocked) return "the last talk's event has not let go yet";
     if (r.busy() || r.pending) return "the world is playing an event";
     return {};
+}
+
+// Can the doll's scene run here? Drifloon comes only in the area it lives in. The game's host says so with a banner, and this process has no
+// screen: the player gets the refusal that a visitor of the game gets. Empty: go on.
+std::string doll_refusal(bool here, uint32_t doll) {
+    const uint64_t gm = guest::deref(g_base + L::kGameState), save = guest::deref(g_base + L::kSaveRoot);
+    const unsigned area = gm ? guest::rd<uint8_t>(gm + L::kStateStage) : 0;
+    const unsigned home = save ? guest::rd<uint8_t>(save + L::kSaveHome + L::kDrifloonChara * L::kHomeSize + L::kHomeArea) : 0;
+    NXLOG_I(kTag, "talks: doll 0x%x: Drifloon %s, home area %u, present area %u, call held by %d", doll, here ? "here" : "not here", home, area,
+            reservations::doll_call(g_base));
+    reservations::end_doll_call(g_base, "no doll talk runs");
+    if (here || area == L::kStageCloudIsland || home == area) return {};   // Cloud Island has homes of its own: the game's scene judges
+    return text("Drifloon lives in area %u, not in area %u", home, area);
 }
 
 void start(::Ctx* c, const Ask& ask, bool up) {
@@ -729,9 +745,13 @@ void start(::Ctx* c, const Ask& ask, bool up) {
     }
     const uint64_t actor = newcomer ? 0 : residents::actor_of(g_base, in.chara);
     const uint64_t ctx = newcomer ? guest::deref(g_base + L::kArrivalManager) : guest::deref(guest::deref(g_base + L::kTalkCtxGot));
-    if (!ctx || (!newcomer && !actor)) return refuse(slot, in, "that creature is not there");
+    const bool doll = !newcomer && in.swap == proto::Intent::kTalkCraftInspect;
+    const bool comes = doll && !actor && in.chara == L::kDrifloonChara;   // the scene makes it
+    if (!ctx || (!newcomer && !actor && !comes)) return refuse(slot, in, "that creature is not there");
     if (in.swap == proto::Intent::kTalkCraftInspect && !L::kCraftInspectStart)
         return refuse(slot, in, "this game version has no craft-station inspect");
+    if (doll)
+        if (const std::string no = doll_refusal(actor != 0, in.swap_items[0] & 0xffffu); !no.empty()) return refuse(slot, in, no);
     if (in.swap == proto::Intent::kTalkWornTake && !L::kWornTakeStart)
         return refuse(slot, in, "this game version has no worn-item take");
     if (in.swap && in.swap != proto::Intent::kTalkCraftInspect && in.swap != proto::Intent::kTalkWornTake && !L::kSwapStart)
@@ -742,7 +762,9 @@ void start(::Ctx* c, const Ask& ask, bool up) {
     t.chara = in.chara;
     t.row = ask.row;
     t.meeting = newcomer;
-    t.actor_id = newcomer ? 0 : guest::rd<uint16_t>(actor + L::kPlayerActorId);   // the scene makes the creature
+    t.doll = doll;
+    // A newcomer and a called Drifloon are made by their scene. The doll's start then takes the game's "nobody".
+    t.actor_id = newcomer ? 0 : guest::rd<uint16_t>(comes ? g_base + L::kActorIdNone : actor + L::kPlayerActorId);
     t.start_s = t.state_s = t.moved_s = t.key_s = t.asked_s = now_s();
     if (t.actor_id != in.actor)
         NXLOG_W(kTag, "talks: creature %u is actor 0x%x here and 0x%x for slot %u", in.chara, t.actor_id, in.actor, slot);
