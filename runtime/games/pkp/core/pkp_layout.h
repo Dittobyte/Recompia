@@ -84,6 +84,8 @@ constexpr uint64_t kSeenFromScript = V300(0x501188, 0x4ab268);
 constexpr uint64_t kGameState = M(0x36e3c50);     // the game state (stage, session)
 constexpr uint64_t kStateStage = V300(0x30ull, 0x18ull);           // game state: u8, the stage the player is in
 constexpr uint64_t kStateStageReady = 0x12;      // game state: u8, set once the stage is up; the cell writers ask the host only then
+// game state: u32 whose world the stage was entered as, from the trip request: 0 the player's own, 1 another's, 2 a Cloud Island. Logged.
+constexpr uint64_t kStateWorldKind = V300(0x40ull, 0x28ull);
 constexpr uint64_t kStateSession = V300(0xb0ull, 0x90ull);       // game state: u8 Link Play session bits (kSession*); 0 offline
 constexpr uint64_t kStateOwnBag = 0x11;          // game state: u8, bit 0 set: the bag selectors 0x2ecc04 / 0x2e70e0 take the offline bag
                                                  // even in a visit (coop-v2 P0-RE 0x2e70e0)
@@ -1902,6 +1904,13 @@ constexpr uint32_t kContestRows = V300(0x258f30, 0), kContestRowSize = V300(0x10
 constexpr uint32_t kComfortOwn = 0xa2150u, kComfortSize = 0x610u;
 constexpr uint32_t kComfortEnd = kComfortOwn + kCharaCount * kComfortSize;
 constexpr uint32_t kComfortHostCopy = V300(0x1535028u, 0x1564d58u);
+// RequestCharacterOwnership_Response: + kOwnershipCreature the creature's id, + kOwnershipPlaces u8 the places it carries of each of the four
+// comfort lists. Its receiver rewrites that creature's comfort record in a visitor's copy. The creature's record number: the body the id names
+// (kActorFind), a class whose vt + kActorVtHasCreatureData says so, then u32 + kCreatureDataChara of what vt + kActorVtCreatureData returns.
+constexpr uint32_t kOwnershipResponse = 0x06eea045u;
+constexpr uint64_t kOwnershipCreature = V300(0x44, 0), kOwnershipPlaces = V300(0x112, 0);
+constexpr uint64_t kActorVtHasCreatureData = V300(0x1d8, 0), kActorVtCreatureData = V300(0x420, 0);
+constexpr uint64_t kCreatureDataChara = V300(0x32a8, 0);
 inline constexpr SharedRegion kSharedRegions[] = {
     {kFriendOwn, kFriendOwn + kFriendCount * kFriendSize, "friendship (one record per creature)", true},
 #if PKP_GAME_BUILD == 300

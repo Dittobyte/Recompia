@@ -280,4 +280,38 @@ void write_save(uint64_t root, uint32_t off, const void* data, size_t n) { write
 
 uint32_t last_field_seq() { return g_last_field_seq; }
 
+ComfortKept keep_comfort(uint32_t first, uint32_t count) {
+    ComfortKept k;
+    const uint64_t root = g_base ? guest::deref(g_base + L::kSaveRoot) : 0;
+    if (!root || !count || first >= L::kCharaCount || count > L::kCharaCount - first) return k;
+    k.first = first;
+    k.bytes.resize(size_t(count) * L::kComfortSize);
+    if (!guest::read(root + L::kComfortHostCopy + uint64_t(first) * L::kComfortSize, k.bytes.data(), k.bytes.size())) k.bytes.clear();
+    return k;
+}
+
+ComfortChange comfort_changed(const ComfortKept& k, bool put_back) {
+    ComfortChange d;
+    const uint64_t root = g_base ? guest::deref(g_base + L::kSaveRoot) : 0;
+    const uint32_t off = L::kComfortHostCopy + k.first * L::kComfortSize;
+    if (!root || k.bytes.empty() || !guest::ok(root + off, k.bytes.size())) return d;
+    const auto* now = reinterpret_cast<const uint8_t*>(root + off);
+    if (std::memcmp(now, k.bytes.data(), k.bytes.size()) == 0) return d;
+    size_t last = SIZE_MAX;
+    for (size_t i = 0; i < k.bytes.size(); ++i) {
+        if (now[i] == k.bytes[i]) continue;
+        const size_t record = i / L::kComfortSize;
+        if (!d.bytes++) {
+            d.chara = k.first + static_cast<uint32_t>(record);
+            d.offset = static_cast<uint32_t>(i % L::kComfortSize);
+        }
+        if (record != last) {
+            last = record;
+            ++d.records;
+        }
+    }
+    if (put_back) write_root(root, off, k.bytes.data(), k.bytes.size());
+    return d;
+}
+
 }  // namespace nxrt::games::pkp::world::client::shared

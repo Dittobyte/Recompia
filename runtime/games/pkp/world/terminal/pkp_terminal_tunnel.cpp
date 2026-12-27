@@ -2,6 +2,7 @@
 // Clean-room terminal client: D0 native-visitor tunnel (pkp_terminal_tunnel.h).
 #include "world/terminal/pkp_terminal_tunnel.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -18,6 +19,7 @@
 #include "ui/pkp_screens.h"
 #include "world/client/pkp_world_apply.h"
 #include "world/client/pkp_world_own_player.h"
+#include "world/client/pkp_world_shared.h"
 #include "world/shared/pkp_world_bag.h"
 #include "world/shared/pkp_world_cells.h"
 #include "world/shared/pkp_world_ledger.h"
@@ -468,6 +470,20 @@ bool own_bag_only(uint32_t type, uint32_t item_kind) {
     return type == L::kMsgHashRespPickParts || type == L::kStrengthResponse || type == L::kMsgHashNotice;
 }
 
+// The record number of the creature an ownership answer names, found as its receiver finds it (layout::kOwnershipResponse). kCharaCount: none.
+uint32_t answered_chara(::Ctx* c, uint64_t base, uint64_t msg) {
+    if constexpr (L::kCreatureDataChara == 0) return L::kCharaCount;
+    const uint64_t pm = players::manager(base);
+    const uint64_t body = pm ? guest::call(c, base + L::kActorFind, pm, msg + L::kOwnershipCreature, 0, 0, 0, guest::scratch(c)) : 0;
+    const uint64_t vt = body ? guest::deref(body) : 0;
+    const uint64_t has = vt ? guest::deref(vt + L::kActorVtHasCreatureData) : 0, get = vt ? guest::deref(vt + L::kActorVtCreatureData) : 0;
+    if (!has || !get || !(guest::call(c, has, body, 0, 0, 0, 0, guest::scratch(c)) & 1)) return L::kCharaCount;
+    const uint64_t data = guest::call(c, get, body, 0, 0, 0, 0, guest::scratch(c));
+    uint32_t chara = L::kCharaCount;
+    if (!data || !guest::read(data + L::kCreatureDataChara, chara)) return L::kCharaCount;
+    return std::min(chara, L::kCharaCount);
+}
+
 bool dispatch_one(::Ctx* c, const proto::NativeTunnel& pkt) {
     State& s = st();
     uint32_t sess = 0, snap = 0, prev_rx = 0;
@@ -523,6 +539,8 @@ bool dispatch_one(::Ctx* c, const proto::NativeTunnel& pkt) {
     std::optional<wall::OwnerScope> owner;
     std::optional<story_notices::Grant> grant;   // the object this player asked for: the receiver may run its use
     std::optional<cells::ReceiveGate> gate;   // as in the game's own receive pump: what a receiver applies is not sent back
+    client::shared::ComfortKept comfort;   // the record an ownership answer's receiver rewrites, as the field stream left it
+    uint8_t places[4] = {};                // and the places that answer carries, per comfort list
     auto before_recv = [&](uint64_t msg, std::string* why) -> bool {
         accepted = net_codec::reply_accepted(pkt.type_hash, msg);
         if ((pkt.type_hash == L::kMsgHashRespGimmick || pkt.type_hash == L::kMsgHashRespGimmickLarge) && accepted.value_or(false)) {
@@ -555,6 +573,19 @@ bool dispatch_one(::Ctx* c, const proto::NativeTunnel& pkt) {
             owner.emplace();
             gate.emplace(s.base);
         }
+        // Bridge (#1539). The receiver rewrites the named creature's comfort record in the visitor's copy from the answer, which carries at
+        // most ten places in all four lists together. The record comes from the field stream, which never sends unchanged bytes again, so
+        // a shorter or older copy would stay. The receiver also does work this player needs, so it is not skipped: the stream's bytes are
+        // kept here and put back after it.
+        if (pkt.type_hash == L::kOwnershipResponse) {
+            const uint32_t chara = answered_chara(c, s.base, msg);
+            if (chara < L::kCharaCount) {
+                comfort = client::shared::keep_comfort(chara, 1);
+                guest::read(msg + L::kOwnershipPlaces, places, sizeof places);
+            } else {
+                NXLOG_I(kTag, "terminal tunnel: ownership answer seq=%u names no creature with a record here: nothing kept", pkt.seq);
+            }
+        }
         return true;
     };
 
@@ -567,6 +598,15 @@ bool dispatch_one(::Ctx* c, const proto::NativeTunnel& pkt) {
         wall::TunnelResponseScope resp_scope;
         ok = net_codec::dispatch(c, s.base, pkt.type_hash, pkt.payload, before_recv, &res, &why);
         if (ok && item_reply) guest::call(c, s.base + L::kItemBarRefresh, 0, 0, 0, 0, 0, guest::scratch(c, 0x200));
+        if (!comfort.bytes.empty()) {
+            const client::shared::ComfortChange d = client::shared::comfort_changed(comfort, true);
+            static uint32_t answers = 0;
+            if (const uint32_t n = ++answers; d.bytes || n <= 100 || n % 100 == 0)
+                NXLOG_I(kTag, "terminal tunnel: ownership answer seq=%u creature %u carries %u+%u+%u+%u comfort places: its receiver changed %zu "
+                              "bytes of the visitor's record (first +0x%x)%s, answer %u",
+                        pkt.seq, comfort.first, unsigned(places[0]), unsigned(places[1]), unsigned(places[2]), unsigned(places[3]), d.bytes,
+                        d.offset, d.bytes ? ", the field stream's put back" : "", n);
+        }
         grant.reset();
         gate.reset();
         owner.reset();
