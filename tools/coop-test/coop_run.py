@@ -192,6 +192,9 @@ class CoopRun:
         self.runtimes, self.max_seconds, self.quick, self.area = runtimes, max_seconds, quick, area
         self.memory: dict[str, float] = {}
         self.players: list[Companion] = []
+        self.items: dict[str, Any] = {}     # a scenario's own results, kept in result.json however the run ends
+        self._starts: list[argparse.Namespace] = []
+        self._restarts = 0
         self.server: Server | None = None
         self.seconds: dict[str, float] = {}
         self.exit_codes: dict[str, int | None] = {}
@@ -273,10 +276,36 @@ class CoopRun:
             who = self.known[n]
             me = Companion(os.path.join(self.folder, f"player{n + 1}"))
             self.players.append(me)
-        me.start(argparse.Namespace(
+        self._starts.append(argparse.Namespace(
             game=self.game, identity=None, player=who, name=who["name"], uid=who["uuid"], connect=f"127.0.0.1:{self.server.port}",
             password="", bridge=free_port(), max_seconds=self.max_seconds, timeout=150))
+        me.start(self._starts[n])
         return me
+
+    def rejoin(self, i: int = 0) -> Companion:
+        """The same player again, after it left."""
+        me, args = self.players[i], self._starts[i]
+        args.bridge, args.connect = free_port(), f"127.0.0.1:{self.server.port}"
+        me.start(args)
+        return me
+
+    def restart(self, edit: Callable[[str], None] | None = None) -> None:
+        """Every player leaves, the server stops with its save and starts again on the same world. edit(world): changes between the two."""
+        for p in self.players:
+            if p.running():
+                p.leave()
+        port, code = self.server.port, self.server.stop()
+        if code:
+            raise Failure(f"the server ended with exit code {code} at the restart")
+        if self.server.b:
+            self.server.b.close()
+        self._restarts += 1
+        world = os.path.join(self.folder, "world")
+        os.replace(self.server.log, os.path.join(self.folder, f"server.before-restart{self._restarts}.log"))   # the new one must not show old lines
+        if edit:
+            edit(world)
+        self.server = Server(self.game, world, port, free_port(), self.max_seconds)
+        self.server.wait_up(120)
 
     def __exit__(self, kind: Any, value: Any, tb: Any) -> bool:
         self._end(kind is None)
@@ -330,13 +359,17 @@ class CoopRun:
     def _collect(self) -> None:
         shutil.rmtree(self.out, ignore_errors=True)
         os.makedirs(self.out)
-        for source, name in [(self.server.log, "server.log")] * bool(self.server) + [(p.log, f"player{i}.log") for i, p in enumerate(self.players, 1)]:
+        logs = [(self.server.log, "server.log")] * bool(self.server) + [(p.log, f"player{i}.log") for i, p in enumerate(self.players, 1)]
+        logs += [(os.path.join(self.folder, f"server.before-restart{n}.log"), f"server.before-restart{n}.log") for n in range(1, self._restarts + 1)]
+        logs += [(f"{p.log}.{n}", f"player{i}.earlier{n}.log") for i, p in enumerate(self.players, 1) for n in (1, 2)]
+        for source, name in logs:
             if os.path.isfile(source):
                 shutil.copyfile(source, os.path.join(self.out, name))
 
     def alarms(self) -> list[str]:
         """The lines of the collected logs that a good run does not have."""
-        bad = re.compile(r"GUEST BREAK|HOST EXCEPTION|a hook point is missing|STATE ALARM|state alarm")
+        bad = re.compile(r"GUEST BREAK|HOST EXCEPTION|a hook point is missing|write-wall VIOLATION|logic-wall VIOLATION|"
+                         r"STATE ALARM|state alarm|state-alarm (?:slot=|\(client\))")
         out = []
         for name in sorted(os.listdir(self.out)):
             with open(os.path.join(self.out, name), encoding="utf-8", errors="replace") as f:
@@ -403,13 +436,15 @@ def main() -> None:
             for command in a.console:
                 print("\n".join(run.server.console(command)), flush=True)
             result["result"] = run._timed("scenario", lambda: act(run))
-        result["alarms"] = run.alarms()
-        result["ok"] = not result["alarms"]
+        result["ok"] = True
     except (Failure, BridgeError, OSError) as e:
         result["error"] = str(e)
     except Exception:   # a fault of the scenario itself
         result["error"] = traceback.format_exc()
-    result.update(problems=run.problems, exit_codes=run.exit_codes, seconds={**run.seconds, "all": round(time.time() - t0, 1)},
+    if os.path.isdir(run.out):   # also after a failure
+        result["alarms"] = run.alarms()
+        result["ok"] = result["ok"] and not result["alarms"]
+    result.update(items=run.items, problems=run.problems, exit_codes=run.exit_codes, seconds={**run.seconds, "all": round(time.time() - t0, 1)},
                   peak_ram_gib=run.memory, logs=run.out)
     os.makedirs(run.out, exist_ok=True)
     with open(os.path.join(run.out, "result.json"), "w", encoding="utf-8") as f:
