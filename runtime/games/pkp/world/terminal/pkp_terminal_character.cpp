@@ -127,6 +127,14 @@ void begin(uint8_t flags) {
 
 bool choosing() { return g_new.load(std::memory_order_relaxed); }
 
+// Without this the cancelled editor would pass for a chosen look.
+void interrupted() {
+    if (!g_choosing) return;
+    g_choosing = false;
+    g_ask_look.store(true, std::memory_order_relaxed);
+    NXLOG_I(kTag, "terminal: the new player's look editor is cancelled for a trip: asked again after it");
+}
+
 bool may_write(uint64_t off) {
     const uint32_t own = g_own_look.load(std::memory_order_relaxed);
     if (own && off >= own && off < own + L::kLookRecordSize) return true;

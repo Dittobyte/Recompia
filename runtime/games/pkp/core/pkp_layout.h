@@ -1470,6 +1470,8 @@ constexpr size_t kLookBytes201 = 12, kLookColors201 = 7;           // a look tha
 constexpr uint64_t kLookWorn = V300(0x28, 0x1e);                   // A + : the styles its model wears now; the look editor reads these
 // The look editor as the mirrors and the game's opening use it: Open starts it on the next frame, Idle's bit 0 is set once it is closed.
 constexpr uint64_t kLookEditorOpen = V300(0xb69eb0, 0xa86f30), kLookEditorIdle = V300(0xb69ef0, 0xa86f70);
+// (): the editor closes without a change and its figure goes; a mirror calls it when it is taken away while in use.
+constexpr uint64_t kLookEditorCancel = V300(0xb69ed0, 0xa86f50);
 // A player's body (G0.7-RUNTIME): *(player + kPlayerBody); body + kBodyStep vec4 the per-frame displacement the movement controller
 // made (kSetMovementStep(player, &vec4) writes it, the call the movement update 0x714628 makes at 0x714aac), body + kBodyFlags u16
 // (0x2 on the ground, bit kBodyAirborne set in the air).
