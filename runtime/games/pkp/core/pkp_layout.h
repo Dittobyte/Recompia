@@ -1807,6 +1807,10 @@ constexpr uint64_t kRunnerActorStore = 0x1aa0;
 constexpr uint64_t kRunnerPartArray = 0x1ae0, kRunnerPartStore = 0x1af8;
 // Other 8-byte words of the runner that can hold addresses of its process (the constructor sets each to 0). The text code reads none.
 constexpr uint64_t kRunnerPointerWords[] = {0x1ad8, 0x1b28, 0x1cb0, 0x1fa8};
+// The runner's two hash tables {offset, bytes}, header and storage: their links and buckets are addresses inside their own runner, which the
+// constructor sets. The text code reads neither.
+struct RunnerTable { uint64_t at, bytes; };
+constexpr RunnerTable kRunnerTables[] = {{0x1b30, 0x130}, {0x1cb8, 0x268}};
 constexpr uint64_t kRunnerNewActor = 0x1514;   // u32: the actor id of the creature command proto::kMakesCreature made
 constexpr uint64_t kActorResolve = M(0x4a0460), kActorFind = M(0x2a8384);
 // The highest actor code a camera cue's arg resolves to an actor (R15: codes 1024..1057 go 0x456814 -> kActorFind); the cue check

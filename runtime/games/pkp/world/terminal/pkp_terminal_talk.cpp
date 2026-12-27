@@ -165,6 +165,8 @@ struct RunnerRegsScope {
         guest::wr<uint64_t>(er + L::kRunnerActorArray, er + L::kRunnerActorStore);   // the talk's actors came with the registers
         guest::wr<uint64_t>(er + L::kRunnerPartArray, er + L::kRunnerPartStore);     // and who takes part in it
         guest::wr<uint64_t>(er + L::kRunnerObject, 0);
+        for (const L::RunnerTable& t : L::kRunnerTables)   // this runner's own: they point into themselves, and the server sends them empty
+            std::memcpy(reinterpret_cast<void*>(er + t.at), saved_regs.data() + (t.at - L::kRunnerRegsFrom), t.bytes);
         active = true;
     }
 

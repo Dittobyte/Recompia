@@ -11,7 +11,7 @@
 - Return Home now overrides the position saved at join. Clearing stale arrival events also addresses a possible cause of the black screen after changing areas (#1591).
 - Ordinary sparkling ripple finds now trigger the game's reward presentation for the player who collected the item (#1592).
 - The server now sends carried items for residents. The client retries their animations when their models load (#1593).
-- Conversations and choices now appear in each player's own language instead of the server's (#1513). The server and all players need to update.
+- Conversations and choices now appear in each player's own language instead of the server's (#1513). A few lines may still appear in the server's language. The server and all players need to update.
 - Return Home to another area now uses the game's own arrival to bring you to your home there, including a home inside a building. The server now also counts you as inside that building, so leaving it no longer upsets its count of who is there (#1517).
 - Other players' air bubble under water is now shown (#1524).
 - The PC shop now shows the daily rotation row to every player in co-op (#1577). Press **Update co-op** once.

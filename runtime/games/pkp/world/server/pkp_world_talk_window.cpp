@@ -109,8 +109,8 @@ std::vector<uint8_t> pack_text_ref(uint64_t ref, size_t bytes, std::vector<std::
 }
 
 // Snapshots the lane-0 event runner's script registers (u16 kRunnerEvent + [kRunnerRegsFrom..kRunnerSlot)) so a player's game can run
-// kTextExpand itself. The pointers to the runner's lists, its object and kRunnerPointerWords are zeroed. The two containers in the block
-// keep their own pointers: the text code does not read them, and the player's game puts its own block back right after.
+// kTextExpand itself. The pointers to the runner's lists, its object, kRunnerPointerWords and its two tables are zeroed: an address of the
+// server means nothing there. The text code reads none of the tables, and the player's game keeps its own.
 void pack_runner_regs(std::vector<uint8_t>* out) {
     out->clear();
     const uint64_t er = guest::deref(g_base + L::kEventRunners);
@@ -128,6 +128,7 @@ void pack_runner_regs(std::vector<uint8_t>* out) {
     zero_field(L::kRunnerPartArray, 8);
     zero_field(L::kRunnerObject, 8);
     for (const uint64_t at : L::kRunnerPointerWords) zero_field(at, 8);
+    for (const L::RunnerTable& t : L::kRunnerTables) zero_field(t.at, t.bytes);
 }
 
 void show_message(::Ctx* c, uint64_t m, uint8_t mode) {
