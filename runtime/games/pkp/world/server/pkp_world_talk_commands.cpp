@@ -39,6 +39,7 @@ constexpr uint32_t kAlsoSeen[] = {proto::kHoldsItem, proto::kDropsHeld,
                                   proto::kStartsMusic, proto::kStopsMusic, proto::kPartEffect, proto::kPlaysSound, proto::kStopsSound,
                                   proto::kMixesSound, proto::kClearsFace, proto::kShowsEffect, proto::kFadesOne, proto::kSceneLightPreset,
                                   proto::kSceneLightPresetOff, proto::kSceneLight, proto::kWorldEffect, proto::kFadesOthers, proto::kActorEffect};
+constexpr uint32_t kStatusPanel = 0x3a;   // how a creature likes to live here (args: the creature, not 0 to close it)
 // 0x21 and 0x3c advance environment time on the server and skip host-only placement online; they do not travel to another area.
 constexpr uint32_t kTravels[] = {0x9b};
 
@@ -72,14 +73,6 @@ uint32_t arg(uint32_t argc, const uint32_t* args, uint32_t i) {
 }
 
 }  // namespace
-
-bool opens_panel(uint64_t cmd) {
-    const uint32_t argc = guest::rd<uint32_t>(cmd + L::kCommandArgc);
-    const uint64_t args = guest::rd<uint64_t>(cmd + L::kCommandArgs);
-    if (guest::rd<uint32_t>(cmd) != kStatusPanel || (argc && !guest::ok(args, argc * 8))) return false;
-    const uint32_t closes = arg(argc, reinterpret_cast<const uint32_t*>(args), 1);
-    return closes == 0 || closes == kUnread;
-}
 
 const char* closed_reason(uint32_t id) {
     for (const Closed& c : kClosed)

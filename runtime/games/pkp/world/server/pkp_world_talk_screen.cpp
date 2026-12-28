@@ -17,7 +17,6 @@
 #include "nxrt/log.h"
 #include "world/server/pkp_world_acting.h"
 #include "world/server/pkp_world_shared_bags.h"
-#include "world/server/pkp_world_talk_commands.h"
 #include "world/server/pkp_world_talk_photo.h"
 #include "world/server/pkp_world_talk_storage.h"
 #include "world/server/pkp_world_talk_window.h"
@@ -43,7 +42,6 @@ uint64_t g_base = 0;
 uint32_t g_talk = 0;
 std::vector<Held> g_held;   // one per track, oldest first
 std::vector<proto::Present> g_out;
-bool g_panel = false;   // the creature's status panel is open on the player's screen
 const std::string* g_typed = nullptr;   // the name for the command that asks for it (name_town)
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -169,22 +167,6 @@ int on_ask_text(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
-// "Is the creature's status panel open?" After a talk about how the creature lives, the game asks this before the creature says what it
-// would like. The panel is on the player's screen and never on this one, so the answer comes from what was sent there (#1651).
-int on_panel_open(::Ctx* c, uint64_t, void*) {
-    if (!g_talk) return 0;
-    NXLOG_I(kTag, "talk screen: talk %u: the game asks whether the creature's status panel is open: %s", g_talk, g_panel ? "yes, on the player's screen" : "no");
-    if (!g_panel) return 0;
-    c->x[0] = 1;
-    return 1;
-}
-
-// The game closes the panel by itself when the talk moves on. The player's game does it at the talk's end.
-int on_panel_close(::Ctx*, uint64_t, void*) {
-    g_panel = false;
-    return 0;
-}
-
 // The game's own command stores the name.
 std::string name_town(::Ctx* c, const Held& h, const std::string& name) {
     g_typed = &name;
@@ -235,10 +217,6 @@ void start(HookSet& hooks, uint64_t base) {
     stop();
     g_base = base;
     hooks.add_entry(base + L::kAskText, &on_ask_text);
-    if (L::kStatusPanelIsOpen) {
-        hooks.add_entry(base + L::kStatusPanelIsOpen, &on_panel_open);
-        hooks.add_entry(base + L::kStatusPanelClose, &on_panel_close);
-    }
 }
 
 void stop() {
@@ -255,7 +233,6 @@ void end() {
     g_talk = 0;
     g_held.clear();
     g_out.clear();
-    g_panel = false;
 }
 
 uint64_t run(::Ctx* c, uint64_t track, uint64_t command) {
@@ -274,7 +251,6 @@ uint64_t run(::Ctx* c, uint64_t track, uint64_t command) {
         }
         if (id == proto::kPointsAt) add_place(c, runner, &p, &args);
         if (id == proto::kAsksSwaps && ported(Part::Items)) add_held(runner, &p, &args);
-        if (id == talk_commands::kStatusPanel) g_panel = talk_commands::opens_panel(command);
         p.seq = talk_window::next_seq();
         NXLOG_I(kTag, "talk screen: talk %u command 0x%x (%u) runs in the player's game, arguments [%s]", g_talk, id, p.seq, args.c_str());
         g_held.push_back({Wait{p.seq, id, now_s()}, track, command, std::nullopt, {}});

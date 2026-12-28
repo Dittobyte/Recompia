@@ -15,8 +15,6 @@ namespace nxrt::games::pkp::world::server::talk_commands {
 enum class Run : uint8_t { Server, Window, Screen, Skip, Closed };
 
 // `args`: the command's argument list, two words each (tag, value); null when it cannot be read.
-constexpr uint32_t kStatusPanel = 0x3a;   // the creature's status panel, how it likes to live here (args: the creature, not 0 to close it)
-bool opens_panel(uint64_t cmd);
 Run command_run(uint32_t id, uint32_t argc, const uint32_t* args);
 // The server runs it, and the talking player's game runs it too: music, sounds, a creature that fades (talk_screen::also_seen).
 bool also_seen(uint32_t id);
