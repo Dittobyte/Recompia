@@ -1,12 +1,15 @@
 """A player eats the meal that teaches the stronger Leafage (#1605): the world learns the move and keeps it over a rejoin.
-The test world must not have the move yet."""
+The test world must not have the move yet. Two rules of the game itself come first: with full points nothing can be eaten, and a salad only
+restores points until the story has opened its strength (STRENGTH)."""
 import time
 
-from common import bag_count, check, open_quest, settle, slot_of, wait
+from common import bag_count, check, choose, open_quest, settle, slot_of, stand, wait
 from companion import Failure, is_world_screen
 from quest_trace import LEARNING, learned_condition
 
 MEAL, MOVE = 22, 20   # the simple salad (2645 is the number of its name)
+STRENGTH = 71         # the story's unlock that lets a salad make Leafage stronger
+OPEN_GROUND, WATER_GUN, SPRAYS = (1013, 37, 1132), 3, 8
 _TARGET_BLOCKERS = ("talk_ready", "pickup", "carry", "object", "drop")
 
 
@@ -51,6 +54,17 @@ def _confirm_world_hand(p, item, picked, seconds=2.5):
         "ui": ui_now,
         "target": tgt,
     }
+
+
+def spend_points(run, p, slot):
+    """Sprays into the open until the server knows of fewer points: eating is refused at full points."""
+    stand(run, slot, OPEN_GROUND)
+    choose(p, WATER_GUN)
+    full = run.server.call("player", slot=slot)["pp"]
+    for _ in range(SPRAYS):
+        p.press("ZR", 10)
+        time.sleep(1.2)
+    return wait("points spent", 10, lambda: run.server.call("player", slot=slot)["pp"] < full)
 
 
 def eat(run, p, slot, item):
@@ -118,14 +132,17 @@ def run(run):
     if MOVE in moves(run):
         raise AssertionError("the test world already has the move")
     open_quest(run, LEARNING)
+    run.server.console(f"abilities set {STRENGTH}")
 
     def learned():
+        spend_points(run, p, slot)
         eat(run, p, slot, MEAL)
         run.server.wait_log(rf"learned move {MOVE} from a meal", 40)
         wait("the learned move", 40, lambda: MOVE in moves(run))
         return {"moves": moves(run), "condition": wait("the condition of quest 336 to be read as true", 15, lambda: learned_condition(run))}
     if check(run, "10: eating the meal teaches the world", learned):
         def rejoin():
+            settle(p, at_least=8)   # the scene that shows the new move
             p.leave()
             run.rejoin()
             settle(p, at_least=8)

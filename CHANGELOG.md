@@ -9,6 +9,8 @@
 - Drifloon dolls work again in every area, as in single-player. Before, most worlds only got "You can't do that right now" (#1642). If you moved Drifloon to another area, use the doll there.
 - Rotom's CD menu opens for the player who talks to it, and the credits play for that player (#1633).
 - The Rocket Initiation Challenge takes the Office Desks again. Materials left over from an earlier step blocked the last place; they are removed when you open it (#1638).
+- A meal that teaches a stronger move now really teaches it, so Scorbunny's salad and other quests that wait for a move go on. The fix in 0.28.4 did not take effect. If you were stuck, eat the meal again. With full power points nothing can be eaten, so use a move first (#1605, #1613).
+- An area you travel to holds up to 50 Pokémon again, like the area the server starts in. In 0.28.4 it still stopped at 25 (#1630).
 - Added logs for the preview of a building kit that closes after the loading screen (#1635).
 
 ## 0.28.4 (build F: Faun Hotfix a4)
