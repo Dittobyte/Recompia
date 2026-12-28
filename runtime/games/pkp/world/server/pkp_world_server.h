@@ -7,7 +7,6 @@
 // Every join (and rejoin) is answered, after the welcome, with the join snapshot (pkp_world_snapshot.h) on the reliable channel; a server
 // that cannot make one closes the connection (kByeNoSnapshot).
 #pragma once
-#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -118,7 +117,6 @@ private:
         uint64_t state_tx = 0, reliable_tx = 0;   // entity datagrams and reliable entity / time messages sent
         uint64_t state_bytes = 0, rows_tx = 0;    // entity state bytes and rows sent (per second in the stream line)
         std::map<uint32_t, proto::EntityRow> sent;   // per (kind << 16 | key): the row this player last got (deltas)
-        std::array<uint8_t, 8> repeat{};   // per player: ticks its last change still goes out again
         double full_s = 0;                           // the last full refresh (every row, for loss recovery)
         // no position for kAbsentSeconds: its body is hidden and its followers released until its next position
         bool absent = false;
