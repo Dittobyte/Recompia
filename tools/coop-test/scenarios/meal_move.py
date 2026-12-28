@@ -94,6 +94,7 @@ def eat(run, p, slot, item):
             f"(picked={picked}, world={world_state})"
         )
 
+    time.sleep(1.5)   # the item is out before the player can eat
     p.press("A")
     try:
         wait(f"server consumption of item {item}", 12, lambda: bag_count(run, slot, item) < before)
@@ -139,10 +140,10 @@ def run(run):
         eat(run, p, slot, MEAL)
         run.server.wait_log(rf"learned move {MOVE} from a meal", 40)
         wait("the learned move", 40, lambda: MOVE in moves(run))
+        settle(p, at_least=8)   # the scene that shows the new move: the story waits for its end
         return {"moves": moves(run), "condition": wait("the condition of quest 336 to be read as true", 15, lambda: learned_condition(run))}
     if check(run, "10: eating the meal teaches the world", learned):
         def rejoin():
-            settle(p, at_least=8)   # the scene that shows the new move
             p.leave()
             run.rejoin()
             settle(p, at_least=8)
