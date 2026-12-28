@@ -938,6 +938,8 @@ void Server::start_stream(Slot& s, uint32_t gen) {
 }
 
 namespace {
+constexpr uint8_t kPlayerRowRepeats = 3;
+
 bool row_changed(const proto::EntityRow& a, const proto::EntityRow& b) {
     constexpr float kMoveUnits = 2.0f, kTurnRad = 0.02f;   // smaller changes wait for the next full refresh
     const float dx = a.pos[0] - b.pos[0], dy = a.pos[1] - b.pos[1], dz = a.pos[2] - b.pos[2];
@@ -1088,6 +1090,7 @@ void Server::stream() {
         for (const proto::EntitySpawn& e : out.spawns) send_reliable(s, proto::Kind::EntitySpawn, proto::encode(e));   // own: its look
         for (const proto::EntityDespawn& d : out.despawns) {
             s.sent.erase((static_cast<uint32_t>(d.kind) << 16) | d.key);
+            if (d.kind == proto::EntityKind::Player && d.key < s.repeat.size()) s.repeat[d.key] = 0;
             if (!(d.kind == proto::EntityKind::Player && d.key == slot)) send_reliable(s, proto::Kind::EntityDespawn, proto::encode(d));
         }
         if (out.time_changed) send_reliable(s, proto::Kind::WorldTime, proto::encode(out.time));
@@ -1099,7 +1102,13 @@ void Server::stream() {
             if (r.kind == proto::EntityKind::Player && r.key == slot) continue;
             const uint32_t key = (static_cast<uint32_t>(r.kind) << 16) | r.key;
             auto it = s.sent.find(key);
-            if (!full && it != s.sent.end() && !row_changed(r, it->second)) continue;
+            // A player's last change (a landing, a stop) goes out on the next ticks too: a datagram may be lost, and the full refresh that
+            // would make up for it comes up to a second later (#1646).
+            const bool changed = it == s.sent.end() || row_changed(r, it->second);
+            uint8_t* again = r.kind == proto::EntityKind::Player && r.key < s.repeat.size() ? &s.repeat[r.key] : nullptr;
+            const bool repeat = again && !changed && *again;
+            if (again) *again = changed ? kPlayerRowRepeats : static_cast<uint8_t>(repeat ? *again - 1 : 0);
+            if (!full && !changed && !repeat) continue;
             s.sent[key] = r;
             rows.push_back(r);
         }
