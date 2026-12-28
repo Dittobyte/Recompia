@@ -19,6 +19,11 @@ namespace {
 using proto::kTag;
 namespace L = layout;
 
+// The last face asked for. A body that has another one all the same (from a motion of this game's own) is asked once a second.
+struct Face {
+    int last = -1;
+    double at = 0;
+};
 struct ResAnim {
     uint16_t action = 0;
     proto::Carried carried;
@@ -30,14 +35,18 @@ struct ResAnim {
     uint64_t fade_actor = 0;
     bool fade_differs = false, fade_ours = false;   // ours: hidden from the server's state, so nothing here ends it
     double fade_differs_s = 0;
+    Face face;
 };
 struct BodyAnim {
+    Face face;
     uint16_t form = 0, motion = 0, server_motion = 0, server_action = 0;
     double motion_s = 0, form_s = 0;
     bool changing = false, late = false;
     uint16_t seen_motion = 0, seen_server = 0;
     unsigned motion_logs = 0;
-    unsigned action_logs = 0, carried_logs = 0, water_logs = 0;
+    unsigned action_logs = 0, carried_logs = 0, held_logs = 0, water_logs = 0;
+    proto::Held held;   // asked for last
+    double held_s = 0;
     uint64_t plays = 0, refused = 0, overridden = 0;
     bool logged = false;
 };
@@ -46,6 +55,16 @@ uint64_t g_base = 0;
 std::map<uint16_t, ResAnim> g_res;   // chara -> the last reported pose
 std::array<BodyAnim, players::kSlots> g_body{};
 uint64_t g_res_motion_plays = 0, g_res_motion_refused = 0;
+
+// A motion played by its index leaves the face of the one before: creatures slept with open eyes or stood with closed ones (#1640, #1664).
+void face(::Ctx* c, const char* who, unsigned number, uint64_t actor, Face& f, const proto::Anim& want, double t) {
+    if (want.face == f.last && t - f.at < kFaceRetrySeconds) return;
+    f.last = want.face;
+    f.at = t;
+    static uint32_t lines = 0;   // game thread
+    if (anim::show_face(c, g_base, actor, want) && (++lines <= 200 || lines % 100 == 0))
+        NXLOG_I(kTag, "remote anim: %s %u has face %u with motion %u (holds %u, line %u)", who, number, want.face, want.motion, want.face_holds, lines);
+}
 
 // Lines about creatures in a talk have their own limit: the general one is used up long before the first talk.
 bool talk_line() {
@@ -73,6 +92,7 @@ void resident(::Ctx* c, uint16_t chara, uint64_t a, const proto::Anim& want, boo
     if (!g_base) return;
     ResAnim& r = g_res[chara];
     anim::show_carried(a, want.carried);
+    face(c, "resident", chara, a, r.face, want, t);
     bool loaded = false;
     const uint16_t have_m = anim::motion_index(c, g_base, a, &loaded);
     if (r.carried != want.carried || (anim::gathering(want.action) && r.action != want.action)) {
@@ -180,6 +200,7 @@ void player(::Ctx* c, unsigned slot, uint16_t member, uint64_t ch, const proto::
                 guest::rd<uint16_t>(ch + L::kPlayerForm), guest::rd<uint16_t>(ch + L::kPlayerWantedForm), want.form, want.motion, want.action);
     }
     const uint16_t form_now = guest::rd<uint16_t>(ch + L::kPlayerForm);
+    face(c, "player member", member, ch, b.face, want, t);
     if (anim::show_carried(ch, want.carried) && (++b.carried_logs <= 60 || b.carried_logs % 100 == 0))
         NXLOG_I(kTag, "remote anim: player member %u now shows block %u object %u item %u (action %u, change %u)", member, want.carried.block,
                 want.carried.part, want.carried.item, want.action, b.carried_logs);
@@ -226,6 +247,14 @@ void player(::Ctx* c, unsigned slot, uint16_t member, uint64_t ch, const proto::
         b.motion = 0;   // the body was made again: its motion starts over
         NXLOG_I(kTag, "remote anim: player member %u is in form %u after %.2f s (motion pack loaded %d)", member, form_now, t - b.form_s,
                 anim::form_pack_loaded(c, g_base, form_now));
+    }
+    // A body that does not show it although it was asked to (its model still loading, the body made again) is asked once a second, not each frame.
+    if (!(want.held == b.held) || t - b.held_s >= kHeldRetrySeconds) {
+        b.held = want.held;
+        b.held_s = t;
+        if (anim::show_held(c, g_base, ch, want.held) && (++b.held_logs <= 60 || b.held_logs % 100 == 0))
+            NXLOG_I(kTag, "remote anim: player member %u now holds kind %u slot %u id %u (change %u)", member, want.held.kind, want.held.slot,
+                    want.held.id, b.held_logs);
     }
     b.form = want.form;
     if (!want.motion) return;
