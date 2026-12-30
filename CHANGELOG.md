@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Report a bug** (F1): the empty line now says what helps ("In a few words: what happened, and where?"), and **Send** needs at least 4 characters.
+- **Report a bug** (F1): the empty line now says what helps ("In a few words: what happened, and where?"), and **Send** needs more than a letter or two.
 
 ## 0.28.10
 

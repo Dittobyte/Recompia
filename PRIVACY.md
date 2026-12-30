@@ -197,7 +197,8 @@ describes presence as it was and as it will be when it returns.
   the game only if you tick it. Names, room codes and IP addresses are taken out on your PC first (`logbundle.rs`,
   `logbundle_people.rs`). GitHub sees your IP address.
 - Who can read it: the reports go to a private repository of the Recompia maintainers. If a report shows a bug, they may write a public
-  issue about it with facts from the logs, such as the graphics card and the error lines. Your logs are not made public.
+  issue about it: the problem in their own words, with facts from the logs such as the graphics card and the error lines. Your line and
+  your logs are not made public.
 - Kept: the logs for 90 days. The report itself (your line, the facts about the PC and the last error lines) has no set end.
 - Turn it off: do not press Send. To have a report removed, write to the address above with its number. A launcher built without the
   token (built by yourself, for one) sends nothing.
