@@ -33,6 +33,10 @@
 
 Put on the headset and step into the game. It is the same Android app as on a phone: no PC and no streaming.
 
+![Building by hand, and the controllers with a face.](https://raw.githubusercontent.com/Dittobyte/Recompia/main/docs/images/vr/quest3-preview.webp)
+
+**[Watch the video (one minute)](https://github.com/Dittobyte/Recompia/blob/main/docs/images/vr/quest3.mp4)**
+
 **To start:** copy the APK to the headset, prepare the game as on a phone and press **Play**. The app asks how you want to play; **Settings > Headset** changes it later. While you play, hold both sticks for half a second for the next view, or hold the **menu button** for all views, all buttons and the settings.
 
 **Ways to play**
