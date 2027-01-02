@@ -612,6 +612,7 @@ Android on an OpenXR headset, tested on a Meta Quest 3. The controllers are read
 | `vr` | `hints` | `1` | `NXRT_VR_HINTS` | `src/gfx/extras/vr_view.cpp` | The hints in a headset: `1` each until the player has done it, `2` always, `0` never. |
 | `vr` | `load_title_ms`, `load_world_ms` | `46000`, `18000` | `NXRT_VR_LOAD_TITLE_MS`, `NXRT_VR_LOAD_WORLD_MS` | `src/gfx/extras/vr_view.cpp` | How long the way to the title and into the world took the last time, for the loading card's bar; written by the game. |
 | `vr` | `counter_full` | `true` | `NXRT_VR_COUNTER_FULL` | `src/gfx/overlay_hud.cpp` | The frame rate counter in a headset shows all of its rows. `false`: the short one. |
+| `vr` | `big_screen_fast` | `true` | `NXRT_VR_BIG_SCREEN_FAST` | `src/gfx/extras/stereo.cpp`, `stereo_show.cpp`, `src/gfx/nvn/nvn_replay_upscale.cpp`, `nvn_replay_ui.cpp` | On the VR big screen (`!vr::inside()`), blit the spatial scene upscaler output directly into stereo's lean picture instead of writing the presented texture and copying it back before clearing for the HUD (materializing the skipped target write on demand before present or any earlier non-UI pass, clear, copy, or texture read), and use the direct-sample eyes path when the screen is flat. Inactive on non-VR phones and desktop. A/B name `big_screen_fast`. `false`: always use the presented texture copy path. |
 
 ## `controls.ini` keys
 

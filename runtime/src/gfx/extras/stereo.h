@@ -40,6 +40,13 @@ void enlarge(gfx::Device& dev, VkCommandBuffer cb, VkImageView src, VkImageLayou
 // place of capture(), true when this frame is one.
 bool lean_next();
 bool take_lean();
+// [vr] big_screen_fast (default true; A/B name "big_screen_fast"):
+// Big Screen (!vr::inside()) lean handoff directly from the scene upscaler into stereo's lean picture
+// (skipping the blit into the presented texture and capture_before_ui copy).
+bool big_screen_fast();
+bool can_lean_screen();
+bool capture_lean_screen_blit(gfx::Device& dev, VkCommandBuffer cb, VkImage src, VkFormat src_fmt, VkFormat dst_fmt, VkExtent2D extent);
+bool copy_lean_screen_to(VkCommandBuffer cb, VkImage dst, VkExtent2D extent);
 void publish(gfx::Device& dev, VkCommandBuffer cb, uint32_t index, VkImage image, VkImageView view, VkExtent2D extent, VkImageLayout layout);
 void pads_polled();                              // the pads were read (main thread, at every turn of its loop, more often than frames begin)
 void game_read();                                // the game takes what was read last for the frame it works on (its thread)

@@ -128,6 +128,7 @@ void present_on_render_thread(Window* w, int index, bool again) {
     if (early) f.cb = early;
     {
         NXFT("present.transition");
+        replay_materialize_lean_screen(f);
         tex_transition(t, f, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         src = tex_present_view(t);
     }

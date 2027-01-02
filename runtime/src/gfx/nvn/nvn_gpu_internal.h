@@ -475,6 +475,7 @@ void replay_end_submit(Frame& f);
 void replay_request_trace();      // trace the next whole presented frame (any thread)
 void replay_shutdown();           // destroys pipelines and layouts (render thread, device idle)
 void replay_note_presented(Texture* t);   // the present: the game shows t (render thread; nvn_replay_ui.cpp, nxrt/ui_layer.h)
+void replay_materialize_lean_screen(Frame& f);   // Big Screen lean fallback: copy skipped target write back before present (nvn_replay_ui.cpp)
 
 // ---- [nvn] gpu_split (nvn_gpu.cpp) -----------------------------------------------------------------------------------------
 // The recording time of one piece in TSC ticks (ft::tsc; 0: off) and the most pieces one submission is cut into.

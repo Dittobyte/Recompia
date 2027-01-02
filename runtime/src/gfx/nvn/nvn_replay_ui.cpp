@@ -38,6 +38,8 @@ static int g_cut_groups = 0;   // of this frame
 static void mask_close();
 bool g_stretched = false;
 static int g_stretches = 0;    // frames that had one
+static Ref<Texture> g_lean_screen_target;
+static uint64_t g_lean_fb_present = 0, g_lean_fb_draw = 0, g_lean_fb_touch = 0;
 }  // namespace replay
 
 void replay_note_presented(Texture* t) {
@@ -270,13 +272,117 @@ static bool scene_left() {
     return (fx < 1.0f || fy < 1.0f) && !g_stretched && g_stretches > 60;
 }
 
+static void lean_screen_log_fallback(const char* why) {
+    const uint64_t total = g_lean_fb_present + g_lean_fb_draw + g_lean_fb_touch;
+    if (total == 1 || (total & (total - 1)) == 0) {
+        NXLOG_I("stereo", "big_screen_fast: materialized skipped target write before %s (fallbacks: %llu total, %llu present, %llu draw, %llu touch)",
+                why,
+                static_cast<unsigned long long>(total),
+                static_cast<unsigned long long>(g_lean_fb_present),
+                static_cast<unsigned long long>(g_lean_fb_draw),
+                static_cast<unsigned long long>(g_lean_fb_touch));
+    }
+}
+
+static void lean_screen_materialize(Frame& f, bool in_replay, uint64_t& counter, const char* why) {
+    if (!g_lean_screen_target) return;
+    Ref<Texture> t = std::move(g_lean_screen_target);
+    g_lean_screen_target = {};
+    if (in_replay) end_pass();
+    if (!tex_gpu(t.get())) return;
+    // move_layout skips barriers when layout == to, so emit an explicit write-after-write barrier if already in TRANSFER_DST_OPTIMAL.
+    if (tex_layout(t.get()) == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
+        VkImageMemoryBarrier2 mb = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        mb.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        mb.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        mb.oldLayout = mb.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        mb.srcQueueFamilyIndex = mb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        mb.image = tex_image(t.get());
+        mb.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        di.imageMemoryBarrierCount = 1;
+        di.pImageMemoryBarriers = &mb;
+        vkCmdPipelineBarrier2(f.cb, &di);
+    } else {
+        tex_transition(t.get(), f, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    }
+    const VkExtent3D e = tex_image_extent(t.get(), 0);
+    if (extras::stereo::copy_lean_screen_to(f.cb, tex_image(t.get()), VkExtent2D{e.width, e.height})) {
+        VkImageMemoryBarrier2 post = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        post.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        post.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        post.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        post.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT |
+                             VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
+                             VK_ACCESS_2_SHADER_READ_BIT;
+        post.oldLayout = post.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        post.srcQueueFamilyIndex = post.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        post.image = tex_image(t.get());
+        post.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        di.imageMemoryBarrierCount = 1;
+        di.pImageMemoryBarriers = &post;
+        vkCmdPipelineBarrier2(f.cb, &di);
+        tex_mark_gpu_written(t.get(), 0);
+        if (in_replay) rp_bump();
+        ++counter;
+        lean_screen_log_fallback(why);
+    }
+}
+
+void lean_screen_before_stretch(Texture* target) {
+    if (!g_lean_screen_target || !F) return;
+    if (!target || !shares_image(target, g_lean_screen_target.get()))
+        lean_screen_materialize(*F, true, g_lean_fb_touch, "new stretch");
+}
+
+void lean_screen_note(Texture* target) {
+    if (!target) return;
+    if (g_lean_screen_target && F && !shares_image(target, g_lean_screen_target.get()))
+        lean_screen_materialize(*F, true, g_lean_fb_touch, "new stretch");
+    g_lean_screen_target = Ref<Texture>::share(target);
+    rp_bump();
+}
+
+bool lean_screen_pending() { return g_lean_screen_target.get() != nullptr; }
+
+void lean_screen_before_touch(Texture* t) {
+    if (!g_lean_screen_target || !t || !F) return;
+    if (shares_image(t, g_lean_screen_target.get()))
+        lean_screen_materialize(*F, true, g_lean_fb_touch, "texture use");
+}
+
 void capture_before_ui(const ShaderInfo* vs, bool stretch) {
     const bool dl = extras::dlssg::needs_capture(), fg = extras::framegen::needs_capture(), eyes = g_headset && !stretch && extras::stereo::needs_capture();
+    if (g_lean_screen_target) {
+        const bool lean_ok = eyes && !dl && !fg && !vr::inside() && !stretch && vs && !vs->refl.vertex_inputs().empty() &&
+                             !g_xfb.active && S.ncolor > 0 && shares_image(S.color_tex[0].get(), g_lean_screen_target.get()) &&
+                             extras::stereo::can_lean_screen() && !hud_masks();
+        if (!lean_ok) {
+            bool touches = false;
+            for (uint32_t i = 0; i < S.ncolor && i < 8; ++i) {
+                if (shares_image(S.color_tex[i].get(), g_lean_screen_target.get())) {
+                    touches = true;
+                    break;
+                }
+            }
+            if (touches || (eyes && !stretch && vs && !vs->refl.vertex_inputs().empty() && !g_xfb.active && into_presented()))
+                lean_screen_materialize(*F, true, g_lean_fb_draw, "non-UI draw");
+        }
+    }
     if (!(dl || fg || eyes) || !vs || vs->refl.vertex_inputs().empty() || g_xfb.active || !into_presented()) return;
     auto* t = S.color_tex[0].get();
-    end_pass_full_barrier();
-    const auto old = tex_layout(t);
     const bool lean = eyes && extras::stereo::take_lean();
+    const bool fast_lean = lean && !dl && !fg && !vr::inside() && extras::stereo::big_screen_fast();
+    if (fast_lean) {
+        if (P.open) end_pass(true);
+    } else {
+        end_pass_full_barrier();
+    }
+    const auto old = tex_layout(t);
     if (dl || fg || !lean) tex_transition(t, *F, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     if (dl) extras::dlssg::capture(device(), F->cb, tex_image(t), tex_present_format(t), tex_image_extent(t));
     if (fg) extras::framegen::capture(device(), F->cb, tex_image(t), tex_present_format(t), tex_image_extent(t));
@@ -284,13 +390,32 @@ void capture_before_ui(const ShaderInfo* vs, bool stretch) {
         if (!lean)   // else nothing to copy: the scene is already the eyes' own
             extras::stereo::capture(device(), F->cb, tex_image(t), tex_present_format(t), tex_image_extent(t));
         if (extras::stereo::take_apart(hud_masks(), scene_left())) {   // from here the texture holds the 2D alone (hud_layer_blend)
-            tex_transition(t, *F, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            if (fast_lean && tex_layout(t) == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) {
+                VkImageMemoryBarrier2 mb = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+                mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+                mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                mb.dstStageMask = VK_PIPELINE_STAGE_2_CLEAR_BIT;
+                mb.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                mb.oldLayout = mb.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                mb.srcQueueFamilyIndex = mb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                mb.image = tex_image(t);
+                mb.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                di.imageMemoryBarrierCount = 1;
+                di.pImageMemoryBarriers = &mb;
+                vkCmdPipelineBarrier2(F->cb, &di);
+            } else {
+                tex_transition(t, *F, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            }
             const VkClearColorValue none = {{0.0f, 0.0f, 0.0f, 1.0f}};
             const VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
             vkCmdClearColorImage(F->cb, tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &none, 1, &all);
+            g_lean_screen_target = {};
+        } else if (g_lean_screen_target) {
+            lean_screen_materialize(*F, true, g_lean_fb_draw, "whole UI");
         }
     }
-    tex_transition(t, *F, old);
+    if (old != VK_IMAGE_LAYOUT_UNDEFINED) tex_transition(t, *F, old);
     if (gpass_on()) gpass_stamp(*F, "scene before the HUD", 0);
 }
 
@@ -312,7 +437,13 @@ void note_first_2d() {
     if ((S.color.blend_enable_mask & 1) && into_presented()) g_drew_2d = true;
 }
 
-void ui_shutdown() { g_presented = Presented(), g_cut_for = {}; }
+void ui_shutdown() { g_presented = Presented(), g_cut_for = {}, g_lean_screen_target = {}; }
 
 }  // namespace replay
+
+void replay_materialize_lean_screen(Frame& f) {
+    if (replay::g_lean_screen_target)
+        replay::lean_screen_materialize(f, false, replay::g_lean_fb_present, "present");
+}
+
 }  // namespace nxrt::nvn::be::gpu

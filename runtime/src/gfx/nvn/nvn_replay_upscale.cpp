@@ -5,6 +5,7 @@
 #include "extras/fsr1_spatial.h"
 #include "extras/smaa_scene.h"
 #include "extras/sgsr_spatial.h"
+#include "extras/dlssg.h"
 #include "extras/framegen.h"
 #include "extras/stereo.h"
 
@@ -13,6 +14,7 @@
 #include "nxrt/gfx_tuning.h"
 #include "nxrt/platform_facts.h"
 #include "nxrt/scene_depth.h"
+#include "nxrt/vr.h"
 
 #include <bit>
 #include <cmath>
@@ -866,6 +868,46 @@ void scene_stretch_for_draw(const ProgLayout& pl) {
             // made when the Resolution was lowered: a phone was killed for memory); this needs one of the target's size.
             if (cheap && (part.width < se.width || part.height < se.height)) {
                 if (gpass_on()) gpass_stamp(*F, "gap", 0);
+                // [vr] big_screen_fast: on Big Screen (!vr::inside()), when the stretch writes the presented texture and the HUD will be
+                // separated into its own layer (!hud_masks, !framegen, !dlssg, !want_whole), blit the upscaled scene straight into
+                // stereo's lean picture and skip writing target altogether (capture_before_ui would otherwise copy target -> hudless and
+                // immediately clear target to (0, 0, 0, 1)).
+                const VkFormat dst_fmt = tex_vk_format(target);
+                const bool lean_screen = g_headset && extras::stereo::active() && !vr::inside() &&
+                                         extras::stereo::big_screen_fast() && !extended_input && !hud_masks() &&
+                                         !extras::framegen::needs_capture() && !extras::dlssg::needs_capture() &&
+                                         into_presented() && !shares_image(r.tex, target) &&
+                                         (dst_fmt == VK_FORMAT_R8G8B8A8_SRGB || dst_fmt == VK_FORMAT_R8G8B8A8_UNORM) &&
+                                         extras::stereo::can_lean_screen();
+                if (lean_screen) {
+                    lean_screen_before_stretch(target);
+                    VkImageView up = cheap->upscale(F->cb, src, part, VkExtent2D{se.width, se.height}, out, false, 1.0f, 0.0f, out);
+                    shadow_invalidate();
+                    const auto mem_bar = [&](VkPipelineStageFlags2 ss, VkAccessFlags2 sa, VkPipelineStageFlags2 ds, VkAccessFlags2 da) {
+                        VkMemoryBarrier2 mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, nullptr, ss, sa, ds, da};
+                        VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                        di.memoryBarrierCount = 1;
+                        di.pMemoryBarriers = &mb;
+                        vkCmdPipelineBarrier2(F->cb, &di);
+                    };
+                    mem_bar(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_BLIT_BIT | VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+                    if (up && extras::stereo::capture_lean_screen_blit(device(), F->cb, cheap->image(), VK_FORMAT_R16G16B16A16_SFLOAT, dst_fmt, out)) {
+                        mem_bar(VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+                        lean_screen_note(target);
+                        g_su.skip_draw = true;
+                        static bool told_lean = false;
+                        if (!told_lean) {
+                            told_lean = true;
+                            NXLOG_I(kTag, "scene upscale: %s on Big Screen (%ux%u -> %ux%u) straight into stereo lean scene ([vr] big_screen_fast)",
+                                    extras::scene_upscale_name(), part.width, part.height, out.width, out.height);
+                        }
+                        if (gpass_on()) gpass_stamp(*F, "scene upscaler", 0);
+                        return;
+                    }
+                }
+                if (lean_screen_pending()) lean_screen_before_touch(target);
                 if (!shares_image(r.tex, target) && upscale_into_target(*cheap, target, src, part, VkExtent2D{se.width, se.height}, out, extended_input)) {
                     g_su.skip_draw = true;
                     return;

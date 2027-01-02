@@ -17,7 +17,13 @@ void take_next(gfx::Device& dev) {
         for (gfx::Image* i : of) if (*i) dev.destroy_image(*i);
     };
     rest(0, n.have_capture && !n.lean, {&n.eye.hudless});
-    rest(1, n.have_sharp, {&n.sharp, &n.edged});
+    if (n.have_sharp || ++n.unused[1] < 64) {
+        if (n.have_sharp) n.unused[1] = 0;
+    } else {
+        n.unused[1] = 0;
+        n.destroy_sharp(dev);
+        if (n.edged) dev.destroy_image(n.edged);
+    }
     n.seq = 0;          // not shown any more
     n.have_scene = n.have_capture = n.have_sharp = n.lean = n.apart = n.whole = n.covered = false;
 }
@@ -384,6 +390,10 @@ void enlarge(gfx::Device& dev, VkCommandBuffer cb, VkImageView src, VkImageLayou
     }
     const uint32_t now = inside_rows(), rows = now ? now : 1592u;   // 0: the view changed since wants_enlarge
     const VkExtent2D e = {static_cast<uint32_t>(std::lround(static_cast<float>(rows) * vr::kViewTanX / vr::kViewTanY)) & ~7u, rows};
+    if (p.sharp_screen) {
+        dev.wait_idle();
+        p.destroy_sharp(dev);
+    }
     if (!s.up || !fg::ensure(dev, p.sharp, p.sharp_ready, fmt, e, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, "stereo sharp")) return;
     // One pass over the whole of `to`; its set is the picture's own: free again when the picture is.
     const auto pass = [&](VkPipeline pipe, VkDescriptorSet set, VkImageView from, VkImageLayout in, const gfx::Image& to, VkExtent2D size, const float (&pc)[3]) {
@@ -469,6 +479,140 @@ bool take_lean() {
     State::Picture& p = mine();
     if (p.lean) p.have_capture = true;
     return p.lean;
+}
+
+bool big_screen_fast() { return big_screen_fast_on(); }
+
+bool can_lean_screen() {
+    return active() && !st().want_whole.load(std::memory_order_relaxed);
+}
+
+namespace {
+void screen_image_barrier(VkCommandBuffer cb, VkImage img, VkImageLayout old_layout, VkImageLayout new_layout,
+                          VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
+                          VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access) {
+    VkImageMemoryBarrier2 b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    b.srcStageMask = src_stage;
+    b.srcAccessMask = src_access;
+    b.dstStageMask = dst_stage;
+    b.dstAccessMask = dst_access;
+    b.oldLayout = old_layout;
+    b.newLayout = new_layout;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = img;
+    b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.imageMemoryBarrierCount = 1;
+    di.pImageMemoryBarriers = &b;
+    vkCmdPipelineBarrier2(cb, &di);
+}
+
+bool ensure_sharp_screen(gfx::Device& dev, State::Picture& p, VkFormat fmt, VkExtent2D extent) {
+    if (p.sharp && p.sharp_screen && p.sharp.format == fmt &&
+        p.sharp.extent.width == extent.width && p.sharp.extent.height == extent.height)
+        return true;
+    if (p.sharp) {
+        dev.wait_idle();
+        p.destroy_sharp(dev);
+    }
+    gfx::ImageDesc d;
+    d.format = fmt;
+    d.width = extent.width;
+    d.height = extent.height;
+    d.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    d.dedicated = true;
+    d.name = "stereo screen";
+    const bool srgb = fmt == VK_FORMAT_R8G8B8A8_SRGB;
+    if (srgb) {
+        d.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+        d.view_formats[0] = VK_FORMAT_R8G8B8A8_SRGB;
+        d.view_formats[1] = VK_FORMAT_R8G8B8A8_UNORM;
+        d.view_format_count = 2;
+        d.create_view = false;
+    }
+    std::string why;
+    if (dev.create_image(d, &p.sharp, &why) != VK_SUCCESS) {
+        NXLOG_W(kTag, "big_screen_fast: %ux%u (format %d) image failed: %s", extent.width, extent.height, static_cast<int>(fmt), why.c_str());
+        p.sharp = {};
+        return false;
+    }
+    if (srgb) {
+        VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = p.sharp.image;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = VK_FORMAT_R8G8B8A8_UNORM;
+        vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        if (vkCreateImageView(dev.device(), &vi, nullptr, &p.sharp_view) != VK_SUCCESS) {
+            p.destroy_sharp(dev);
+            return false;
+        }
+    }
+    p.sharp_screen = true;
+    p.sharp_ready = false;
+    return true;
+}
+}  // namespace
+
+bool capture_lean_screen_blit(gfx::Device& dev, VkCommandBuffer cb, VkImage src, VkFormat src_fmt, VkFormat dst_fmt, VkExtent2D extent) {
+    if (!can_lean_screen() || !init(dev) || !src) return false;
+    static VkFormat ok_src = VK_FORMAT_UNDEFINED, ok_dst = VK_FORMAT_UNDEFINED;
+    if (src_fmt != ok_src || dst_fmt != ok_dst) {
+        VkFormatProperties ps{}, pd{};
+        vkGetPhysicalDeviceFormatProperties(dev.physical(), src_fmt, &ps);
+        vkGetPhysicalDeviceFormatProperties(dev.physical(), dst_fmt, &pd);
+        if (!(ps.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) || !(pd.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)) return false;
+        ok_src = src_fmt;
+        ok_dst = dst_fmt;
+    }
+    State::Picture& p = mine();
+    if (!ensure_sharp_screen(dev, p, dst_fmt, extent)) return false;
+    // The full-extent blit overwrites every pixel, so UNDEFINED -> TRANSFER_DST_OPTIMAL is valid regardless of the previous round's layout.
+    screen_image_barrier(cb, p.sharp.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                         VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                         VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    const int32_t w = static_cast<int32_t>(extent.width), h = static_cast<int32_t>(extent.height);
+    VkImageBlit b = {};
+    b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    b.srcOffsets[1] = {w, h, 1};
+    b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    b.dstOffsets[1] = {w, h, 1};
+    vkCmdBlitImage(cb, src, VK_IMAGE_LAYOUT_GENERAL, p.sharp.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_NEAREST);
+    screen_image_barrier(cb, p.sharp.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                         VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                         VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
+    p.sharp_ready = true;
+    p.have_sharp = true;
+    p.lean = true;
+    return true;
+}
+
+// Deferred materialization for the Big Screen lean path: if a frame has no qualifying 2D draw after the stretch, or a
+// non-UI pass/clear/copy/read touches the presented texture first, copy the upscaled scene back into the target and
+// drop the lean state so present, overlays, screenshots, and subsequent passes see the real texture. Inside views
+// (vr::inside(), enlarge() + lean_next(), shown()) share the same two limits and are intentionally left unchanged here.
+bool copy_lean_screen_to(VkCommandBuffer cb, VkImage dst, VkExtent2D extent) {
+    State::Picture& p = mine();
+    if (!p.lean || !p.sharp_screen || !p.sharp || p.have_capture) return false;
+    if (!dst || p.sharp.extent.width != extent.width || p.sharp.extent.height != extent.height) {
+        p.lean = false;
+        p.have_sharp = false;
+        return false;
+    }
+    screen_image_barrier(cb, p.sharp.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         VK_PIPELINE_STAGE_2_BLIT_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                         VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+    VkImageCopy c = {};
+    c.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    c.extent = {extent.width, extent.height, 1};
+    vkCmdCopyImage(cb, p.sharp.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+    p.lean = false;
+    p.have_sharp = false;
+    return true;
 }
 
 bool take_apart(bool masks, bool covered) {

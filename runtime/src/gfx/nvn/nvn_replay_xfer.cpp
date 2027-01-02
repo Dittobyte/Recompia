@@ -34,6 +34,7 @@ void do_clear_color(const P_ClearColor& p) {
     if (!S.render_enable) return;   // render enable gates clears as it gates draws (yuzu DrawManager::Clear)
     if (p.target >= 8 || !S.color_tex[p.target]) return;
     if (p.mask == 0) return;
+    if (lean_screen_pending()) lean_screen_before_touch(S.color_tex[p.target].get());
     if (!ensure_pass_for_clear()) return;
     if (!P.color_fmt[p.target]) return;
     ++(P.draws ? P.clears_mid : P.clears_first);
@@ -130,6 +131,7 @@ static SubRes sub_of(const TextureViewInfo& v, bool has_view) {
 void do_clear_texture(const P_ClearTexture& p) {
     Texture* t = p.tex;
     if (!t || !tex_gpu(t)) return;
+    if (lean_screen_pending()) lean_screen_before_touch(t);
     end_pass();
     SubRes s = sub_of(p.view, p.has_view);
     tex_ensure_current(t, *F);
@@ -169,6 +171,7 @@ void do_copy_buffer_texture(const P_CopyBufTex& p, bool to_texture) {
         }
     }
     if (!t || !tex_gpu(t)) return;
+    if (lean_screen_pending()) lean_screen_before_touch(t);
     end_pass();
     SubRes s = sub_of(p.view, p.has_view);
     const VkExtent3D ext = tex_extent(t, s.level);
@@ -269,6 +272,10 @@ void do_copy_buffer_texture(const P_CopyBufTex& p, bool to_texture) {
 void do_copy_texture_texture(const P_CopyTexTex& p) {
     Texture *s = p.src, *d = p.dst;
     if (!s || !d || !tex_gpu(s) || !tex_gpu(d)) return;
+    if (lean_screen_pending()) {
+        lean_screen_before_touch(s);
+        lean_screen_before_touch(d);
+    }
     end_pass();
     const SubRes ss = sub_of(p.src_view, p.has_src_view), ds = sub_of(p.dst_view, p.has_dst_view);
     const VkExtent3D se = tex_extent(s, ss.level), de = tex_extent(d, ds.level);
@@ -353,6 +360,10 @@ void do_copy_texture_texture(const P_CopyTexTex& p) {
 void do_downsample(const P_Downsample& p) {
     Texture *s = p.src, *d = p.dst;
     if (!s || !d || !tex_gpu(s) || !tex_gpu(d)) return;
+    if (lean_screen_pending()) {
+        lean_screen_before_touch(s);
+        lean_screen_before_touch(d);
+    }
     end_pass();
     if (tex_is_depth(s)) { note_unsupported("Downsample of a depth texture"); return; }
     tex_transition(s, *F, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
