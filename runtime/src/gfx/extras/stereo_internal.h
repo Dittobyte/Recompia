@@ -29,6 +29,7 @@
 #include "extras/framegen_internal.h"   // image helpers: ensure, make_general, copy_picture, barrier
 #include "extras/vk_make.h"
 #include "nvn/nvn_gpu.h"
+#include "nxrt/ab_switch.h"
 #include "nxrt/config.h"
 #include "nxrt/game.h"
 #include "nxrt/game_render.h"
@@ -111,9 +112,11 @@ struct State {
             bool near_ready = false, tiles_ready = false, own_ready = false, hudless_ready = false;
             Camera cam = {};
         } eye;                                           // the game's one picture and its depth: both eyes are made from it
-        gfx::Image sharp;                                // the scene enlarged for the views inside the world (enlarge)
+        gfx::Image sharp;                                // the scene enlarged for the views inside the world (enlarge) or Big Screen lean
         gfx::Image edged;                                // before that: the scene with smooth outlines
+        VkImageView sharp_view = VK_NULL_HANDLE;         // UNORM alias view when sharp holds an sRGB Big Screen image
         bool sharp_ready = false, have_sharp = false, edged_ready = false;
+        bool sharp_screen = false;
         int unused[2] = {};                              // turns in a row without: the copy before the HUD, sharp (take_next)
         bool lean = false;                               // sharp is all there is of the scene: no copy before the HUD, and the renderer's picture holds the 2D alone
         bool have_scene = false, have_capture = false;
@@ -122,8 +125,15 @@ struct State {
         bool parts = false;                              // its cells in seen are known
         bool soft = false;                               // with soft edges
         VkImageView view = VK_NULL_HANDLE;               // the renderer's
-        VkImageView before_hud() const { return lean ? sharp.view : eye.hudless.view; }
-        VkImageView shown() const { return lean && !have_capture ? sharp.view : view; }   // lean without any 2D: nothing cleared the renderer's
+        VkImageView sharp_sampled() const { return sharp_view ? sharp_view : sharp.view; }
+        VkImageView before_hud() const { return lean ? sharp_sampled() : eye.hudless.view; }
+        VkImageView shown() const { return lean && !have_capture ? sharp_sampled() : view; }   // lean without any 2D: nothing cleared the renderer's
+        void destroy_sharp(gfx::Device& dev) {
+            if (sharp_view) { vkDestroyImageView(dev.device(), sharp_view, nullptr); sharp_view = VK_NULL_HANDLE; }
+            if (sharp) dev.destroy_image(sharp);
+            sharp_ready = false;
+            sharp_screen = false;
+        }
         float head[3] = {};                              // the head the game's camera was moved for
         bool head_known = false;
         bool inside = false;                             // drawn from the player's head in the room `stage`
@@ -164,6 +174,11 @@ struct State {
 inline State& st() { static State s; return s; }
 
 inline bool finished(const State& s, uint32_t i) { return s.pic[i].seq && static_cast<const volatile uint32_t*>(s.done.mapped)[i] == s.pic[i].seq; }
+
+inline bool big_screen_fast_on() {
+    static const bool cfg = config_get_bool("vr", "big_screen_fast", true);
+    return diag::ab("big_screen_fast", cfg);
+}
 
 // Inside the world: past this many degrees from an eye's middle one shaded pixel for 2 x 2. A flat picture has twice the pixels to a
 // degree there, so one of two is as fine as the middle outwards, and 0.7 of it around the middle. The 2D and the pointer have layers of their own and stay sharp.

@@ -197,12 +197,14 @@ void feedback_prepare(const ProgLayout& pl) {
     g_copies.fbl_want = 0;
     bool any = false;
     TexResolved loop_label;
+    const bool lean_pending = lean_screen_pending();
     for (const BindingDesc& d : pl.bindings) {
         if (d.type != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) continue;
         const DescriptorBinding& b = d.shader->refl.bindings[d.index];
         if (b.nvn.source != NvnSource::SamplerBinding && b.nvn.source != NvnSource::HandleInUniform) continue;
         const TexResolved r = resolve_texture(d);
         if (!r.tex || !tex_gpu(r.tex) || !is_color_feedback(r.tex) || r.tex->b.samples > 1 || g_copies.fb_use.count(r.tex)) continue;
+        if (lean_pending) lean_screen_before_touch(r.tex);
         any = true;
         if (fb_loop_on()) {
             uint8_t slots = 0;
@@ -317,6 +319,7 @@ static void vol3d_prepare(const ProgLayout& pl) {
         if (!tex_gpu_scaled(c.get(), tex_scale(r.tex))) continue;
         const uint64_t serial = F ? F->serial : 0;
         if (e.copied != serial || r.tex->cpu_dirty.load()) {
+            if (lean_screen_pending()) lean_screen_before_touch(r.tex);
             out_texture_read(r.tex);
             end_pass();
             tex_ensure_current(r.tex, *F);
@@ -384,10 +387,12 @@ void image_as_texture(const BindingDesc& d, const DescriptorBinding& b, const Te
 void prepare_textures(const ProgLayout& pl) {
     vol3d_prepare(pl);
     std::vector<Texture*> need, need_storage, need_general;
+    const bool lean_pending = lean_screen_pending();
     for (const BindingDesc& d : pl.bindings) {
         if (d.type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) {
             TexResolved r = resolve_image(d);
             if (!r.tex || !tex_gpu(r.tex) || !(tex_has_storage(r.tex) || tex_storage_lazy(r.tex))) continue;
+            if (lean_pending) lean_screen_before_touch(r.tex);
             if (!tex_has_storage(r.tex) || r.tex->cpu_dirty.load() || tex_layout(r.tex) != VK_IMAGE_LAYOUT_GENERAL || tex_scale(r.tex) != 1.0f) need_storage.push_back(r.tex);
             continue;
         }
@@ -396,6 +401,7 @@ void prepare_textures(const ProgLayout& pl) {
         if (b.nvn.source == NvnSource::ImageBinding) {     // the size query over a compute image: read in GENERAL, as the image binding
             TexResolved r = resolve_texture(d);
             if (!r.tex || !tex_gpu(r.tex) || !image_as_texture_real(b, r)) continue;
+            if (lean_pending) lean_screen_before_touch(r.tex);
             if (r.tex->cpu_dirty.load() || tex_layout(r.tex) != VK_IMAGE_LAYOUT_GENERAL) need_general.push_back(r.tex);
             continue;
         }
@@ -403,6 +409,7 @@ void prepare_textures(const ProgLayout& pl) {
         TexResolved r = resolve_texture(d);
         if (!r.tex) continue;
         if (!tex_gpu(r.tex)) continue;
+        if (lean_pending) lean_screen_before_touch(r.tex);
         // owned by the pass; a compute dispatch runs outside every pass, so the graphics attachments do not own what it samples
         if (shares_image(r.tex, S.depth_tex.get()) || (d.nvn_stage != kCompute && is_color_feedback(r.tex))) continue;
         if (r.tex->cpu_dirty.load() || tex_layout(r.tex) != tex_sampled_layout(r.tex)) {

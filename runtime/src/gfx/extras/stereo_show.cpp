@@ -454,7 +454,9 @@ void Show::draw(const State::Picture& p, VkImageView dst, bool own) {
     constexpr VkImageLayout G = VK_IMAGE_LAYOUT_GENERAL;
     EyesPush pc = {};
     pc.hud = own ? kHudAbove : !hud ? kHudNone : p.apart || (p.whole && p.covered && inside) ? kHudCover : kHudDiffers;
-    pc.on = !on ? 0.0f : 1.0f;
+    const bool flat_screen = !inside && big_screen_fast_on() && pc.hud != kHudDiffers &&
+                             eye[0] == 0.0f && eye[1] == 0.0f && eye[2] == 0.0f && eye[3] == 0.0f;
+    pc.on = (!on || flat_screen) ? 0.0f : 1.0f;
     VkRenderingAttachmentInfo att = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     att.imageView = dst;
     att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -473,7 +475,7 @@ void Show::draw(const State::Picture& p, VkImageView dst, bool own) {
         const VkDescriptorSet set = s.sets[1][s.next[1]++ % kRing];
         const VkDescriptorImageInfo ii[6] = {{s.linear, p.shown(), G}, {s.linear, hud ? p.before_hud() : p.shown(), G}, {s.linear, on ? v.near_img.view : p.view, G},
                                              {s.nearest, on ? v.tiles.view : p.view, G}, {s.linear, hud ? p.before_hud() : p.shown(), G},
-                                             {s.linear, !hud ? p.shown() : inside && p.have_sharp ? p.sharp.view : p.before_hud(), G}};
+                                             {s.linear, !hud ? p.shown() : inside && p.have_sharp ? p.sharp_sampled() : p.before_hud(), G}};
         write(dev, set, ii, 6, 99);
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, s.pl[1], 0, 1, &set, 0, nullptr);
         const VkRect2D half = area(e);
@@ -563,7 +565,8 @@ Show::Drew Show::frame(const State::Picture& p) {
     vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, ts, 3);
     hud_drawn = fresh_hud;
     hud.shown = own && hud.seq && !vr::sheet_up.load(std::memory_order_relaxed);
-    if (const gfx::Image& pic = p.lean ? p.sharp : p.eye.hudless; p.have_scene && p.have_capture && !p.covered && pic.format == VK_FORMAT_R8G8B8A8_UNORM) {
+    if (const gfx::Image& pic = p.lean ? p.sharp : p.eye.hudless; p.have_scene && p.have_capture && !p.covered &&
+        (pic.format == VK_FORMAT_R8G8B8A8_UNORM || pic.format == VK_FORMAT_R8G8B8A8_SRGB)) {
         const State::Picture::Eye& v = p.eye;
         aim::Shot s = {{}, {}, {}, {}, {v.cam.tan[0], v.cam.tan[1]}, {v.cam.jitter[0], v.cam.jitter[1]}, static_cast<int>(pic.extent.width), static_cast<int>(pic.extent.height),
                        static_cast<int>(v.near_img.extent.width), static_cast<int>(v.near_img.extent.height)};

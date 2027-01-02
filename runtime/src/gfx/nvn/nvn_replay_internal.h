@@ -439,6 +439,10 @@ extern nxrt::GaugeCounter g_gauge_pipeline_binds;
 // After ensure_pass: true while the 2D is hidden and this draw is part of it (vertex inputs, colour target 0 a presented texture). One
 // relaxed atomic load while nothing is hidden.
 extern bool g_stretched;                    // the game enlarged its scene to the picture this frame
+void lean_screen_before_stretch(Texture* target);   // Big Screen lean: materialize an unrelated pending target before overwriting sharp
+void lean_screen_note(Texture* target);             // Big Screen lean: record the target whose write was skipped by the upscaler
+bool lean_screen_pending();                         // true while a skipped Big Screen target write has not yet been cleared or materialized
+void lean_screen_before_touch(Texture* t);          // materialize the pending target if t shares its image
 void capture_before_ui(const ShaderInfo* vs, bool stretch);   // stretch: the draw is the game's scene stretch, no UI yet
 bool ui_skip_draw(const ShaderInfo* vs);
 bool hud_masks();                           // a menu's masks are left in the picture's alpha: its frames stay as the game draws them
