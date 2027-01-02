@@ -73,6 +73,14 @@ float texel_shape() {
 }
 }  // namespace
 
+bool is_square_quad_fs(const ProgLayout& pl, const ShaderInfo* fs) {
+    if (pl.fs_square < 0) {
+        const game::Render* gr = game::info().render;
+        pl.fs_square = fs && gr && gr->square_quad_fs && fs->hash == gr->square_quad_fs ? 1 : 0;
+    }
+    return pl.fs_square > 0;
+}
+
 bool square_quad_viewport(const P_DrawElements& p) {
     if (!is_square_fs(S.stage[kFragment])) {
         g_cmd.square_clip = false;   // the clip group's content is drawn with the same shader, one draw after another

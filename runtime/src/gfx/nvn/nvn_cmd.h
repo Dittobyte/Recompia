@@ -204,6 +204,11 @@ public:
     template <class P>
     const uint8_t* blob() const { return cur_ + sizeof(RecHeader) + ((sizeof(P) + 7u) & ~7u); }
     uint32_t size() const { return hdr().size; }
+    // Pointer to the next record's RecHeader, or nullptr at the end of the list (requires cur_ != nullptr).
+    const uint8_t* peek_next_raw() const {
+        const uint8_t* nxt = cur_ + hdr().size;
+        return nxt < end_ ? nxt : nullptr;
+    }
 private:
     RecHeader hdr() const { RecHeader h; std::memcpy(&h, cur_, sizeof h); return h; }
     const uint8_t* data_;

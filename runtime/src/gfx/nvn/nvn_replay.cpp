@@ -74,6 +74,7 @@ bool gw_settled_fast(uint64_t addr, uint64_t size, bool* forgot) {
 
 void gpu_wrote(uint64_t addr, uint64_t size, int use) {
     rp_bump(ft::kCntEpGpuWrote);
+    g_cmd.fb_pl = nullptr;
     note_gw(addr, size);
     if (note_gpu_write(addr, size, use)) {
         g_cmd.dirty |= kVb | kDesc;
@@ -154,10 +155,12 @@ static void mark_dirty(const RecordReader& r) {
         case Op::BindProgram: g_cmd.dirty |= kPipe | kDesc | kVb; break;
         case Op::BindBuffers: {
             const auto kind = r.payload<P_BindBuffers>().kind;
+            if (kind == kBufUniform && g_cmd.fb_ubo_handles) g_cmd.fb_pl = nullptr;
             g_cmd.dirty |= kind == kBufVertex ? kVb : kind == kBufUniform ? kUniform : kDesc;
             break;
         }
-        case Op::BindTextures: case Op::BindImages: case Op::SetTexturePool: case Op::SetSamplerPool: g_cmd.dirty |= kDesc; break;
+        case Op::BindTextures: case Op::SetTexturePool: g_cmd.fb_pl = nullptr; g_cmd.dirty |= kDesc; break;
+        case Op::BindImages: case Op::SetSamplerPool: g_cmd.dirty |= kDesc; break;
         case Op::BindVertexAttribs: case Op::BindVertexStreams: g_cmd.dirty |= kPipe | kVb; break;
         case Op::BindBlend: case Op::BindColor: case Op::BindChannelMask: case Op::BindMultisample: case Op::SetDepthClamp: g_cmd.dirty |= kPipe; break;
         case Op::BindPolygon: g_cmd.dirty |= kPipe | kDynRaster | kDynBias; break;
@@ -168,7 +171,7 @@ static void mark_dirty(const RecordReader& r) {
         case Op::SetLineWidth: case Op::SetRasterizerDiscard: case Op::SetPrimitiveRestart: g_cmd.dirty |= kDynRaster; break;
         case Op::SetPatchSize: g_cmd.dirty |= kPipe; break;   // patch control points are part of the pipeline
         case Op::SetPolygonOffsetClamp: g_cmd.dirty |= kDynBias; break;
-        case Op::SetRenderTargets: g_cmd.dirty = kAllDirty; rp_bump(ft::kCntEpTargets); break;
+        case Op::SetRenderTargets: g_cmd.fb_pl = nullptr; g_cmd.dirty = kAllDirty; rp_bump(ft::kCntEpTargets); break;
         default: break;
     }
 }
@@ -373,7 +376,16 @@ static void run_list(const CmdList& list, int depth) {
                 break;
             }
             case Op::DrawArrays: do_draw_arrays(r.payload<P_DrawArrays>()); break;
-            case Op::DrawElements: do_draw_elements(r.payload<P_DrawElements>()); break;
+            case Op::DrawElements: {
+                P_DrawElements joined;
+                if (g_fewer_contig && draw_contig_candidate(r) && draw_contig_try(r, &joined)) {
+                    do_draw_elements(joined);
+                    g_draws_joined = 1;
+                } else {
+                    do_draw_elements(r.payload<P_DrawElements>());
+                }
+                break;
+            }
             case Op::DrawIndirect: do_draw_indirect(r.payload<P_DrawIndirect>()); break;
             case Op::DrawXfb: do_draw_xfb(r.payload<P_DrawXfb>()); break;
             case Op::PushDebugGroup:
@@ -696,6 +708,7 @@ void replay_begin_submit(Frame& f) {
     S.depth_mode = depth_mode();
     P = Pass();
     g_cmd.begin_submit();
+    fewer_begin_submit();
     g_copies.begin_submit();
     g_sets.begin_submit(f);
     g_piece = PieceState();
@@ -756,6 +769,9 @@ void replay_shutdown() {
     out_reset();
     g_sets.cache.clear();
     g_copies.shutdown();
+    fewer_shutdown();
+    g_cmd.fb_pl = nullptr;
+    g_cmd.fb_ubo_handles = false;
     ui_shutdown();
 }
 
