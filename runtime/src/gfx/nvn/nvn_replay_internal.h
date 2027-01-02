@@ -343,6 +343,12 @@ struct CmdState {   // owner: nvn_replay_draw.cpp (begin_draw); the other ops se
     // While it stands and only uniform buffers were bound since, a draw's textures are ready and its other sets are still bound.
     const ProgLayout* sets_pl = nullptr;
     uint64_t sets_epoch = 0, sets_gen = 0;   // g_sets.epoch, be::g_bind_gen
+    // Cached result of samples_colour_target(*fb_pl), shared bidirectionally with feedback_prepare (nvn_replay_textures.cpp).
+    // Invalidated on BindTextures, SetTexturePool, SetRenderTargets, BindBuffers(kBufUniform) when fb_ubo_handles is true,
+    // gpu_wrote, and begin_submit; also checked against S.targets_gen, g_rc.pools, and be::g_bind_gen.
+    const ProgLayout* fb_pl = nullptr;
+    uint64_t fb_targets_gen = 0, fb_pools = 0, fb_gen = 0;
+    bool fb_val = false, fb_ubo_handles = false;
     int8_t fs_square = -1;           // the bound fragment shader is the game's square quad shader (game::Render::square_quad_fs); -1: not asked
     bool square_clip = false;        // a stencil clip mask drawn with that shader is open (nvn_replay_square.cpp): its content follows it
     float square_clip_c[2] = {};     // the mask's centre in canvas units
@@ -454,6 +460,35 @@ void ui_shutdown();   // replay_shutdown: the presented textures are let go
 // After begin_draw of an indexed draw: when the bound fragment shader is the game's square quad shader, sets this draw's viewport so the
 // quad is square on screen and returns true (the caller restores the game's viewport for the next draw).
 bool square_quad_viewport(const P_DrawElements& p);
+bool is_square_quad_fs(const ProgLayout& pl, const ShaderInfo* fs);
+bool prog_reads_prim_or_draw_id(const ProgLayout& pl, const ShaderInfo* const stages[6]);
+// [nvn] draw_contig (nvn_replay_fewer.cpp): strict neighbour-only contiguous DrawElements joining.
+extern bool g_fewer_contig;
+extern uint32_t g_draws_joined;   // the game's draws in the draw being replayed: 1, or more in a joined one ([gfx] shadow_half counts them)
+extern uint64_t g_fewer_total_draws;
+void fewer_begin_submit();
+void fewer_shutdown();
+bool draw_contig_try(RecordReader& r, P_DrawElements* out);
+// Fast inline reject before draw_contig_try: rejects non-adjacent or non-contiguous DrawElements without a cross-TU call or % 3,
+// while still counting every active DrawElements in g_fewer_total_draws.
+inline bool draw_contig_candidate(const RecordReader& r) {
+    const P_DrawElements& p0 = r.payload<P_DrawElements>();
+    if (!p0.count || !p0.instance_count || !S.render_enable) return false;
+    ++g_fewer_total_draws;
+    const uint8_t* nxt = r.peek_next_raw();
+    if (!nxt) return false;
+    RecHeader nh;
+    std::memcpy(&nh, nxt, sizeof nh);
+    if (static_cast<Op>(nh.op) != Op::DrawElements) return false;
+    if (p0.mode != NVN_DRAW_PRIMITIVE_TRIANGLES || p0.instance_count != 1) return false;
+    const uint32_t isz = p0.type == NVN_INDEX_TYPE_UNSIGNED_SHORT ? 2u : p0.type == NVN_INDEX_TYPE_UNSIGNED_INT ? 4u : 0u;
+    if (!isz) return false;
+    const P_DrawElements& p1 = *reinterpret_cast<const P_DrawElements*>(nxt + sizeof(RecHeader));
+    const uint64_t p0_bytes = static_cast<uint64_t>(p0.count) * isz;
+    return p1.index_address >= p0.index_address && p1.index_address - p0.index_address == p0_bytes &&
+           p1.mode == p0.mode && p1.type == p0.type && p1.count != 0 && p1.instance_count == 1 &&
+           p1.base_vertex == p0.base_vertex && p1.base_instance == p0.base_instance;
+}
 // The Vulkan viewport of a game viewport (x, y, w, h in the game's units) for viewport i: the render scale and the window origin applied.
 VkViewport vk_viewport_of(float x, float y, float w, float h, uint32_t i);
 // ---- frame trace and debug aids (nvn_replay_trace.cpp) ---------------------------------------------------------------------------
@@ -641,6 +676,8 @@ inline bool shares_image(Texture* a, const Texture* b) {
     return a->gpu != nullptr && a->gpu == b->gpu;
 }
 bool samples_depth_target(const ProgLayout& pl);
+bool samples_colour_target(const ProgLayout& pl);   // each draw would see the ones before it
+bool samples_colour_target_cached(const ProgLayout& pl);
 
 // A colour attachment cannot be sampled in the pass that renders to it (no feedback loops): the binding gets the dummy view.
 inline bool is_color_feedback(Texture* t) {

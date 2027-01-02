@@ -44,6 +44,8 @@ struct ProgLayout {
     bool c0_graphics = false;                   // a graphics stage reads c[0]: its bank holds the draw's base instance (nvn_driver_bank.h)
     // Asked once per program by the render thread, at its first draw into a colour target (-1: not asked).
     mutable int8_t fs_tonemap = -1;             // the fragment shader is the tone-map shader (extras::hdr_is_tonemap)
+    mutable int8_t reads_prim_or_draw_id = -1;  // any bound stage reads BuiltIn PrimitiveId or DrawIndex ([nvn] draw_contig)
+    mutable int8_t fs_square = -1;              // the fragment shader is game::Render::square_quad_fs ([nvn] draw_contig)
     mutable int8_t fs_glass = -1;               // the fragment shader draws window glass (game::Render::glass_fs)
     mutable int8_t fs_stretch = -1;             // the fragment shader is a scene stretch shader of the game (extras::is_scene_stretch)
 };

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Meta Quest 3 and phones with a Snapdragon chip: neighbouring draws that continue each other go to the GPU as one, a third fewer draws and less GPU time per frame.
 - Android: the runtime is built with link-time optimization, for less CPU work per frame.
 - Wide screens above 1080p: dialogue text no longer blanks or garbles while a text box fades out (#1507).
 - Android (Adreno with Turnip, Meta Quest 3): uses 32 MiB less graphics memory and copies less per frame, by skipping a readback buffer these devices do not need.

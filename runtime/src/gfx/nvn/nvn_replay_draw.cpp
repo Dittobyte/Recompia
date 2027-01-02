@@ -27,6 +27,8 @@ void CmdState::begin_submit() {
     shadow_invalidate();
     want_depth_ro = false;
     key_dummy_binding = 0;
+    fb_pl = nullptr;
+    fb_ubo_handles = false;
     fs_square = -1;
     square_clip = false;
 }
@@ -488,8 +490,8 @@ static bool shadow_half_skip_draw() {
     for (int k = 0; k < 4; ++k) mix(static_cast<uint32_t>(S.sc[0][k]));
     // note: the casters' own uniforms are not in the signature: read here (the replay runs after the game moved on) they differ every
     // frame. A light that moves with the camera still and the same casters is not seen: a frame late every other frame.
-    g_sh.sig = (g_sh.sig + (x | 1)) | 1;
-    if (g_sh.skip) ++g_sh.skipped_draws;
+    for (uint32_t i = 0; i < g_draws_joined; ++i) g_sh.sig = (g_sh.sig + (x | 1)) | 1;   // once per draw of the game, also of a joined one
+    if (g_sh.skip) g_sh.skipped_draws += g_draws_joined;
     return g_sh.skip;
 }
 // The clear of a frame that keeps the far half: only the near half is cleared.
@@ -589,6 +591,29 @@ static bool press_ground(const P_DrawElements& p) {
     g_cmd.dirty |= kVb;
     g_press_spent += static_cast<int64_t>(qpc::now_ns()) - from;
     return true;
+}
+
+bool prog_reads_prim_or_draw_id(const ProgLayout& pl, const ShaderInfo* const stages[6]) {
+    if (pl.reads_prim_or_draw_id < 0) {
+        int8_t found = 0;
+        for (int st = 0; st < kCompute && !found; ++st) {
+            const ShaderInfo* sh = stages[st];
+            if (!sh) continue;
+            const SpirvWords words = shader_words(sh);
+            if (!words) { found = 1; break; }
+            const size_t n = words->size();
+            for (size_t i = 5; i < n && ((*words)[i] >> 16); i += (*words)[i] >> 16) {
+                const uint32_t* o = words->data() + i;
+                const uint32_t op = o[0] & 0xffff, len = o[0] >> 16, at = op == 71 ? 2 : op == 72 ? 3 : 0;   // OpDecorate, OpMemberDecorate
+                if (at && len > at + 1 && i + len <= n && o[at] == 11 && (o[at + 1] == 7 || o[at + 1] == 4426)) {   // BuiltIn PrimitiveId, DrawIndex
+                    found = 1;
+                    break;
+                }
+            }
+        }
+        pl.reads_prim_or_draw_id = found;
+    }
+    return pl.reads_prim_or_draw_id > 0;
 }
 
 // Prepares everything a draw needs and binds it. False: skip the draw.

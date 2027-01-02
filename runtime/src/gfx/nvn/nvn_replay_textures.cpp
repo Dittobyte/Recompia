@@ -136,6 +136,32 @@ bool samples_depth_target(const ProgLayout& pl) {
     return false;
 }
 
+bool samples_colour_target(const ProgLayout& pl) {
+    if (!S.ncolor) return false;
+    for (const BindingDesc& d : pl.bindings) {
+        if (d.type != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) continue;
+        const DescriptorBinding& b = d.shader->refl.bindings[d.index];
+        if (b.nvn.source != NvnSource::SamplerBinding && b.nvn.source != NvnSource::HandleInUniform) continue;
+        if (const TexResolved r = resolve_texture(d); r.tex && is_color_feedback(r.tex)) return true;
+    }
+    return false;
+}
+
+bool samples_colour_target_cached(const ProgLayout& pl) {
+    if (!S.ncolor) return false;
+    const uint64_t gen = be::g_bind_gen.load(std::memory_order_acquire);
+    if (g_cmd.fb_pl == &pl && g_cmd.fb_targets_gen == S.targets_gen && g_cmd.fb_pools == g_rc.pools && g_cmd.fb_gen == gen)
+        return g_cmd.fb_val;
+    const bool v = samples_colour_target(pl);
+    g_cmd.fb_pl = &pl;
+    g_cmd.fb_targets_gen = S.targets_gen;
+    g_cmd.fb_pools = g_rc.pools;
+    g_cmd.fb_gen = gen;
+    g_cmd.fb_val = v;
+    g_cmd.fb_ubo_handles = pl.handles_in_uniforms;
+    return v;
+}
+
 // [nvn] feedback_loop: auto (default) = the feedback loop layout where the GPU has VK_EXT_attachment_feedback_loop_layout, off = the copy.
 static bool fb_loop_on() {
     static const bool on = [] {
@@ -195,14 +221,23 @@ static void feedback_label(const TexResolved& r, const char* what) {
 void feedback_prepare(const ProgLayout& pl) {
     if (!g_copies.fb_use.empty()) { g_copies.fb_use.clear(); rp_bump(ft::kCntEpFeedback); }
     g_copies.fbl_want = 0;
-    bool any = false;
+    if (!S.ncolor) { g_copies.fb_seen = false; return; }
+    const uint64_t gen = be::g_bind_gen.load(std::memory_order_acquire);
+    if (g_cmd.fb_pl == &pl && !g_cmd.fb_val && g_cmd.fb_targets_gen == S.targets_gen && g_cmd.fb_pools == g_rc.pools && g_cmd.fb_gen == gen) {
+        g_copies.fb_seen = false;
+        return;
+    }
+    bool any = false, any_color_fb = false;
     TexResolved loop_label;
     for (const BindingDesc& d : pl.bindings) {
         if (d.type != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) continue;
         const DescriptorBinding& b = d.shader->refl.bindings[d.index];
         if (b.nvn.source != NvnSource::SamplerBinding && b.nvn.source != NvnSource::HandleInUniform) continue;
         const TexResolved r = resolve_texture(d);
-        if (!r.tex || !tex_gpu(r.tex) || !is_color_feedback(r.tex) || r.tex->b.samples > 1 || g_copies.fb_use.count(r.tex)) continue;
+        if (!r.tex) continue;
+        const bool is_fb = is_color_feedback(r.tex);
+        if (is_fb) any_color_fb = true;
+        if (!is_fb || !tex_gpu(r.tex) || r.tex->b.samples > 1 || g_copies.fb_use.count(r.tex)) continue;
         any = true;
         if (fb_loop_on()) {
             uint8_t slots = 0;
@@ -278,6 +313,12 @@ void feedback_prepare(const ProgLayout& pl) {
         end_pass();
         if (loop_label.tex) feedback_label(loop_label, "loop");
     }
+    g_cmd.fb_pl = &pl;
+    g_cmd.fb_targets_gen = S.targets_gen;
+    g_cmd.fb_pools = g_rc.pools;
+    g_cmd.fb_gen = gen;
+    g_cmd.fb_val = any_color_fb;
+    g_cmd.fb_ubo_handles = pl.handles_in_uniforms;
     g_copies.fb_seen = any;
 }
 
